@@ -267,6 +267,21 @@ export class HudOverlayController {
     this.dlgModal.classList.remove('hidden');
   }
 
+  applyControlScheme(scheme: 'wasd' | 'dnf'): void {
+    const isDnf = scheme === 'dnf';
+    const atkKey = document.querySelector('#btn-basic-atk .slot-key');
+    if (atkKey) atkKey.textContent = isDnf ? 'X' : 'U';
+    const skillLabels = isDnf ? ['A', 'S', 'D', 'F', 'G'] : ['H', 'J', 'K', 'L', 'O'];
+    document.querySelectorAll<HTMLButtonElement>('[data-skill]').forEach((btn, idx) => {
+      const keyEl = btn.querySelector('.slot-key');
+      if (keyEl && skillLabels[idx]) keyEl.textContent = skillLabels[idx];
+    });
+    const hpKey = document.querySelector('[data-potion="hp"] .slot-key');
+    const mpKey = document.querySelector('[data-potion="mp"] .slot-key');
+    if (hpKey) hpKey.textContent = isDnf ? '1' : 'Q';
+    if (mpKey) mpKey.textContent = isDnf ? '2' : 'E';
+  }
+
   closeDialogue(): void {
     this.dialogueOpen = false;
     this.dlgModal.classList.add('hidden');

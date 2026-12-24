@@ -409,8 +409,13 @@ export default class PlayScene extends Phaser.Scene {
     right: Phaser.Input.Keyboard.Key;
     up: Phaser.Input.Keyboard.Key;
     down: Phaser.Input.Keyboard.Key;
+    w: Phaser.Input.Keyboard.Key;
+    a: Phaser.Input.Keyboard.Key;
+    s: Phaser.Input.Keyboard.Key;
+    d: Phaser.Input.Keyboard.Key;
     shift: Phaser.Input.Keyboard.Key;
   };
+  private controlScheme: 'wasd' | 'dnf' = 'wasd';
 
   private pending = {
     jump: false,
@@ -715,9 +720,11 @@ export default class PlayScene extends Phaser.Scene {
 
   private applyGameSettings(s: GameSettings): void {
     this.lowVfx = s.lowVfx;
+    this.controlScheme = s.controlScheme ?? 'wasd';
     this.feel.options.shakeStrength = s.shakeEnabled ? 0.85 : 0;
     this.feel.options.muted = !s.sfxEnabled;
     arcadeSound.applySettings(s);
+    hudOverlay.applyControlScheme(this.controlScheme);
     this.pushHud();
   }
 
@@ -791,17 +798,22 @@ export default class PlayScene extends Phaser.Scene {
       right: kb.addKey(Phaser.Input.Keyboard.KeyCodes.RIGHT),
       up: kb.addKey(Phaser.Input.Keyboard.KeyCodes.UP),
       down: kb.addKey(Phaser.Input.Keyboard.KeyCodes.DOWN),
+      w: kb.addKey(Phaser.Input.Keyboard.KeyCodes.W),
+      a: kb.addKey(Phaser.Input.Keyboard.KeyCodes.A),
+      s: kb.addKey(Phaser.Input.Keyboard.KeyCodes.S),
+      d: kb.addKey(Phaser.Input.Keyboard.KeyCodes.D),
       shift: kb.addKey(Phaser.Input.Keyboard.KeyCodes.SHIFT),
     };
 
     const onKeyDown = (ev: KeyboardEvent) => {
       const activeTag = (document.activeElement as HTMLElement | null)?.tagName;
-      if (activeTag === 'INPUT' || activeTag === 'TEXTAREA') return;
+      if (activeTag === 'INPUT' || activeTag === 'TEXTAREA' || activeTag === 'SELECT') return;
 
       const c = ev.code;
-      // Allow holding X in dungeon for smooth DNF-style auto-combo basic attacks!
+      const isWasd = this.controlScheme !== 'dnf';
+      // Allow holding X (or U in WASD mode) in dungeon for smooth auto-combo basic attacks!
       if (ev.repeat) {
-        if (this.mode === 'dungeon' && !this.isModalBlocking() && c === 'KeyX') {
+        if (this.mode === 'dungeon' && !this.isModalBlocking() && (c === 'KeyX' || (isWasd && c === 'KeyU'))) {
           this.pending.attack = true;
         }
         return;
@@ -859,29 +871,36 @@ export default class PlayScene extends Phaser.Scene {
         this.pending.start = true;
       }
       if (this.mode === 'town') {
-        if (c === 'Space' || c === 'Enter' || c === 'KeyX') {
+        if (c === 'Space' || c === 'Enter' || c === 'KeyX' || (isWasd && c === 'KeyF')) {
           this.pending.interact = true;
         }
         return;
       }
       if (this.mode === 'dungeon') {
-        // Pure DNF classic layout:
-        // Arrows = Move, X = Basic Attack, Z = Uppercut, C/Space = Jump, Shift = Dodge, Tab = Pet Skill
-        // A/S/D/F = Skills 1/2/3/4(Awakening), 1/Q = HP Potion, 2/W = MP Potion
         if (c === 'Tab') {
           ev.preventDefault();
           this.pending.petSkill = true;
-        } else if (c === 'KeyC' || c === 'Space') this.pending.jump = true;
+        } else if (c === 'Space' || (!isWasd && c === 'KeyC')) this.pending.jump = true;
         else if (c === 'ShiftLeft' || c === 'ShiftRight') this.pending.dodge = true;
-        else if (c === 'KeyX') this.pending.attack = true;
+        else if (c === 'KeyX' || (isWasd && c === 'KeyU')) this.pending.attack = true;
         else if (c === 'KeyZ') this.pending.upper = true;
-        else if (c === 'KeyA' || c === 'KeyH') this.pending.s1 = true;
-        else if (c === 'KeyS' || c === 'KeyJ') this.pending.s2 = true;
-        else if (c === 'KeyD' || c === 'KeyK') this.pending.s3 = true;
-        else if (c === 'KeyF' || c === 'KeyL') this.pending.s4 = true;
-        else if (c === 'KeyG' || c === 'KeyO' || c === 'Digit5') this.pending.neo = true;
-        else if (c === 'Digit1' || c === 'KeyQ') this.usePotion('hp');
-        else if (c === 'Digit2' || c === 'KeyW') this.usePotion('mp');
+        else if (isWasd) {
+          if (c === 'KeyH' || c === 'Digit1') this.pending.s1 = true;
+          else if (c === 'KeyJ' || c === 'Digit2') this.pending.s2 = true;
+          else if (c === 'KeyK' || c === 'Digit3') this.pending.s3 = true;
+          else if (c === 'KeyL' || c === 'Digit4') this.pending.s4 = true;
+          else if (c === 'KeyO' || c === 'Digit5') this.pending.neo = true;
+          else if (c === 'KeyQ') this.usePotion('hp');
+          else if (c === 'KeyE') this.usePotion('mp');
+        } else {
+          if (c === 'KeyA') this.pending.s1 = true;
+          else if (c === 'KeyS') this.pending.s2 = true;
+          else if (c === 'KeyD') this.pending.s3 = true;
+          else if (c === 'KeyF') this.pending.s4 = true;
+          else if (c === 'KeyG' || c === 'KeyO' || c === 'Digit5') this.pending.neo = true;
+          else if (c === 'Digit1' || c === 'KeyQ') this.usePotion('hp');
+          else if (c === 'Digit2' || c === 'KeyW') this.usePotion('mp');
+        }
       }
     };
     kb.on('keydown', onKeyDown);
@@ -1019,6 +1038,8 @@ export default class PlayScene extends Phaser.Scene {
         }
       },
     });
+
+    this.applyGameSettings(this.saveManager.account.settings);
 
     rpgPanels.bind({
       getInventory: () => this.inventory,
@@ -2041,8 +2062,13 @@ export default class PlayScene extends Phaser.Scene {
   }
 
   private updateTown(dt: number): void {
-    const mx = (this.keys.right.isDown ? 1 : 0) - (this.keys.left.isDown ? 1 : 0);
-    const my = (this.keys.down.isDown ? 1 : 0) - (this.keys.up.isDown ? 1 : 0);
+    const useWasd = this.controlScheme !== 'dnf';
+    const mx =
+      (this.keys.right.isDown || (useWasd && this.keys.d.isDown) ? 1 : 0) -
+      (this.keys.left.isDown || (useWasd && this.keys.a.isDown) ? 1 : 0);
+    const my =
+      (this.keys.down.isDown || (useWasd && this.keys.s.isDown) ? 1 : 0) -
+      (this.keys.up.isDown || (useWasd && this.keys.w.isDown) ? 1 : 0);
 
     const sprint = this.keys.shift.isDown ? 1.35 : 1.0;
     let targetVx = 0;
@@ -2232,11 +2258,12 @@ export default class PlayScene extends Phaser.Scene {
   private updateDungeon(unscaledDt: number): void {
     const gp = this.gamepad.poll();
     this.lastGamepadConnected = gp.connected;
+    const useWasd = this.controlScheme !== 'dnf';
     const input: InputSnapshot = {
-      left: this.keys.left.isDown || Boolean(gp.snapshot.left),
-      right: this.keys.right.isDown || Boolean(gp.snapshot.right),
-      up: this.keys.up.isDown || Boolean(gp.snapshot.up),
-      down: this.keys.down.isDown || Boolean(gp.snapshot.down),
+      left: this.keys.left.isDown || (useWasd && this.keys.a.isDown) || Boolean(gp.snapshot.left),
+      right: this.keys.right.isDown || (useWasd && this.keys.d.isDown) || Boolean(gp.snapshot.right),
+      up: this.keys.up.isDown || (useWasd && this.keys.w.isDown) || Boolean(gp.snapshot.up),
+      down: this.keys.down.isDown || (useWasd && this.keys.s.isDown) || Boolean(gp.snapshot.down),
       jumpPressed: this.pending.jump || Boolean(gp.snapshot.jumpPressed),
       dodgePressed: this.pending.dodge || Boolean(gp.snapshot.dodgePressed),
       petSkillPressed: this.pending.petSkill || Boolean(gp.snapshot.petSkillPressed),
@@ -2861,20 +2888,43 @@ export default class PlayScene extends Phaser.Scene {
             }
           }
 
-          this.slashes.push({
-            x: px,
-            y: py - 62,
-            facing,
-            vfx: isAssassin ? 'assassin_thousand_blades' : isMage ? 'meteor_starfall' : 'tempest_domain',
-            life: 0,
-            maxLife: isAssassin ? 1.45 : isMage ? 1.65 : isBlade ? 1.35 : 1.05,
-          });
+          if (!isGunner) {
+            this.slashes.push({
+              x: px,
+              y: py - 62,
+              facing,
+              vfx: isAssassin ? 'assassin_thousand_blades' : isMage ? 'meteor_starfall' : 'tempest_domain',
+              life: 0,
+              maxLife: isAssassin ? 1.45 : isMage ? 1.65 : isBlade ? 1.35 : 1.05,
+            });
+          }
         } else if (ev.skillId === 'draw_sword') {
           arcadeSound.playSkill(true);
           this.feel.addTrauma(0.45);
           this.feel.zoomBoost = Math.max(this.feel.zoomBoost, 0.055);
           this.feel.triggerFlash(0.24);
-          if (isMage) {
+          if (isGunner) {
+            // Gunner K/D 移动乱射旋风: 360° High-Speed Dual Revolver Bullet Storm (PURE RANGED — ZERO SWORD ARC!)
+            this.vfxEngine.spawnGroundMagicCircle({ x: px, y: py + 4, color: 0x38bdf8, scale: 2.15, maxLife: 0.72, rotSpeed: 140 });
+            for (let b = 0; b < 8; b++) {
+              this.time.delayedCall(b * 42, () => {
+                if (this.mode !== 'dungeon') return;
+                const dirAngle = b % 2 === 0 ? (facing > 0 ? 0 : 180) + (b - 3.5) * 6 : (facing > 0 ? 180 : 0) + (b - 3.5) * 6;
+                const col = b % 2 === 0 ? 0x38bdf8 : 0xfde047;
+                this.vfxEngine.spawnAdditiveBeam({
+                  x: px,
+                  y: py - 56 + ((b % 3) - 1) * 16,
+                  angleDeg: dirAngle,
+                  length: 560,
+                  thickness: 22,
+                  color: col,
+                  maxLife: 0.2,
+                });
+                this.vfxEngine.spawnImpactBurst(px + (b % 2 === 0 ? facing : -facing) * 44, py - 56, col, 1.15, 0.18);
+              });
+            }
+            this.vfxEngine.emitParticles({ x: px, y: py - 54, count: 42, spreadX: 160, colors: [0x38bdf8, 0xfde047, 0xffffff], speedMax: 340, texture: 'vfx_star_burst' });
+          } else if (isMage) {
             // Colossal Additive Solar Laser Beam(s) + Ground Scorch Cracks + 42 Blazing Embers!
             const beamOffsets = runes.s3 === 'B' ? [-44, 0, 44] : [0];
             for (const dy of beamOffsets) {
@@ -2930,19 +2980,40 @@ export default class PlayScene extends Phaser.Scene {
             this.vfxEngine.spawnGroundCrack(px + facing * 155, py + 4, 0xfbbf24, 1.45, 1.6);
             this.vfxEngine.emitParticles({ x: px + facing * 140, y: py - 56, count: 34, spreadX: 220, colors: [0xfde047, 0xf97316, 0xffffff], speedMax: 310, texture: 'vfx_star_burst' });
           }
-          this.slashes.push({
-            x: px,
-            y: py - 54,
-            facing,
-            vfx: isAssassin ? 'assassin_shadow_clones' : isMage ? 'solar_cannon_beam' : 'draw_flash',
-            life: 0,
-            maxLife: isAssassin ? 0.56 : isMage ? 0.72 : 0.32,
-          });
+          if (!isGunner) {
+            this.slashes.push({
+              x: px,
+              y: py - 54,
+              facing,
+              vfx: isAssassin ? 'assassin_shadow_clones' : isMage ? 'solar_cannon_beam' : 'draw_flash',
+              life: 0,
+              maxLife: isAssassin ? 0.56 : isMage ? 0.72 : 0.32,
+            });
+          }
         } else if (ev.skillId === 'wave_sword') {
           arcadeSound.playSkill(false);
           this.feel.addTrauma(0.3);
           this.feel.triggerFlash(0.16);
-          if (isMage) {
+          if (isGunner) {
+            // Gunner J/S 爆头散弹风暴: Wide 5-Beam High-Caliber Revolver Fan Blast (PURE RANGED!)
+            const muzzleX = px + facing * 50;
+            const muzzleY = py - 56;
+            const baseAng = facing > 0 ? 0 : 180;
+            this.vfxEngine.spawnGroundMagicCircle({ x: px, y: py + 4, color: 0xfde047, scale: 1.55, maxLife: 0.52, rotSpeed: 90 });
+            for (const spread of [-18, -9, 0, 9, 18]) {
+              this.vfxEngine.spawnAdditiveBeam({
+                x: muzzleX,
+                y: muzzleY,
+                angleDeg: baseAng + spread,
+                length: 460,
+                thickness: spread === 0 ? 28 : 18,
+                color: spread === 0 ? 0xfde047 : 0x38bdf8,
+                maxLife: 0.22,
+              });
+            }
+            this.vfxEngine.spawnImpactBurst(muzzleX, muzzleY, 0xfde047, 1.55, 0.24);
+            this.vfxEngine.emitParticles({ x: muzzleX, y: muzzleY, count: 30, spreadX: 90, colors: [0xfde047, 0x38bdf8, 0xffffff], speedMax: 320, texture: 'vfx_star_burst' });
+          } else if (isMage) {
             this.vfxEngine.spawnGroundMagicCircle({ x: px, y: py + 4, color: 0x38bdf8, scale: 1.8, maxLife: 0.75, rotSpeed: 65 });
             for (const bx of [px - 88, px, px + 88]) {
               this.vfxEngine.spawnAdditiveBeam({ x: bx, y: py + 4, angleDeg: -90, length: 400, thickness: 48, color: 0x38bdf8, maxLife: 0.36 });
@@ -2964,19 +3035,39 @@ export default class PlayScene extends Phaser.Scene {
             this.vfxEngine.spawnSlashCrescent({ x: px + facing * 46, y: py - 52, facing, color: 0x38bdf8, scale: 1.3, maxLife: 0.28 });
             this.vfxEngine.emitParticles({ x: px, y: py - 48, count: 22, colors: [0xfde047, 0x38bdf8, 0xffffff], biasVy: -150, speedMax: 240 });
           }
-          this.slashes.push({
-            x: px,
-            y: py - 50,
-            facing,
-            vfx: isAssassin ? 'assassin_venom_storm' : isMage ? 'thunder_barrier' : 'shield_dome',
-            life: 0,
-            maxLife: isAssassin ? 0.52 : isMage ? 0.58 : 0.36,
-          });
+          if (!isGunner) {
+            this.slashes.push({
+              x: px,
+              y: py - 50,
+              facing,
+              vfx: isAssassin ? 'assassin_venom_storm' : isMage ? 'thunder_barrier' : 'shield_dome',
+              life: 0,
+              maxLife: isAssassin ? 0.52 : isMage ? 0.58 : 0.36,
+            });
+          }
         } else if (ev.skillId === 'dash_slash') {
           arcadeSound.playSkill(false);
           this.feel.addTrauma(0.28);
           this.feel.triggerFlash(0.16);
-          if (isMage) {
+          if (isGunner) {
+            // Gunner H/A 瞬步滑铲乱射: Low-Slide Dual Revolver Rapid Tracer Salvo (PURE RANGED!)
+            const muzzleX = px + facing * 48;
+            const muzzleY = py - 46;
+            const baseAng = facing > 0 ? 0 : 180;
+            for (const spread of [-10, 0, 10]) {
+              this.vfxEngine.spawnAdditiveBeam({
+                x: muzzleX,
+                y: muzzleY + spread * 0.7,
+                angleDeg: baseAng + spread * 0.5,
+                length: 420,
+                thickness: 18,
+                color: spread === 0 ? 0xfde047 : 0x38bdf8,
+                maxLife: 0.2,
+              });
+            }
+            this.vfxEngine.spawnImpactBurst(muzzleX, muzzleY, 0x38bdf8, 1.35, 0.22);
+            this.vfxEngine.emitParticles({ x: muzzleX, y: muzzleY, count: 26, spreadX: 90, colors: [0x38bdf8, 0xfde047, 0xffffff], speedMax: 300, texture: 'vfx_star_burst' });
+          } else if (isMage) {
             this.vfxEngine.spawnGroundMagicCircle({ x: px, y: py + 4, color: 0x67e8f9, scale: 2.35, maxLife: 0.85, rotSpeed: 48 });
             this.vfxEngine.spawnGroundCrack(px, py + 4, 0x38bdf8, 1.55, 1.5);
             this.vfxEngine.spawnImpactBurst(px, py - 38, 0x67e8f9, 1.7, 0.36);
@@ -2996,17 +3087,45 @@ export default class PlayScene extends Phaser.Scene {
             this.vfxEngine.spawnSlashCrescent({ x: px + facing * 52, y: py - 48, facing, color: 0x22d3ee, scale: 1.35, maxLife: 0.26 });
             this.vfxEngine.emitParticles({ x: px + facing * 42, y: py - 48, count: 22, colors: [0x22d3ee, 0xfde047, 0xffffff], speedMax: 280 });
           }
-          this.slashes.push({
-            x: px,
-            y: py - 46,
-            facing,
-            vfx: isAssassin ? 'assassin_backstab' : isMage ? 'frost_nova' : 'dash_streak',
-            life: 0,
-            maxLife: isAssassin ? 0.42 : isMage ? 0.68 : 0.24,
-          });
+          if (!isGunner) {
+            this.slashes.push({
+              x: px,
+              y: py - 46,
+              facing,
+              vfx: isAssassin ? 'assassin_backstab' : isMage ? 'frost_nova' : 'dash_streak',
+              life: 0,
+              maxLife: isAssassin ? 0.42 : isMage ? 0.68 : 0.24,
+            });
+          }
         } else {
           arcadeSound.playSlash(heavy);
-          if (isMage && ev.skillId === 'upper') {
+          if (isGunner) {
+            // Gunner Basic Attacks (atk1/atk2/atk3/air_slash) & Upper (Z): 100% PURE RANGED MUZZLE FLASH + TRACER BEAM (ZERO SWORD ARC!)
+            const muzzleX = px + facing * 52;
+            const muzzleY = py - 58;
+            const baseAng = facing > 0 ? 0 : 180;
+            if (ev.skillId === 'upper') {
+              this.feel.addTrauma(0.18);
+              this.vfxEngine.spawnAdditiveBeam({ x: muzzleX, y: muzzleY, angleDeg: baseAng - facing * 12, length: 480, thickness: 26, color: 0x38bdf8, maxLife: 0.22 });
+              this.vfxEngine.spawnImpactBurst(muzzleX, muzzleY, 0xfde047, 1.35, 0.22);
+              this.vfxEngine.emitParticles({ x: muzzleX, y: muzzleY, count: 18, colors: [0x38bdf8, 0xfde047, 0xffffff], biasVy: -160, speedMax: 280, texture: 'vfx_star_burst' });
+            } else if (ev.skillId === 'atk3') {
+              for (const spread of [-8, 0, 8]) {
+                this.vfxEngine.spawnAdditiveBeam({ x: muzzleX, y: muzzleY + spread * 0.6, angleDeg: baseAng + spread * 0.45, length: 380, thickness: 16, color: spread === 0 ? 0xfde047 : 0x38bdf8, maxLife: 0.16 });
+              }
+              this.vfxEngine.spawnImpactBurst(muzzleX, muzzleY, 0xfde047, 1.25, 0.18);
+              this.vfxEngine.emitParticles({ x: muzzleX, y: muzzleY, count: 14, colors: [0xfde047, 0x38bdf8, 0xffffff], speedMax: 240, texture: 'vfx_star_burst' });
+            } else if (ev.skillId === 'atk2') {
+              this.vfxEngine.spawnAdditiveBeam({ x: muzzleX, y: muzzleY - 8, angleDeg: baseAng, length: 320, thickness: 12, color: 0x38bdf8, maxLife: 0.13 });
+              this.vfxEngine.spawnAdditiveBeam({ x: muzzleX - facing * 6, y: muzzleY + 6, angleDeg: baseAng, length: 300, thickness: 12, color: 0xfde047, maxLife: 0.13 });
+              this.vfxEngine.spawnImpactBurst(muzzleX, muzzleY - 4, 0x38bdf8, 0.95, 0.14);
+              this.vfxEngine.emitParticles({ x: muzzleX, y: muzzleY, count: 9, colors: [0xfde047, 0x38bdf8, 0xffffff], speedMax: 210 });
+            } else {
+              this.vfxEngine.spawnAdditiveBeam({ x: muzzleX, y: muzzleY, angleDeg: baseAng, length: 300, thickness: 12, color: 0xfde047, maxLife: 0.12 });
+              this.vfxEngine.spawnImpactBurst(muzzleX, muzzleY, 0xfde047, 0.85, 0.13);
+              this.vfxEngine.emitParticles({ x: muzzleX, y: muzzleY, count: 7, colors: [0xfde047, 0x38bdf8, 0xffffff], speedMax: 190 });
+            }
+          } else if (isMage && ev.skillId === 'upper') {
             const tx = px + facing * 195;
             this.feel.addTrauma(0.24);
             this.vfxEngine.spawnGroundMagicCircle({ x: tx, y: py + 4, color: 0x38bdf8, scale: 1.45, maxLife: 0.65, rotSpeed: 80 });
@@ -3051,29 +3170,31 @@ export default class PlayScene extends Phaser.Scene {
             });
             this.vfxEngine.emitParticles({ x: px + facing * 52, y: py - 52, count: heavy ? 14 : 6, colors: [col, 0xfef08a, 0xffffff], speedMax: 220 });
           }
-          this.slashes.push({
-            x: px + (isMage && ev.skillId === 'upper' ? facing * 195 : 0),
-            y: py - 54,
-            facing,
-            vfx:
-              isMage && ev.skillId === 'upper'
-                ? 'mage_star_pillar'
-                : isMage
-                  ? heavy
-                    ? 'mage_cast_heavy'
-                    : 'mage_cast_circle'
-                  : isAssassin
+          if (!isGunner) {
+            this.slashes.push({
+              x: px + (isMage && ev.skillId === 'upper' ? facing * 195 : 0),
+              y: py - 54,
+              facing,
+              vfx:
+                isMage && ev.skillId === 'upper'
+                  ? 'mage_star_pillar'
+                  : isMage
                     ? heavy
-                      ? 'assassin_cross_slash'
-                      : 'slash_light'
-                    : ev.skillId === 'upper'
-                      ? 'upper_arc'
-                      : heavy
-                        ? 'slash_heavy'
-                        : 'slash_light',
-            life: 0,
-            maxLife: isMage && ev.skillId === 'upper' ? 0.48 : isMage ? (heavy ? 0.32 : 0.22) : heavy ? 0.24 : 0.18,
-          });
+                      ? 'mage_cast_heavy'
+                      : 'mage_cast_circle'
+                    : isAssassin
+                      ? heavy
+                        ? 'assassin_cross_slash'
+                        : 'slash_light'
+                      : ev.skillId === 'upper'
+                        ? 'upper_arc'
+                        : heavy
+                          ? 'slash_heavy'
+                          : 'slash_light',
+              life: 0,
+              maxLife: isMage && ev.skillId === 'upper' ? 0.48 : isMage ? (heavy ? 0.32 : 0.22) : heavy ? 0.24 : 0.18,
+            });
+          }
         }
       } else if (ev.type === 'hit') {
         const sx = simXToScreen(ev.x);
@@ -3956,15 +4077,17 @@ export default class PlayScene extends Phaser.Scene {
         v.lineStyle(3, 0xe879f9, 0.8);
         v.strokeEllipse(x - dir * 38, y, 20, 62);
       } else if (pr.style === 'silver_bullet') {
-        // High-Velocity Silver-Wing Gunner Cyan-Gold Piercing Revolver Tracer!
-        v.fillStyle(0x0284c7, 0.42);
-        v.fillEllipse(x - dir * 34, y, 108, 16);
-        v.fillStyle(0x38bdf8, 0.85);
-        v.fillEllipse(x - dir * 18, y, 74, 8);
-        v.fillStyle(0xfef08a, 1);
-        v.fillEllipse(x + dir * 8, y, 26, 6);
+        // High-Velocity Silver-Wing Gunner Cyan-Gold Piercing Revolver Tracer + Shock Ring!
+        v.fillStyle(0x0284c7, 0.38);
+        v.fillEllipse(x - dir * 42, y, 134, 18);
+        v.fillStyle(0x38bdf8, 0.9);
+        v.fillEllipse(x - dir * 22, y, 88, 9);
+        v.fillStyle(0xfde047, 1);
+        v.fillEllipse(x + dir * 10, y, 30, 7);
         v.fillStyle(0xffffff, 1);
-        v.fillCircle(x + dir * 14, y, 4.5);
+        v.fillCircle(x + dir * 18, y, 5);
+        v.lineStyle(2, 0xe0f2fe, 0.8);
+        v.strokeEllipse(x + dir * 2, y, 8, 22);
       } else if (pr.style === 'venom_dart') {
         // Spinning Assassin Emerald Venom Shuriken / Dagger with toxic green trail!
         const spin = this.animClock * 24 + pr.uid;

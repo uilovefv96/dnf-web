@@ -20,6 +20,8 @@ export const MAX_CHARACTER_SLOTS = 4;
 
 export type DungeonDifficulty = 'normal' | 'abyss' | 'inferno';
 
+export type ControlScheme = 'wasd' | 'dnf';
+
 export interface GameSettings {
   sfxEnabled: boolean;
   bgmEnabled: boolean;
@@ -27,6 +29,7 @@ export interface GameSettings {
   bgmVolume: number; // 0..1
   shakeEnabled: boolean;
   lowVfx: boolean;
+  controlScheme: ControlScheme;
 }
 
 export function createDefaultSettings(): GameSettings {
@@ -37,6 +40,7 @@ export function createDefaultSettings(): GameSettings {
     bgmVolume: 0.45,
     shakeEnabled: true,
     lowVfx: false,
+    controlScheme: 'wasd',
   };
 }
 
@@ -154,6 +158,7 @@ function parseSettings(raw: unknown): GameSettings {
     bgmVolume: clamp01(raw.bgmVolume, def.bgmVolume),
     shakeEnabled: typeof raw.shakeEnabled === 'boolean' ? raw.shakeEnabled : def.shakeEnabled,
     lowVfx: typeof raw.lowVfx === 'boolean' ? raw.lowVfx : def.lowVfx,
+    controlScheme: raw.controlScheme === 'dnf' ? 'dnf' : 'wasd',
   };
 }
 

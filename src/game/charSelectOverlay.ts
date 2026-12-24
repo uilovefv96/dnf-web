@@ -107,6 +107,10 @@ export class CharSelectOverlayController {
     bindCheck('set-low-vfx', 'lowVfx');
     bindRange('set-sfx-vol', 'set-sfx-vol-val', 'sfxVolume');
     bindRange('set-bgm-vol', 'set-bgm-vol-val', 'bgmVolume');
+    document.getElementById('set-control-scheme')?.addEventListener('change', (e) => {
+      const val = (e.target as HTMLSelectElement).value === 'dnf' ? 'dnf' : 'wasd';
+      this.cb?.onUpdateSettings({ controlScheme: val });
+    });
 
     document.getElementById('btn-export-save')?.addEventListener('click', () => {
       if (!this.cb) return;
@@ -172,6 +176,8 @@ export class CharSelectOverlayController {
     (document.getElementById('set-bgm-on') as HTMLInputElement).checked = s.bgmEnabled;
     (document.getElementById('set-shake-on') as HTMLInputElement).checked = s.shakeEnabled;
     (document.getElementById('set-low-vfx') as HTMLInputElement).checked = s.lowVfx;
+    const schemeSel = document.getElementById('set-control-scheme') as HTMLSelectElement | null;
+    if (schemeSel) schemeSel.value = s.controlScheme ?? 'wasd';
     (document.getElementById('set-sfx-vol') as HTMLInputElement).value = String(Math.round(s.sfxVolume * 100));
     (document.getElementById('set-bgm-vol') as HTMLInputElement).value = String(Math.round(s.bgmVolume * 100));
     document.getElementById('set-sfx-vol-val')!.textContent = `${Math.round(s.sfxVolume * 100)}%`;

@@ -665,9 +665,11 @@ function stepPlayer(
       (p.activeSkill === 'atk1' ||
         p.activeSkill === 'atk2' ||
         p.activeSkill === 'atk3' ||
+        p.activeSkill === 'upper' ||
         p.activeSkill === 'air_slash' ||
         p.activeSkill === 'dash_slash' ||
-        p.activeSkill === 'wave_sword');
+        p.activeSkill === 'wave_sword' ||
+        p.activeSkill === 'draw_sword');
     const knightRuneS1Shoots =
       !isMage && !isAssassin && !isBlade && !isGunner && p.activeSkill === 'dash_slash' && runes.s1 === 'B';
     const fivePieceFormShoots =
@@ -682,6 +684,7 @@ function stepPlayer(
       const lvBonus = getSkillLevelDamageMult(p, p.activeSkill);
       const spawnProj = (opts: {
         dy?: number;
+        dirMult?: 1 | -1;
         speed: number;
         radX: number;
         radY: number;
@@ -691,13 +694,14 @@ function stepPlayer(
         maxLife: number;
         style: ProjectileState['style'];
       }) => {
+        const dir = (p.facing * (opts.dirMult ?? 1)) as 1 | -1;
         run.projectiles.push({
           uid: run.nextUid++,
           owner: 'player',
-          x: p.x + p.facing * 28,
+          x: p.x + dir * 28,
           y: clamp(p.y + (opts.dy ?? 0), STAGE.corridor.minY, STAGE.corridor.maxY),
           z: p.z + 18,
-          vx: p.facing * opts.speed,
+          vx: dir * opts.speed,
           damage: Math.max(1, Math.round(opts.dmg * lvBonus)),
           critChance: def.critChance + (opts.critBonus ?? 0),
           knockbackX: def.knockbackX,
@@ -715,17 +719,46 @@ function stepPlayer(
       };
 
       if (isGunner) {
-        if (p.activeSkill === 'wave_sword') {
+        if (p.activeSkill === 'draw_sword') {
+          // 移动乱射旋风: High-velocity 5-lane piercing barrage (+ 3-lane rear 360° salvo!)
+          for (const dy of [-32, -16, 0, 16, 32]) {
+            spawnProj({
+              dy,
+              speed: 860,
+              radX: 32,
+              radY: 26,
+              dmg: def.damage * (runes.s3 === 'B' ? 0.56 : 0.48),
+              critBonus: 0.18,
+              piercing: true,
+              maxLife: 0.78,
+              style: 'silver_bullet',
+            });
+          }
+          for (const dy of [-18, 0, 18]) {
+            spawnProj({
+              dy,
+              dirMult: -1,
+              speed: 820,
+              radX: 28,
+              radY: 24,
+              dmg: def.damage * (runes.s3 === 'B' ? 0.48 : 0.36),
+              critBonus: 0.16,
+              piercing: true,
+              maxLife: 0.7,
+              style: 'silver_bullet',
+            });
+          }
+        } else if (p.activeSkill === 'wave_sword') {
           for (const dy of [-28, -14, 0, 14, 28]) {
             spawnProj({
               dy,
-              speed: 740,
+              speed: 780,
               radX: 28,
               radY: 22,
               dmg: def.damage * (runes.s2 === 'B' ? 0.56 : 0.48),
               critBonus: 0.16,
               piercing: true,
-              maxLife: 0.68,
+              maxLife: 0.72,
               style: 'silver_bullet',
             });
           }
@@ -734,39 +767,66 @@ function stepPlayer(
           for (const dy of count) {
             spawnProj({
               dy,
-              speed: 780,
+              speed: 820,
               radX: 26,
               radY: 20,
               dmg: def.damage * 0.62,
+              critBonus: 0.14,
+              piercing: true,
+              maxLife: 0.74,
+              style: 'silver_bullet',
+            });
+          }
+        } else if (p.activeSkill === 'upper') {
+          // 远程浮空爆破狙击弹 (launches distant enemies skyward!)
+          spawnProj({
+            speed: 860,
+            radX: 34,
+            radY: 28,
+            dmg: def.damage * 1.05,
+            critBonus: 0.16,
+            piercing: true,
+            maxLife: 0.74,
+            style: 'silver_bullet',
+          });
+        } else if (p.activeSkill === 'atk3') {
+          for (const dy of [-11, 0, 11]) {
+            spawnProj({
+              dy,
+              speed: 880,
+              radX: 26,
+              radY: 20,
+              dmg: def.damage * 0.54,
               critBonus: 0.14,
               piercing: true,
               maxLife: 0.72,
               style: 'silver_bullet',
             });
           }
-        } else if (p.activeSkill === 'atk3') {
-          for (const dy of [-10, 0, 10]) {
+        } else if (p.activeSkill === 'atk2') {
+          // 双枪交替连射 (2 crisp offset high-speed bullets!)
+          for (const dy of [-7, 7]) {
             spawnProj({
               dy,
-              speed: 760,
+              speed: 860,
               radX: 24,
               radY: 20,
-              dmg: def.damage * 0.52,
+              dmg: def.damage * 0.62,
               critBonus: 0.12,
-              piercing: true,
-              maxLife: 0.68,
+              piercing: false,
+              maxLife: 0.72,
               style: 'silver_bullet',
             });
           }
         } else {
           spawnProj({
-            speed: 790,
+            speed: 850,
             radX: 26,
             radY: 22,
-            dmg: def.damage * 0.96,
-            critBonus: 0.1,
+            dmg: def.damage * 1.02,
+            critBonus: 0.12,
             piercing: false,
-            maxLife: 0.72,
+            maxLife: 0.74,
             style: 'silver_bullet',
           });
         }
