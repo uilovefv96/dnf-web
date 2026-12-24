@@ -312,6 +312,7 @@ export default class PlayScene extends Phaser.Scene {
   private actorPlates = new Map<TownActor['id'], Phaser.GameObjects.Text>();
   private actorBubbles = new Map<TownActor['id'], Phaser.GameObjects.Text>();
   private enemySprites = new Map<number, Phaser.GameObjects.Image>();
+  private bulletSprites = new Map<number, Phaser.GameObjects.Image>();
 
   private slashes: SlashEffect[] = [];
   private floatTexts: FloatingText[] = [];
@@ -1653,6 +1654,8 @@ export default class PlayScene extends Phaser.Scene {
   private clearEnemySprites(): void {
     for (const spr of this.enemySprites.values()) spr.destroy();
     this.enemySprites.clear();
+    for (const spr of this.bulletSprites.values()) spr.destroy();
+    this.bulletSprites.clear();
   }
 
   private usePotion(kind: 'hp' | 'mp'): void {
@@ -2816,7 +2819,7 @@ export default class PlayScene extends Phaser.Scene {
         }
 
         if (ev.skillId === 'neo_awakening') {
-          // Lv.20 SECOND AWAKENING (二觉终焉真觉醒) — Golden-Crimson Colossal Cut-In + 10 Sky Judgment Beams!
+          // Lv.20 SECOND AWAKENING (二觉终焉真觉醒)
           arcadeSound.playEpicShine();
           arcadeSound.playSkill(true);
           this.feel.triggerFlash(0.6);
@@ -2825,23 +2828,82 @@ export default class PlayScene extends Phaser.Scene {
           const neoMeta = NEO_AWAKENING_META[this.heroClass];
           hudOverlay.triggerAwakeningCutIn(this.heroClass, neoMeta.titleZh, neoMeta.subtitleZh, true);
           const cx = px + facing * 130;
-          this.vfxEngine.spawnGroundMagicCircle({ x: cx, y: py + 4, color: 0xfde047, scale: 3.4, maxLife: 2.0, rotSpeed: 64 });
-          this.vfxEngine.spawnGroundMagicCircle({ x: cx, y: py + 4, color: 0xf43f5e, scale: 2.5, maxLife: 1.9, rotSpeed: -88 });
-          this.vfxEngine.spawnGroundCrack(cx, py + 6, 0xfde047, 2.2, 2.5);
-          for (let k = 0; k < 10; k++) {
-            this.time.delayedCall(70 + k * 95, () => {
-              if (this.mode !== 'dungeon') return;
-              const bx = cx + (k - 4.5) * 68;
-              const by = py + (k % 2 === 0 ? -24 : 26);
-              const col = k % 2 === 0 ? 0xfde047 : 0xf43f5e;
-              this.feel.addTrauma(0.24);
-              this.vfxEngine.spawnAdditiveBeam({ x: bx, y: by, angleDeg: -90, length: 620, thickness: 88, color: col, maxLife: 0.48 });
-              this.vfxEngine.spawnSlashCrescent({ x: bx, y: by - 48, facing: (k % 2 === 0 ? facing : -facing) as 1 | -1, color: col, scale: 1.7, angleDeg: k % 2 === 0 ? -30 : 30, maxLife: 0.34 });
-              this.vfxEngine.spawnImpactBurst(bx, by - 24, 0xfef08a, 1.9, 0.36);
-              this.vfxEngine.emitParticles({ x: bx, y: by - 24, count: 16, colors: [0xfde047, 0xf43f5e, 0x38bdf8, 0xffffff], biasVy: -200, speedMax: 360, texture: 'vfx_star_burst' });
-            });
+          if (isGunner) {
+            // Center Seventh Flow right onto the enemy cluster in front of Gunner (true ranged lock-on!)
+            const frontEnemies = this.run.enemies.filter((e) => e.state !== 'dead');
+            const gcx =
+              frontEnemies.length > 0
+                ? Phaser.Math.Clamp(
+                    frontEnemies.reduce((acc, e) => acc + simXToScreen(e.x), 0) / frontEnemies.length,
+                    px - 420,
+                    px + 420,
+                  )
+                : px + facing * 240;
+            // Authentic DNF Male Ranger 2nd Awakening — SEVENTH FLOW (第七翼动 · 掠天之翼):
+            // 7 ultra-fast screen-tearing cyan-teal & crimson-gold Z-dash slash trails + Raven feathers + sniper headshot lock-ons + brass shell rain!
+            this.vfxEngine.spawnRevolverCylinder(gcx, py - 58, 1.55, 0x38bdf8, 1.45);
+            this.vfxEngine.spawnGroundMagicCircle({ x: gcx, y: py + 4, color: 0x38bdf8, scale: 3.3, maxLife: 1.85, rotSpeed: 105 });
+            this.vfxEngine.emitRavenFeathers({ x: gcx, y: py - 68, count: 32, colors: [0x22d3ee, 0xe0f2fe, 0xf43f5e, 0xfde047], spreadX: 440, spreadY: 160 });
+            const zPoints: [number, number, number][] = [
+              [-240, -90, 14],
+              [230, -45, 166],
+              [-210, -25, 12],
+              [240, -105, -162],
+              [-190, -70, -16],
+              [210, -20, 172],
+              [0, -64, 0],
+            ];
+            for (let k = 0; k < zPoints.length; k++) {
+              const [ox, oy, ang] = zPoints[k];
+              const isFinal = k === zPoints.length - 1;
+              this.time.delayedCall(65 + k * 105, () => {
+                if (this.mode !== 'dungeon') return;
+                const tx = gcx + ox;
+                const ty = py + oy;
+                const col = isFinal ? 0xfde047 : k % 2 === 0 ? 0x22d3ee : 0xf43f5e;
+                this.feel.addTrauma(isFinal ? 0.42 : 0.2);
+                this.vfxEngine.spawnAdditiveBeam({
+                  x: tx,
+                  y: ty,
+                  angleDeg: ang,
+                  length: isFinal ? 1050 : 780,
+                  thickness: isFinal ? 76 : 36,
+                  color: col,
+                  maxLife: isFinal ? 0.52 : 0.3,
+                  originX: 0.5,
+                });
+                this.vfxEngine.spawnHeadshotReticle(tx, ty, isFinal ? 1.15 : 0.62, isFinal ? 0xfde047 : 0xf43f5e, isFinal ? 0.58 : 0.38);
+                this.vfxEngine.spawnMuzzleFlash({ x: tx - 28, y: ty, facing: k % 2 === 0 ? 1 : -1, scale: isFinal ? 1.25 : 0.72, angleDeg: ang * 0.2, color: col });
+                this.vfxEngine.spawnExitBlast(tx, ty, k % 2 === 0 ? 1 : -1, isFinal ? 1.35 : 0.85, isFinal ? 0xfde047 : 0xf43f5e);
+                this.vfxEngine.emitRavenFeathers({ x: tx, y: ty, count: isFinal ? 22 : 9, colors: [0x22d3ee, 0xf43f5e, 0xfde047, 0xffffff], spreadX: 140, spreadY: 80 });
+                this.vfxEngine.spawnShellCasings(px, py - 62, py + 6, facing, isFinal ? 8 : 3);
+                if (isFinal) {
+                  this.feel.triggerFlash(0.42);
+                  this.vfxEngine.spawnImpactBurst(gcx, py - 58, 0xfde047, 2.8, 0.5);
+                  this.vfxEngine.spawnGroundCrack(gcx, py + 6, 0x38bdf8, 2.3, 2.4);
+                }
+              });
+            }
+            this.slashes.push({ x: gcx, y: py - 58, facing, vfx: 'gunner_seventh_flow', life: 0, maxLife: 1.55 });
+          } else {
+            this.vfxEngine.spawnGroundMagicCircle({ x: cx, y: py + 4, color: 0xfde047, scale: 3.4, maxLife: 2.0, rotSpeed: 64 });
+            this.vfxEngine.spawnGroundMagicCircle({ x: cx, y: py + 4, color: 0xf43f5e, scale: 2.5, maxLife: 1.9, rotSpeed: -88 });
+            this.vfxEngine.spawnGroundCrack(cx, py + 6, 0xfde047, 2.2, 2.5);
+            for (let k = 0; k < 10; k++) {
+              this.time.delayedCall(70 + k * 95, () => {
+                if (this.mode !== 'dungeon') return;
+                const bx = cx + (k - 4.5) * 68;
+                const by = py + (k % 2 === 0 ? -24 : 26);
+                const col = k % 2 === 0 ? 0xfde047 : 0xf43f5e;
+                this.feel.addTrauma(0.24);
+                this.vfxEngine.spawnAdditiveBeam({ x: bx, y: by, angleDeg: -90, length: 620, thickness: 88, color: col, maxLife: 0.48 });
+                this.vfxEngine.spawnSlashCrescent({ x: bx, y: by - 48, facing: (k % 2 === 0 ? facing : -facing) as 1 | -1, color: col, scale: 1.7, angleDeg: k % 2 === 0 ? -30 : 30, maxLife: 0.34 });
+                this.vfxEngine.spawnImpactBurst(bx, by - 24, 0xfef08a, 1.9, 0.36);
+                this.vfxEngine.emitParticles({ x: bx, y: by - 24, count: 16, colors: [0xfde047, 0xf43f5e, 0x38bdf8, 0xffffff], biasVy: -200, speedMax: 360, texture: 'vfx_star_burst' });
+              });
+            }
+            this.slashes.push({ x: px, y: py - 62, facing, vfx: 'tempest_domain', life: 0, maxLife: 1.55 });
           }
-          this.slashes.push({ x: px, y: py - 62, facing, vfx: 'tempest_domain', life: 0, maxLife: 1.55 });
         } else if (ev.skillId === 'dark_tempest') {
           arcadeSound.playSkill(true);
           this.feel.triggerFlash(0.42);
@@ -2880,21 +2942,49 @@ export default class PlayScene extends Phaser.Scene {
 
           const cx = px + facing * 120;
           if (isGunner) {
-            this.vfxEngine.spawnGroundMagicCircle({ x: cx, y: py + 4, color: 0x38bdf8, scale: 3.0, maxLife: 1.55, rotSpeed: 85 });
-            this.vfxEngine.spawnGroundCrack(cx, py + 6, 0x38bdf8, 1.8, 2.0);
-            for (let k = 0; k < 12; k++) {
-              this.time.delayedCall(55 + k * 72, () => {
+            // Center Scud Genocide bullet rain directly over the enemy zone in front of Gunner!
+            const frontEnemies = this.run.enemies.filter((e) => e.state !== 'dead');
+            const gcx =
+              frontEnemies.length > 0
+                ? Phaser.Math.Clamp(
+                    frontEnemies.reduce((acc, e) => acc + simXToScreen(e.x), 0) / frontEnemies.length,
+                    px - 420,
+                    px + 420,
+                  )
+                : px + facing * 240;
+            // Authentic DNF 1st Awakening — SCUD GENOCIDE (疯狂屠戮):
+            // Spinning giant golden 6-chamber cylinder overhead + sniper lock-on crosshairs + 18 blazing downward diagonal bullet-rain streaks + fiery ground craters + brass shell shower!
+            this.vfxEngine.spawnRevolverCylinder(gcx, py - 148, 1.45, 0xfbbf24, 1.45);
+            this.vfxEngine.spawnGroundMagicCircle({ x: gcx, y: py + 4, color: 0xf97316, scale: 2.95, maxLife: 1.55, rotSpeed: 90 });
+            this.vfxEngine.spawnGroundCrack(gcx, py + 6, 0xf97316, 1.95, 2.2);
+            // Snap sniper reticles onto living enemies!
+            for (const en of this.run.enemies) {
+              if (en.state === 'dead') continue;
+              this.vfxEngine.spawnHeadshotReticle(simXToScreen(en.x), simYToScreen(en.y) - 56, 0.72, 0xf43f5e, 0.75);
+            }
+            for (let k = 0; k < 18; k++) {
+              this.time.delayedCall(45 + k * 56, () => {
                 if (this.mode !== 'dungeon') return;
-                const sx2 = cx + (Math.random() - 0.5) * 380;
-                const sy2 = py - 52 + (Math.random() - 0.5) * 120;
-                const ang = -40 + (k * 37) % 80;
-                const col = k % 2 === 0 ? 0x38bdf8 : 0xfde047;
-                this.feel.addTrauma(0.16);
-                this.vfxEngine.spawnAdditiveBeam({ x: sx2, y: sy2, angleDeg: ang, length: 540, thickness: 28, color: col, maxLife: 0.26, originX: 0.5 });
-                this.vfxEngine.spawnImpactBurst(sx2, sy2, col, 1.35, 0.24);
-                this.vfxEngine.emitParticles({ x: sx2, y: sy2, count: 10, colors: [0x38bdf8, 0xfde047, 0xffffff], speedMax: 320, texture: 'vfx_star_burst' });
+                const tx = gcx + (Math.random() - 0.5) * 420;
+                const ty = py + (Math.random() - 0.5) * 70;
+                const skyX = tx - facing * (120 + Math.random() * 90);
+                const skyY = ty - 340;
+                const ang = (Math.atan2(ty - skyY, tx - skyX) * 180) / Math.PI;
+                const col = k % 3 === 0 ? 0x38bdf8 : k % 2 === 0 ? 0xf97316 : 0xfde047;
+                this.feel.addTrauma(0.14);
+                this.vfxEngine.spawnBulletStreak({ x: skyX, y: skyY, angleDeg: ang, speed: 1750, scaleX: 1.35, scaleY: 0.75, color: col, maxLife: 0.22 });
+                this.vfxEngine.spawnMuzzleFlash({ x: skyX, y: skyY, facing, scale: 0.52, angleDeg: ang, color: col, maxLife: 0.12 });
+                this.vfxEngine.spawnImpactBurst(tx, ty - 14, col, 1.35, 0.24);
+                this.vfxEngine.spawnExitBlast(tx, ty - 18, facing, 0.78, 0xff6b35);
+                if (k % 3 === 0) {
+                  this.vfxEngine.spawnGroundCrack(tx, ty + 4, 0xf97316, 0.85, 1.4);
+                  this.vfxEngine.spawnHeadshotReticle(tx, ty - 36, 0.54, 0xf43f5e, 0.36);
+                }
+                this.vfxEngine.spawnShellCasings(px, py - 68, py + 6, facing, 2);
+                this.vfxEngine.emitParticles({ x: tx, y: ty - 12, count: 8, colors: [0xf97316, 0xfde047, 0x38bdf8, 0xffffff], biasVy: -180, speedMax: 300, texture: 'vfx_star_burst' });
               });
             }
+            this.slashes.push({ x: gcx, y: py - 58, facing, vfx: 'gunner_scud_genocide', life: 0, maxLife: 1.35 });
           } else if (isMage) {
             this.vfxEngine.spawnGroundMagicCircle({ x: cx, y: py + 4, color: 0xe879f9, scale: 3.0, maxLife: 1.75, rotSpeed: 42 });
             this.vfxEngine.spawnGroundMagicCircle({ x: cx, y: py + 4, color: 0xfde047, scale: 2.2, maxLife: 1.65, rotSpeed: -65 });
@@ -3004,26 +3094,25 @@ export default class PlayScene extends Phaser.Scene {
           this.feel.zoomBoost = Math.max(this.feel.zoomBoost, 0.055);
           this.feel.triggerFlash(0.24);
           if (isGunner) {
-            // Gunner K/D 移动乱射旋风: 360° High-Speed Dual Revolver Bullet Storm (PURE RANGED — ZERO SWORD ARC!)
-            this.vfxEngine.spawnGroundMagicCircle({ x: px, y: py + 4, color: 0x38bdf8, scale: 2.15, maxLife: 0.72, rotSpeed: 140 });
-            for (let b = 0; b < 8; b++) {
-              this.time.delayedCall(b * 42, () => {
+            // Authentic DNF WILD SHOT (乱射旋风 — modeled on Real DNF Wild Shot explosive white-gold-orange 360° gunfire storm!):
+            this.vfxEngine.spawnRevolverCylinder(px, py - 56, 1.15, 0xfde047, 0.82);
+            this.vfxEngine.spawnGroundMagicCircle({ x: px, y: py + 4, color: 0xf97316, scale: 2.25, maxLife: 0.85, rotSpeed: 160 });
+            for (let b = 0; b < 16; b++) {
+              this.time.delayedCall(b * 34, () => {
                 if (this.mode !== 'dungeon') return;
-                const dirAngle = b % 2 === 0 ? (facing > 0 ? 0 : 180) + (b - 3.5) * 6 : (facing > 0 ? 180 : 0) + (b - 3.5) * 6;
-                const col = b % 2 === 0 ? 0x38bdf8 : 0xfde047;
-                this.vfxEngine.spawnAdditiveBeam({
-                  x: px,
-                  y: py - 56 + ((b % 3) - 1) * 16,
-                  angleDeg: dirAngle,
-                  length: 560,
-                  thickness: 22,
-                  color: col,
-                  maxLife: 0.2,
-                });
-                this.vfxEngine.spawnImpactBurst(px + (b % 2 === 0 ? facing : -facing) * 44, py - 56, col, 1.15, 0.18);
+                const side: 1 | -1 = b % 2 === 0 ? facing : (-facing as 1 | -1);
+                const spread = ((b % 5) - 2) * 11;
+                const ang = (side > 0 ? 0 : 180) + spread;
+                const my = py - 56 + ((b % 3) - 1) * 16;
+                const col = b % 3 === 0 ? 0x38bdf8 : b % 2 === 0 ? 0xfde047 : 0xff7a2f;
+                this.vfxEngine.spawnMuzzleFlash({ x: px + side * 26, y: my, facing: side, scale: 0.72 + (b % 3) * 0.14, angleDeg: spread * 0.6, color: col, maxLife: 0.13 });
+                this.vfxEngine.spawnBulletStreak({ x: px + side * 34, y: my, angleDeg: ang, speed: 1450, scaleX: 1.15, scaleY: 0.68, color: col, maxLife: 0.22 });
+                this.vfxEngine.spawnImpactBurst(px + side * 38, my, 0xfef08a, 0.95, 0.16);
+                this.vfxEngine.spawnShellCasings(px, py - 58, py + 6, side, 2);
               });
             }
-            this.vfxEngine.emitParticles({ x: px, y: py - 54, count: 42, spreadX: 160, colors: [0x38bdf8, 0xfde047, 0xffffff], speedMax: 340, texture: 'vfx_star_burst' });
+            this.vfxEngine.emitParticles({ x: px, y: py - 54, count: 44, spreadX: 180, spreadY: 70, colors: [0xfde047, 0xff7a2f, 0x38bdf8, 0xffffff], speedMax: 360, texture: 'vfx_star_burst' });
+            this.slashes.push({ x: px, y: py - 56, facing, vfx: 'gunner_wild_shot', life: 0, maxLife: 0.68 });
           } else if (isMage) {
             // Colossal Additive Solar Laser Beam(s) + Ground Scorch Cracks + 42 Blazing Embers!
             const beamOffsets = runes.s3 === 'B' ? [-44, 0, 44] : [0];
@@ -3095,24 +3184,38 @@ export default class PlayScene extends Phaser.Scene {
           this.feel.addTrauma(0.3);
           this.feel.triggerFlash(0.16);
           if (isGunner) {
-            // Gunner J/S 爆头散弹风暴: Wide 5-Beam High-Caliber Revolver Fan Blast (PURE RANGED!)
-            const muzzleX = px + facing * 50;
+            // Authentic DNF MULTI-HEADSHOT (多重爆头风暴):
+            // Giant spinning 6-chamber golden cylinder behind Gunner + crimson sniper lock-on crosshairs snapping onto every living enemy + 5 high-caliber piercing headshot blasts + bouncing shells!
+            const muzzleX = px + facing * 48;
             const muzzleY = py - 56;
             const baseAng = facing > 0 ? 0 : 180;
-            this.vfxEngine.spawnGroundMagicCircle({ x: px, y: py + 4, color: 0xfde047, scale: 1.55, maxLife: 0.52, rotSpeed: 90 });
-            for (const spread of [-18, -9, 0, 9, 18]) {
-              this.vfxEngine.spawnAdditiveBeam({
+            this.vfxEngine.spawnRevolverCylinder(px, py - 58, 1.05, 0xf43f5e, 0.62);
+            this.vfxEngine.spawnMuzzleFlash({ x: muzzleX, y: muzzleY, facing, scale: 1.05, color: 0xfde047, maxLife: 0.18 });
+            this.vfxEngine.spawnShellCasings(px, py - 58, py + 6, facing, 8);
+            // Snap crimson-gold tactical sniper reticles onto living enemies in front!
+            let locked = 0;
+            for (const en of this.run.enemies) {
+              if (en.state === 'dead') continue;
+              const ex = simXToScreen(en.x);
+              const ey = simYToScreen(en.y) - 56;
+              this.vfxEngine.spawnHeadshotReticle(ex, ey, 0.72, 0xf43f5e, 0.46);
+              locked++;
+              if (locked >= 6) break;
+            }
+            for (const spread of [-14, -7, 0, 7, 14]) {
+              this.vfxEngine.spawnBulletStreak({
                 x: muzzleX,
-                y: muzzleY,
+                y: muzzleY + spread * 0.5,
                 angleDeg: baseAng + spread,
-                length: 460,
-                thickness: spread === 0 ? 28 : 18,
-                color: spread === 0 ? 0xfde047 : 0x38bdf8,
-                maxLife: 0.22,
+                speed: 1550,
+                scaleX: spread === 0 ? 1.35 : 1.05,
+                scaleY: spread === 0 ? 0.85 : 0.62,
+                color: spread === 0 ? 0xf43f5e : 0xfde047,
+                maxLife: 0.24,
               });
             }
-            this.vfxEngine.spawnImpactBurst(muzzleX, muzzleY, 0xfde047, 1.55, 0.24);
-            this.vfxEngine.emitParticles({ x: muzzleX, y: muzzleY, count: 30, spreadX: 90, colors: [0xfde047, 0x38bdf8, 0xffffff], speedMax: 320, texture: 'vfx_star_burst' });
+            this.vfxEngine.spawnImpactBurst(muzzleX, muzzleY, 0xfde047, 1.45, 0.22);
+            this.vfxEngine.emitParticles({ x: muzzleX, y: muzzleY, count: 28, spreadX: 80, colors: [0xf43f5e, 0xfde047, 0x38bdf8, 0xffffff], speedMax: 330, texture: 'vfx_star_burst' });
           } else if (isMage) {
             this.vfxEngine.spawnGroundMagicCircle({ x: px, y: py + 4, color: 0x38bdf8, scale: 1.8, maxLife: 0.75, rotSpeed: 65 });
             for (const bx of [px - 88, px, px + 88]) {
@@ -3150,23 +3253,27 @@ export default class PlayScene extends Phaser.Scene {
           this.feel.addTrauma(0.28);
           this.feel.triggerFlash(0.16);
           if (isGunner) {
-            // Gunner H/A 瞬步滑铲乱射: Low-Slide Dual Revolver Rapid Tracer Salvo (PURE RANGED!)
+            // Authentic DNF Slide Rapid Shot (瞬步滑铲乱射): Slide friction sparks + staggered dual muzzle starbursts + cyan-gold bullet streaks + bouncing brass shells!
             const muzzleX = px + facing * 48;
             const muzzleY = py - 46;
             const baseAng = facing > 0 ? 0 : 180;
-            for (const spread of [-10, 0, 10]) {
-              this.vfxEngine.spawnAdditiveBeam({
+            this.vfxEngine.spawnMuzzleFlash({ x: muzzleX, y: muzzleY, facing, scale: 0.82, color: 0x38bdf8, maxLife: 0.16 });
+            this.vfxEngine.spawnShellCasings(px, py - 48, py + 6, facing, 5);
+            for (const spread of [-8, 0, 8]) {
+              this.vfxEngine.spawnBulletStreak({
                 x: muzzleX,
                 y: muzzleY + spread * 0.7,
                 angleDeg: baseAng + spread * 0.5,
-                length: 420,
-                thickness: 18,
+                speed: 1450,
+                scaleX: 1.05,
+                scaleY: 0.62,
                 color: spread === 0 ? 0xfde047 : 0x38bdf8,
                 maxLife: 0.2,
               });
             }
-            this.vfxEngine.spawnImpactBurst(muzzleX, muzzleY, 0x38bdf8, 1.35, 0.22);
-            this.vfxEngine.emitParticles({ x: muzzleX, y: muzzleY, count: 26, spreadX: 90, colors: [0x38bdf8, 0xfde047, 0xffffff], speedMax: 300, texture: 'vfx_star_burst' });
+            // Slide boot friction sparks on floor!
+            this.vfxEngine.emitParticles({ x: px - facing * 18, y: py + 2, count: 16, spreadX: 48, spreadY: 10, colors: [0xfde047, 0xf97316, 0x38bdf8], biasVy: -90, speedMax: 220 });
+            this.vfxEngine.spawnImpactBurst(muzzleX, muzzleY, 0x38bdf8, 1.25, 0.2);
           } else if (isMage) {
             this.vfxEngine.spawnGroundMagicCircle({ x: px, y: py + 4, color: 0x67e8f9, scale: 2.35, maxLife: 0.85, rotSpeed: 48 });
             this.vfxEngine.spawnGroundCrack(px, py + 4, 0x38bdf8, 1.55, 1.5);
@@ -3200,29 +3307,32 @@ export default class PlayScene extends Phaser.Scene {
         } else {
           arcadeSound.playSlash(heavy);
           if (isGunner) {
-            // Gunner Basic Attacks (atk1/atk2/atk3/air_slash) & Upper (Z): 100% PURE RANGED MUZZLE FLASH + TRACER BEAM (ZERO SWORD ARC!)
-            const muzzleX = px + facing * 52;
+            // Authentic DNF Revolver Basic Attacks (atk1/atk2/atk3/air_slash) & Upper (Z):
+            // Multi-petal blazing starburst muzzle flash + bouncing golden brass shell casings + sniper headshot reticle on atk3/upper! (ZERO SWORD ARCS!)
+            const muzzleX = px + facing * 48;
             const muzzleY = py - 58;
             const baseAng = facing > 0 ? 0 : 180;
             if (ev.skillId === 'upper') {
               this.feel.addTrauma(0.18);
-              this.vfxEngine.spawnAdditiveBeam({ x: muzzleX, y: muzzleY, angleDeg: baseAng - facing * 12, length: 480, thickness: 26, color: 0x38bdf8, maxLife: 0.22 });
-              this.vfxEngine.spawnImpactBurst(muzzleX, muzzleY, 0xfde047, 1.35, 0.22);
-              this.vfxEngine.emitParticles({ x: muzzleX, y: muzzleY, count: 18, colors: [0x38bdf8, 0xfde047, 0xffffff], biasVy: -160, speedMax: 280, texture: 'vfx_star_burst' });
+              this.vfxEngine.spawnMuzzleFlash({ x: muzzleX, y: muzzleY, facing, scale: 0.92, angleDeg: -facing * 12, color: 0xfde047, maxLife: 0.16 });
+              this.vfxEngine.spawnBulletStreak({ x: muzzleX, y: muzzleY, angleDeg: baseAng - facing * 10, speed: 1450, scaleX: 1.2, scaleY: 0.78, color: 0x38bdf8, maxLife: 0.22 });
+              this.vfxEngine.spawnShellCasings(px, py - 58, py + 6, facing, 3);
+              this.vfxEngine.emitParticles({ x: muzzleX, y: muzzleY, count: 14, colors: [0x38bdf8, 0xfde047, 0xffffff], biasVy: -150, speedMax: 260, texture: 'vfx_star_burst' });
             } else if (ev.skillId === 'atk3') {
-              for (const spread of [-8, 0, 8]) {
-                this.vfxEngine.spawnAdditiveBeam({ x: muzzleX, y: muzzleY + spread * 0.6, angleDeg: baseAng + spread * 0.45, length: 380, thickness: 16, color: spread === 0 ? 0xfde047 : 0x38bdf8, maxLife: 0.16 });
+              this.vfxEngine.spawnMuzzleFlash({ x: muzzleX, y: muzzleY, facing, scale: 0.96, color: 0xf43f5e, maxLife: 0.16 });
+              for (const spread of [-7, 0, 7]) {
+                this.vfxEngine.spawnBulletStreak({ x: muzzleX, y: muzzleY + spread * 0.5, angleDeg: baseAng + spread * 0.45, speed: 1500, scaleX: 1.05, scaleY: 0.62, color: spread === 0 ? 0xf43f5e : 0xfde047, maxLife: 0.18 });
               }
-              this.vfxEngine.spawnImpactBurst(muzzleX, muzzleY, 0xfde047, 1.25, 0.18);
-              this.vfxEngine.emitParticles({ x: muzzleX, y: muzzleY, count: 14, colors: [0xfde047, 0x38bdf8, 0xffffff], speedMax: 240, texture: 'vfx_star_burst' });
+              this.vfxEngine.spawnShellCasings(px, py - 58, py + 6, facing, 3);
+              this.vfxEngine.emitParticles({ x: muzzleX, y: muzzleY, count: 14, colors: [0xfde047, 0xf43f5e, 0x38bdf8, 0xffffff], speedMax: 240, texture: 'vfx_star_burst' });
             } else if (ev.skillId === 'atk2') {
-              this.vfxEngine.spawnAdditiveBeam({ x: muzzleX, y: muzzleY - 8, angleDeg: baseAng, length: 320, thickness: 12, color: 0x38bdf8, maxLife: 0.13 });
-              this.vfxEngine.spawnAdditiveBeam({ x: muzzleX - facing * 6, y: muzzleY + 6, angleDeg: baseAng, length: 300, thickness: 12, color: 0xfde047, maxLife: 0.13 });
-              this.vfxEngine.spawnImpactBurst(muzzleX, muzzleY - 4, 0x38bdf8, 0.95, 0.14);
+              this.vfxEngine.spawnMuzzleFlash({ x: muzzleX, y: muzzleY - 8, facing, scale: 0.64, color: 0x38bdf8, maxLife: 0.12 });
+              this.vfxEngine.spawnMuzzleFlash({ x: muzzleX - facing * 6, y: muzzleY + 6, facing, scale: 0.64, color: 0xfde047, maxLife: 0.12 });
+              this.vfxEngine.spawnShellCasings(px, py - 58, py + 6, facing, 2);
               this.vfxEngine.emitParticles({ x: muzzleX, y: muzzleY, count: 9, colors: [0xfde047, 0x38bdf8, 0xffffff], speedMax: 210 });
             } else {
-              this.vfxEngine.spawnAdditiveBeam({ x: muzzleX, y: muzzleY, angleDeg: baseAng, length: 300, thickness: 12, color: 0xfde047, maxLife: 0.12 });
-              this.vfxEngine.spawnImpactBurst(muzzleX, muzzleY, 0xfde047, 0.85, 0.13);
+              this.vfxEngine.spawnMuzzleFlash({ x: muzzleX, y: muzzleY, facing, scale: 0.62, color: 0xfde047, maxLife: 0.12 });
+              this.vfxEngine.spawnShellCasings(px, py - 58, py + 6, facing, 1);
               this.vfxEngine.emitParticles({ x: muzzleX, y: muzzleY, count: 7, colors: [0xfde047, 0x38bdf8, 0xffffff], speedMax: 190 });
             }
           } else if (isMage && ev.skillId === 'upper') {
@@ -3310,12 +3420,21 @@ export default class PlayScene extends Phaser.Scene {
           const isMage = this.heroClass === 'mage';
           const isAssassin = this.heroClass === 'assassin';
           const isBlade = this.heroClass === 'blade';
+          const isGunner = this.heroClass === 'gunner';
           this.dpsTracker.recordHit(ev.damage, ev.sourceSkill);
           arcadeSound.playHit(Boolean(ev.crit), Boolean(ev.crit || ev.armorBroken));
           if (ev.armorBroken || ev.tier === 'large') {
             this.feel.trigger(ev.tier);
           } else if (ev.crit) {
             this.feel.trigger('small');
+          }
+          if (isGunner) {
+            // Authentic DNF Headshot fiery crimson-orange piercing exit-wound cone blasting out the back of hit enemy!
+            const hitDir: 1 | -1 = ev.x >= this.run.player.x ? 1 : -1;
+            this.vfxEngine.spawnExitBlast(sx, sy, hitDir, ev.crit ? 0.92 : 0.62, ev.crit ? 0xf43f5e : 0xff7a2f);
+            if (ev.crit || ev.armorBroken || ev.sourceSkill === 'atk3' || ev.sourceSkill === 'wave_sword') {
+              this.vfxEngine.spawnHeadshotReticle(sx, sy, ev.crit ? 0.56 : 0.44, ev.crit ? 0xf43f5e : 0xfde047, 0.28);
+            }
           }
           const impactCol = ev.armorBroken
             ? 0xfacc15
@@ -4210,17 +4329,7 @@ export default class PlayScene extends Phaser.Scene {
         v.lineStyle(3, 0xe879f9, 0.8);
         v.strokeEllipse(x - dir * 38, y, 20, 62);
       } else if (pr.style === 'silver_bullet') {
-        // High-Velocity Silver-Wing Gunner Cyan-Gold Piercing Revolver Tracer + Shock Ring!
-        v.fillStyle(0x0284c7, 0.38);
-        v.fillEllipse(x - dir * 42, y, 134, 18);
-        v.fillStyle(0x38bdf8, 0.9);
-        v.fillEllipse(x - dir * 22, y, 88, 9);
-        v.fillStyle(0xfde047, 1);
-        v.fillEllipse(x + dir * 10, y, 30, 7);
-        v.fillStyle(0xffffff, 1);
-        v.fillCircle(x + dir * 18, y, 5);
-        v.lineStyle(2, 0xe0f2fe, 0.8);
-        v.strokeEllipse(x + dir * 2, y, 8, 22);
+        // Rendered with crisp WebGL additive vfx_bullet_comet sprite below!
       } else if (pr.style === 'venom_dart') {
         // Spinning Assassin Emerald Venom Shuriken / Dagger with toxic green trail!
         const spin = this.animClock * 24 + pr.uid;
@@ -4247,6 +4356,35 @@ export default class PlayScene extends Phaser.Scene {
       }
     }
 
+    // Sync real WebGL additive vfx_bullet_comet sprites for every live silver_bullet projectile!
+    const liveBulletIds = new Set<number>();
+    for (const pr of this.run.projectiles) {
+      if (pr.style !== 'silver_bullet') continue;
+      liveBulletIds.add(pr.uid);
+      const bx = simXToScreen(pr.x);
+      const by = simYToScreen(pr.y) - simZToScreen(pr.z) - 44;
+      const bdir = pr.vx >= 0 ? 1 : -1;
+      let spr = this.bulletSprites.get(pr.uid);
+      if (!spr) {
+        spr = this.add
+          .image(bx, by, 'vfx_bullet_comet')
+          .setOrigin(0.84, 0.5)
+          .setBlendMode(Phaser.BlendModes.ADD)
+          .setDepth(922);
+        this.bulletSprites.set(pr.uid, spr);
+      }
+      spr.setPosition(bx, by);
+      spr.setFlipX(bdir < 0);
+      const isHeavyShot = pr.piercing || pr.launchVz > 0;
+      spr.setScale(isHeavyShot ? 0.86 : 0.68, isHeavyShot ? 0.62 : 0.46);
+    }
+    for (const [uid, spr] of this.bulletSprites.entries()) {
+      if (!liveBulletIds.has(uid)) {
+        spr.destroy();
+        this.bulletSprites.delete(uid);
+      }
+    }
+
     const nextSlashes: SlashEffect[] = [];
     for (const s of this.slashes) {
       s.life += dt;
@@ -4255,7 +4393,63 @@ export default class PlayScene extends Phaser.Scene {
       const a = 1 - t;
       const dir = s.facing;
 
-      if (s.vfx === 'assassin_thousand_blades') {
+      if (s.vfx === 'gunner_wild_shot') {
+        // Authentic DNF Wild Shot (乱射): Blazing 360° white-gold-orange explosive gunfire dome + translucent cyan shockwave wind cones!
+        const pulse = Math.sin(t * Math.PI);
+        v.fillStyle(0xf97316, pulse * 0.24);
+        v.fillCircle(s.x, s.y, 130 + t * 55);
+        v.fillStyle(0xfef08a, pulse * 0.32);
+        v.fillCircle(s.x, s.y, 78 + t * 28);
+        v.lineStyle(5, 0x38bdf8, pulse * 0.82);
+        v.strokeEllipse(s.x, s.y, 260 + t * 110, 96 + t * 34);
+        v.lineStyle(3.5, 0xfef08a, pulse * 0.9);
+        v.strokeEllipse(s.x, s.y, 190 + t * 80, 145 + t * 44);
+        // Rapid flashing gunfire radial star spikes
+        for (let i = 0; i < 10; i++) {
+          const ang = (i * Math.PI * 2) / 10 + t * 14;
+          const r1 = 36 + ((i * 23) % 30);
+          const r2 = 148 + ((i * 37) % 60) * pulse;
+          v.lineStyle(3.5, i % 2 === 0 ? 0xffffff : 0xfde047, pulse * 0.85);
+          v.beginPath();
+          v.moveTo(s.x + Math.cos(ang) * r1, s.y + Math.sin(ang) * r1 * 0.55);
+          v.lineTo(s.x + Math.cos(ang) * r2, s.y + Math.sin(ang) * r2 * 0.55);
+          v.strokePath();
+        }
+      } else if (s.vfx === 'gunner_scud_genocide') {
+        // Authentic DNF Scud Genocide (疯狂屠戮): Dark crimson-indigo sky spotlight + fiery bullet-rain shockwaves!
+        const skyA = Math.sin(Math.min(1, t) * Math.PI) * 0.44;
+        v.fillStyle(0x1b070e, skyA);
+        v.fillRect(0, 0, WORLD_W, WORLD_H);
+        v.lineStyle(4, 0xf97316, a * 0.85);
+        v.strokeEllipse(s.x, s.y + 58, 440 + t * 120, 148 + t * 32);
+        v.lineStyle(3, 0xfde047, a * 0.9);
+        v.strokeEllipse(s.x, s.y + 58, 300 + t * 90, 98 + t * 24);
+      } else if (s.vfx === 'gunner_seventh_flow') {
+        // Authentic DNF Seventh Flow (第七翼动 · 掠天之翼): Dark teal flash-freeze + 7 electric cyan-teal & white speed-ribbons tearing the screen!
+        const skyA = Math.sin(Math.min(1, t) * Math.PI) * 0.52;
+        v.fillStyle(0x04121f, skyA);
+        v.fillRect(0, 0, WORLD_W, WORLD_H);
+        for (let i = 0; i < 7; i++) {
+          const delay = i * 0.08;
+          const lt = Math.min(1, Math.max(0, (t - delay) / 0.28));
+          if (lt <= 0) continue;
+          const la = (1 - lt * 0.62) * a;
+          const y0 = s.y - 120 + i * 34;
+          const x0 = s.x - 420;
+          const x1 = s.x + 420;
+          const slope = (i % 2 === 0 ? 1 : -1) * (65 + (i % 3) * 28);
+          v.lineStyle(18 * (1 - lt * 0.45), i === 6 ? 0xfde047 : i % 2 === 0 ? 0x06b6d4 : 0xf43f5e, la * 0.42);
+          v.beginPath();
+          v.moveTo(x0, y0 - slope);
+          v.lineTo(x1, y0 + slope);
+          v.strokePath();
+          v.lineStyle(5, 0xffffff, la * 0.96);
+          v.beginPath();
+          v.moveTo(x0, y0 - slope);
+          v.lineTo(x1, y0 + slope);
+          v.strokePath();
+        }
+      } else if (s.vfx === 'assassin_thousand_blades') {
         // Assassin L 觉醒·千影绝杀: Blood-Moon Crimson Sky + 16 Full-Screen Crisscrossing Crimson & Venom Execution Lines!
         const cx = s.x + dir * 120;
         const cy = s.y - 10;
