@@ -76,6 +76,7 @@ export interface HudCallbacks {
   onTriggerSkill: (slot: 1 | 2 | 3 | 4) => void;
   onUsePotion: (kind: 'hp' | 'mp') => void;
   onOpenPanel: (panel: 'inventory' | 'blacksmith' | 'bounty') => void;
+  onOpenTower: () => void;
   onSelectClass: (cls: HeroClassId) => void;
 }
 
@@ -101,6 +102,7 @@ export class HudOverlayController {
   private btnTown = document.getElementById('btn-town')!;
   private btnCharHall = document.getElementById('btn-char-hall')!;
   private btnSettings = document.getElementById('btn-settings')!;
+  private btnTower = document.getElementById('btn-tower')!;
   private btnBounty = document.getElementById('btn-bounty')!;
   private bountyMiniDot = document.getElementById('bounty-mini-dot')!;
   private btnMute = document.getElementById('btn-mute')!;
@@ -170,6 +172,7 @@ export class HudOverlayController {
     this.btnTown.addEventListener('click', () => cb.onReturnTown());
     this.btnCharHall.addEventListener('click', () => cb.onOpenCharHall());
     this.btnSettings.addEventListener('click', () => cb.onOpenSettings());
+    this.btnTower.addEventListener('click', () => cb.onOpenTower());
     this.btnBounty.addEventListener('click', () => cb.onOpenPanel('bounty'));
     this.btnMute.addEventListener('click', () => cb.onToggleMute());
     this.btnShake.addEventListener('click', () => cb.onToggleShake());
@@ -232,6 +235,7 @@ export class HudOverlayController {
     this.bottomBar.classList.toggle('hidden', !inWorld);
     this.btnTown.classList.toggle('hidden', vm.screen !== 'dungeon');
     this.btnCharHall.classList.toggle('hidden', vm.screen !== 'town');
+    this.btnTower.classList.toggle('hidden', vm.screen !== 'town');
 
     const cMeta = CLASS_META[vm.heroClass];
     if (!this.heroPortraitImg.src.endsWith(cMeta.portraitSrc.replace('./', ''))) {
@@ -252,7 +256,7 @@ export class HudOverlayController {
       }
     });
 
-    // Also swap C / I / B bottom shortcut icons (helmet/armor/weapon -> mage hat/robe/staff!)
+    // Also swap C / I / B bottom shortcut icons for all 3 classes (Knight / Mage / Assassin!)
     const menuIconMap: [string, string][] =
       vm.heroClass === 'mage'
         ? [
@@ -266,6 +270,12 @@ export class HudOverlayController {
               ['btn-open-bag', 'equip_blade_armor'],
               ['btn-open-smith', 'equip_blade_weapon'],
             ]
+          : vm.heroClass === 'assassin'
+            ? [
+                ['btn-open-char', 'equip_assassin_helmet'],
+                ['btn-open-bag', 'equip_assassin_armor'],
+                ['btn-open-smith', 'equip_assassin_weapon'],
+              ]
           : [
               ['btn-open-char', 'equip_helmet'],
               ['btn-open-bag', 'equip_armor'],

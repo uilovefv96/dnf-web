@@ -10,11 +10,13 @@ export interface CharSelectCallbacks {
   onUpdateSettings: (patch: Partial<GameSettings>) => void;
 }
 
-const ALL_CLASSES: HeroClassId[] = ['blade', 'knight', 'mage'];
+const ALL_CLASSES: HeroClassId[] = ['blade', 'assassin', 'knight', 'mage'];
 
 const CLASS_DESC: Record<HeroClassId, string> = {
   blade:
     '银白皇冠帝国女剑士，挥舞超巨型圣银符文巨剑。攻速灵动、自带高暴击与双段绯月剑气，兼具华丽连舞与爆发清屏。',
+  assassin:
+    '暗影中的影刃刺客，瞬影背刺直切敌后，配毒镖扇射与暗影连斩，拥有极高暴击与爆发收割能力。',
   knight:
     '安息镇守护骑士，重剑与圣盾兼修。三段重斩配霸体破盾，生存扎实、手感沉稳，适合正面硬刚领主。',
   mage:
@@ -61,7 +63,7 @@ export class CharSelectOverlayController {
     document.querySelectorAll<HTMLButtonElement>('[data-pick-class]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const cls = btn.dataset.pickClass as HeroClassId;
-        if (cls === 'knight' || cls === 'mage' || cls === 'blade') {
+        if (cls === 'knight' || cls === 'mage' || cls === 'assassin' || cls === 'blade') {
           this.selectedClass = cls;
           this.renderCreatePreview();
         }

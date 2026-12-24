@@ -1,4 +1,4 @@
-import type { HeroClassId } from './types';
+import type { EnemyTypeId, HeroClassId, RuneChoice, SkillRuneLoadout, TowerAffixId } from './types';
 
 export type EquipSlot =
   | 'weapon'
@@ -10,7 +10,7 @@ export type EquipSlot =
   | 'ring'
   | 'cape';
 
-export type ItemRarity = 'common' | 'rare' | 'epic' | 'legendary' | 'starlight';
+export type ItemRarity = 'common' | 'rare' | 'epic' | 'legendary' | 'starlight' | 'mythic';
 
 export type MaterialKey = 'sunstone' | 'soulCrystal' | 'chaosCore' | 'runeStone';
 
@@ -228,7 +228,180 @@ export const CLASS_META: Record<HeroClassId, ClassMeta> = {
       upper: '绯樱升龙斩',
     },
   },
+  assassin: {
+    id: 'assassin',
+    nameZh: '影刃刺客',
+    shortZh: '🗡刺客',
+    titleZh: '猩红瞬杀 · 毒刃影袭',
+    portraitSrc: './assets/portraits/assassin_portrait.png',
+    idleSpriteSrc: './assets/sprites/assassin_idle.png',
+    skillIcons: ['icon_assassin_1', 'icon_assassin_2', 'icon_assassin_3', 'icon_assassin_4'],
+    skills: {
+      s1: 'H 瞬影背刺',
+      s2: 'J 翠毒旋风刃',
+      s3: 'K 暗影分身斩',
+      s4: 'L 觉醒·千影绝杀',
+      basic: '双刃快斩',
+      upper: '影跃挑刃',
+    },
+  },
 };
+
+export interface SkillRuneOption {
+  id: RuneChoice;
+  nameZh: string;
+  effectZh: string;
+}
+
+export interface ClassSkillRunesDef {
+  s1: [SkillRuneOption, SkillRuneOption];
+  s2: [SkillRuneOption, SkillRuneOption];
+  s3: [SkillRuneOption, SkillRuneOption];
+  s4: [SkillRuneOption, SkillRuneOption];
+}
+
+export const SKILL_RUNE_DEFS: Record<HeroClassId, ClassSkillRunesDef> = {
+  knight: {
+    s1: [
+      { id: 'A', nameZh: '疾风三连突', effectZh: '高速穿透突进，多段连斩追击' },
+      { id: 'B', nameZh: '烈阳剑气波', effectZh: '突进同时射出远程炽金剑气波' },
+    ],
+    s2: [
+      { id: 'A', nameZh: '圣盾波动斩', effectZh: '霸体护盾并释放单道高伤波动剑' },
+      { id: 'B', nameZh: '双重圣光波', effectZh: '同时斩出双道平行穿透圣光剑气' },
+    ],
+    s3: [
+      { id: 'A', nameZh: '裂空圣光斩', effectZh: '高暴击瞬影拔刀爆发斩击' },
+      { id: 'B', nameZh: '破甲巨刃斩', effectZh: '拔刀范围 +40%，破盾效率翻倍' },
+    ],
+    s4: [
+      { id: 'A', nameZh: '暗月剑阵', effectZh: '召唤八剑齐鸣的持续斩击领域' },
+      { id: 'B', nameZh: '终焉圣裁', effectZh: '剑阵范围扩大且最终伤害 +28%' },
+    ],
+  },
+  mage: {
+    s1: [
+      { id: 'A', nameZh: '冰霜新星', effectZh: '周身爆发冰刺并向后轻盈位移' },
+      { id: 'B', nameZh: '绝对零度', effectZh: '冰环范围 +35%，附加长效冰霜减速' },
+    ],
+    s2: [
+      { id: 'A', nameZh: '雷霆魔盾', effectZh: '星雷护盾 + 穿透天雷长矛' },
+      { id: 'B', nameZh: '三叉雷电链', effectZh: '扇形齐射 3 道天雷长矛横扫全场' },
+    ],
+    s3: [
+      { id: 'A', nameZh: '烈焰星射线', effectZh: '超宽全屏烈焰激光炮单线融毁' },
+      { id: 'B', nameZh: '三重星穹射线', effectZh: '上中下 3 道烈焰星光束并行齐射' },
+    ],
+    s4: [
+      { id: 'A', nameZh: '陨星天降', effectZh: '十颗烈焰陨星持续轰炸全场' },
+      { id: 'B', nameZh: '灭世星河', effectZh: '陨星领域扩大，觉醒伤害 +28%' },
+    ],
+  },
+  assassin: {
+    s1: [
+      { id: 'A', nameZh: '瞬影背刺', effectZh: '闪现至最近目标身后高暴击背刺' },
+      { id: 'B', nameZh: '毒雾影步', effectZh: '背刺瞬间追加穿透翠毒飞镖追击' },
+    ],
+    s2: [
+      { id: 'A', nameZh: '翠毒旋风刃', effectZh: '周身毒刃风暴并掷出双发毒镖' },
+      { id: 'B', nameZh: '五向毒手里剑', effectZh: '扇形齐射 5 枚剧毒手里剑覆盖全场' },
+    ],
+    s3: [
+      { id: 'A', nameZh: '暗影分身斩', effectZh: '三道血影分身释放猩红十字交叉斩' },
+      { id: 'B', nameZh: '猩红血刃破', effectZh: '分身斩破盾翻倍，命中额外吸血' },
+    ],
+    s4: [
+      { id: 'A', nameZh: '千影绝杀', effectZh: '血月之下 16 道猩红翠毒剑线绞杀' },
+      { id: 'B', nameZh: '血月终焉', effectZh: '必爆处决，觉醒伤害 +30%' },
+    ],
+  },
+  blade: {
+    s1: [
+      { id: 'A', nameZh: '瞬影疾风斩', effectZh: '超高速圣银巨剑突刺穿袭' },
+      { id: 'B', nameZh: '圣银破阵冲', effectZh: '突进距离延伸，暴击率大幅提升' },
+    ],
+    s2: [
+      { id: 'A', nameZh: '绯月弧光斩', effectZh: '释放双道交错绯红金月牙穿透剑气' },
+      { id: 'B', nameZh: '双月破盾斩', effectZh: '绯月剑气破盾效率与范围强化' },
+    ],
+    s3: [
+      { id: 'A', nameZh: '幻影十字闪', effectZh: '霸体全屏前向帝国十字重斩' },
+      { id: 'B', nameZh: '女皇圣裁闪', effectZh: '十字闪破盾翻倍，高额暴击收割' },
+    ],
+    s4: [
+      { id: 'A', nameZh: '绯樱千刃舞', effectZh: '圣银剑阵与绯樱花瓣多段高频连舞' },
+      { id: 'B', nameZh: '帝国剑皇降临', effectZh: '剑阵范围扩大，终焉爆发伤害提升' },
+    ],
+  },
+};
+
+export function createDefaultRunes(): SkillRuneLoadout {
+  return { s1: 'A', s2: 'A', s3: 'A', s4: 'A' };
+}
+
+export function createDefaultRunesByClass(): Record<HeroClassId, SkillRuneLoadout> {
+  return {
+    knight: createDefaultRunes(),
+    mage: createDefaultRunes(),
+    assassin: createDefaultRunes(),
+    blade: createDefaultRunes(),
+  };
+}
+
+export interface TowerAffixDef {
+  id: TowerAffixId;
+  labelZh: string;
+  descZh: string;
+  color: string;
+}
+
+export const TOWER_AFFIX_META: Record<TowerAffixId, TowerAffixDef> = {
+  fury: { id: 'fury', labelZh: '狂怒之潮', descZh: '怪物攻击 +22%，更考验闪避', color: '#fb7185' },
+  fortified: { id: 'fortified', labelZh: '钢铁霸体', descZh: '精英与领主护盾 +40%', color: '#fbbf24' },
+  haste: { id: 'haste', labelZh: '迅捷猎手', descZh: '怪物移速与出招加快 18%', color: '#38bdf8' },
+  treasure: { id: 'treasure', labelZh: '星辉宝库', descZh: '装备掉率与神话爆率大幅提升！', color: '#c084fc' },
+};
+
+export interface TowerFloorConfig {
+  floor: number;
+  affix: TowerAffixDef;
+  hpMult: number;
+  atkMult: number;
+  rewardMult: number;
+  recommendedPower: number;
+  mythicChance: number;
+  bossType: EnemyTypeId;
+  roomIndex: number;
+}
+
+export function getTowerFloorConfig(floor: number): TowerFloorConfig {
+  const f = Math.max(1, Math.trunc(floor));
+  const affixes: TowerAffixId[] = ['fury', 'fortified', 'haste', 'treasure'];
+  const affix = TOWER_AFFIX_META[affixes[(f - 1) % affixes.length]];
+  const bosses: { type: EnemyTypeId; room: number }[] = [
+    { type: 'boss_malakor', room: 2 },
+    { type: 'boss_wraith', room: 3 },
+    { type: 'boss_golem', room: 4 },
+  ];
+  const pick = bosses[(f - 1) % bosses.length];
+  const hpMult = Number((1.35 * Math.pow(1.26, f - 1)).toFixed(2));
+  const atkMult = Number((1.15 * Math.pow(1.13, f - 1) * (affix.id === 'fury' ? 1.22 : 1)).toFixed(2));
+  const rewardMult = Number((1.4 + f * 0.45).toFixed(2));
+  const recommendedPower = Math.round(900 + (f - 1) * 650);
+  const mythicChance = Math.min(0.75, f >= 3 ? 0.14 + (f - 3) * 0.08 + (affix.id === 'treasure' ? 0.15 : 0) : 0);
+
+  return {
+    floor: f,
+    affix,
+    hpMult,
+    atkMult,
+    rewardMult,
+    recommendedPower,
+    mythicChance,
+    bossType: pick.type,
+    roomIndex: pick.room,
+  };
+}
 
 export const EQUIP_SLOT_META: Record<EquipSlot, { label: string; iconKey: string }> = {
   helmet: { label: '头盔', iconKey: 'equip_helmet' },
@@ -250,10 +423,10 @@ export function getClassSlotMeta(
       weapon: { label: '法杖', iconKey: 'equip_mage_weapon' },
       helmet: { label: '法冠', iconKey: 'equip_mage_helmet' },
       armor: { label: '法袍', iconKey: 'equip_mage_armor' },
-      gloves: { label: '法环', iconKey: 'equip_gloves' },
-      boots: { label: '法靴', iconKey: 'equip_boots' },
-      necklace: { label: '秘坠', iconKey: 'equip_necklace' },
-      ring: { label: '魔戒', iconKey: 'equip_ring' },
+      gloves: { label: '法环', iconKey: 'equip_mage_gloves' },
+      boots: { label: '法靴', iconKey: 'equip_mage_boots' },
+      necklace: { label: '秘坠', iconKey: 'equip_mage_necklace' },
+      ring: { label: '魔戒', iconKey: 'equip_mage_ring' },
       cape: { label: '星披', iconKey: 'equip_mage_cape' },
     };
     return mageMap[slot];
@@ -271,10 +444,24 @@ export function getClassSlotMeta(
     };
     return bladeMap[slot];
   }
+  if (heroClass === 'assassin') {
+    const assassinMap: Record<EquipSlot, { label: string; iconKey: string }> = {
+      weapon: { label: '双刃', iconKey: 'equip_assassin_weapon' },
+      helmet: { label: '影兜', iconKey: 'equip_assassin_helmet' },
+      armor: { label: '影甲', iconKey: 'equip_assassin_armor' },
+      gloves: { label: '暗腕', iconKey: 'equip_assassin_gloves' },
+      boots: { label: '影靴', iconKey: 'equip_assassin_boots' },
+      necklace: { label: '血坠', iconKey: 'equip_assassin_necklace' },
+      ring: { label: '毒戒', iconKey: 'equip_assassin_ring' },
+      cape: { label: '血披', iconKey: 'equip_assassin_cape' },
+    };
+    return assassinMap[slot];
+  }
   return EQUIP_SLOT_META[slot];
 }
 
 export const RARITY_META: Record<ItemRarity, { label: string; color: string; mult: number }> = {
+  mythic: { label: '❖ 神话', color: '#fb7185', mult: 1.7 },
   starlight: { label: '✦ 星辉', color: '#38bdf8', mult: 1.45 },
   legendary: { label: '传说', color: '#f59e0b', mult: 1.25 },
   epic: { label: '卓越', color: '#c084fc', mult: 1.1 },
@@ -314,6 +501,15 @@ const BLADE_AFFIX_POOL = [
   '圣银皇威 +18% · 破盾效率 +15%',
   '绯樱千刃舞增伤 +22% · 对领主伤害 +16%',
   '击杀回血 +28 · 暴击回魔 +10%',
+];
+
+const ASSASSIN_AFFIX_POOL = [
+  '背刺暴击 +8% · 瞬影突袭增伤 +18%',
+  '翠毒渗透 +14% · 暴击伤害 +24%',
+  '暗影分身威力 +16% · 冷却缩减 -6%',
+  '血月处决 +20% · 闪避移速 +10%',
+  '千影绝杀增伤 +22% · 对领主伤害 +16%',
+  '双刃锋锐 +12% · 破盾效率 +15%',
 ];
 
 let uidSeq = 100;
@@ -425,12 +621,46 @@ export function createStarterBladeEquipped(): EquippedSlots {
   };
 }
 
+export function createStarterAssassinEquipped(): EquippedSlots {
+  return {
+    ...createEmptySlots(),
+    weapon: {
+      uid: `eq_${++uidSeq}`,
+      slot: 'weapon',
+      heroClass: 'assassin',
+      name: '精良 · 猩红影牙双刃',
+      rarity: 'rare',
+      enhance: 2,
+      iconKey: 'equip_assassin_weapon',
+      baseAtk: 22,
+      baseHp: 14,
+      baseMp: 10,
+      critBonus: 6,
+      affixText: '背刺暴击 +6% · 毒刃轻盈连斩',
+    },
+    armor: {
+      uid: `eq_${++uidSeq}`,
+      slot: 'armor',
+      heroClass: 'assassin',
+      name: '精良 · 暗影夜行皮甲',
+      rarity: 'rare',
+      enhance: 2,
+      iconKey: 'equip_assassin_armor',
+      baseAtk: 7,
+      baseHp: 38,
+      baseMp: 10,
+      critBonus: 4,
+      affixText: '影步轻甲 · 适合高速闪避开荒',
+    },
+  };
+}
+
 export function ensureDualClassInventory(
   inv: RpgInventoryState,
   activeClass: HeroClassId = 'knight',
 ): RpgInventoryState {
   const isValidClass = (c: unknown): c is HeroClassId =>
-    c === 'knight' || c === 'mage' || c === 'blade';
+    c === 'knight' || c === 'mage' || c === 'assassin' || c === 'blade';
 
   const tagItem = (it: EquipItem | null, fallbackCls: HeroClassId): EquipItem | null => {
     if (!it) return null;
@@ -448,15 +678,17 @@ export function ensureDualClassInventory(
     inv.equippedByClass = {
       knight: knightEq,
       mage: createStarterMageEquipped(),
+      assassin: createStarterAssassinEquipped(),
       blade: createStarterBladeEquipped(),
     };
   } else {
     const defaults: Record<HeroClassId, () => EquippedSlots> = {
       knight: createEmptySlots,
       mage: createStarterMageEquipped,
+      assassin: createStarterAssassinEquipped,
       blade: createStarterBladeEquipped,
     };
-    for (const cls of ['knight', 'mage', 'blade'] as HeroClassId[]) {
+    for (const cls of ['knight', 'mage', 'assassin', 'blade'] as HeroClassId[]) {
       const slots = inv.equippedByClass[cls] ?? defaults[cls]();
       for (const s of Object.keys(slots) as EquipSlot[]) {
         slots[s] = tagItem(slots[s], cls);
@@ -520,7 +752,7 @@ export function computeHeroStats(
     bonusCrit += st.crit;
     totalPower += itemScore(it);
     totalEnhance += it.enhance;
-    if (it.rarity === 'starlight' || it.rarity === 'legendary') {
+    if (it.rarity === 'mythic' || it.rarity === 'starlight' || it.rarity === 'legendary') {
       highTierCount += 1;
     }
   }
@@ -606,6 +838,7 @@ export function createStarterInventory(activeClass: HeroClassId = 'knight'): Rpg
   };
 
   const mageEquipped = createStarterMageEquipped();
+  const assassinEquipped = createStarterAssassinEquipped();
   const bladeEquipped = createStarterBladeEquipped();
 
   const backpack: EquipItem[] = [
@@ -672,12 +905,40 @@ export function createStarterInventory(activeClass: HeroClassId = 'knight'): Rpg
       name: '卓越 · 星穹魔戒',
       rarity: 'epic',
       enhance: 3,
-      iconKey: 'equip_ring',
+      iconKey: 'equip_mage_ring',
       baseAtk: 12,
       baseHp: 20,
       baseMp: 18,
       critBonus: 5,
       affixText: '冰霜与雷霆增伤 +10% · 法师开荒利器',
+    },
+    {
+      uid: `eq_${++uidSeq}`,
+      slot: 'helmet',
+      heroClass: 'assassin',
+      name: '精良 · 影袭面罩',
+      rarity: 'rare',
+      enhance: 1,
+      iconKey: 'equip_assassin_helmet',
+      baseAtk: 8,
+      baseHp: 16,
+      baseMp: 8,
+      critBonus: 5,
+      affixText: '背刺暴击 +5% · 隐匿身形',
+    },
+    {
+      uid: `eq_${++uidSeq}`,
+      slot: 'ring',
+      heroClass: 'assassin',
+      name: '卓越 · 毒牙影戒',
+      rarity: 'epic',
+      enhance: 3,
+      iconKey: 'equip_assassin_ring',
+      baseAtk: 13,
+      baseHp: 18,
+      baseMp: 10,
+      critBonus: 6,
+      affixText: '翠毒渗透 +12% · 刺客开荒利器',
     },
   ];
 
@@ -710,11 +971,26 @@ export function createStarterInventory(activeClass: HeroClassId = 'knight'): Rpg
       critBonus: 6,
       affixText: '烈焰星射线增伤 +14% · 铁匠铺强化后可战深渊',
     },
+    {
+      uid: `eq_${++uidSeq}`,
+      slot: 'weapon',
+      heroClass: 'assassin',
+      name: '卓越 · 血月双毒刃',
+      rarity: 'epic',
+      enhance: 4,
+      iconKey: 'equip_assassin_weapon',
+      baseAtk: 31,
+      baseHp: 20,
+      baseMp: 14,
+      critBonus: 8,
+      affixText: '暗影分身威力 +14% · 铁匠铺强化后可战深渊',
+    },
   ];
 
   const equippedByClass: Record<HeroClassId, EquippedSlots> = {
     knight: knightEquipped,
     mage: mageEquipped,
+    assassin: assassinEquipped,
     blade: bladeEquipped,
   };
 
@@ -768,20 +1044,53 @@ export function unequipSlot(
   return true;
 }
 
+export function toggleItemLock(inv: RpgInventoryState, uid: string): EquipItem | null {
+  for (const it of inv.backpack) {
+    if (it.uid === uid) {
+      it.locked = !it.locked;
+      return it;
+    }
+  }
+  for (const it of inv.stash) {
+    if (it.uid === uid) {
+      it.locked = !it.locked;
+      return it;
+    }
+  }
+  if (inv.equippedByClass) {
+    for (const cls of ['knight', 'mage', 'assassin', 'blade'] as HeroClassId[]) {
+      const eq = inv.equippedByClass[cls];
+      if (!eq) continue;
+      for (const s of Object.keys(eq) as EquipSlot[]) {
+        if (eq[s]?.uid === uid) {
+          eq[s]!.locked = !eq[s]!.locked;
+          return eq[s]!;
+        }
+      }
+    }
+  }
+  return null;
+}
+
 export function getItemSellValue(item: EquipItem): { gold: number; sunstone: number } {
   const rarityBonus =
-    item.rarity === 'starlight'
-      ? 140
-      : item.rarity === 'legendary'
-        ? 95
-        : item.rarity === 'epic'
-          ? 60
-          : item.rarity === 'rare'
-            ? 35
-            : 20;
+    item.rarity === 'mythic'
+      ? 240
+      : item.rarity === 'starlight'
+        ? 140
+        : item.rarity === 'legendary'
+          ? 95
+          : item.rarity === 'epic'
+            ? 60
+            : item.rarity === 'rare'
+              ? 35
+              : 20;
   return {
     gold: Math.round(rarityBonus + item.enhance * 26 + itemScore(item) * 0.28),
-    sunstone: Math.max(1, Math.floor(item.enhance / 3) + (item.rarity === 'starlight' ? 2 : 1)),
+    sunstone: Math.max(
+      1,
+      Math.floor(item.enhance / 3) + (item.rarity === 'mythic' ? 3 : item.rarity === 'starlight' ? 2 : 1),
+    ),
   };
 }
 
@@ -797,6 +1106,7 @@ export function sellBackpackItems(
   let sunstoneEarned = 0;
 
   for (const item of inv.backpack) {
+    // Locked items are NEVER sold, even in 'all' mode!
     if (item.locked) {
       kept.push(item);
       continue;
@@ -805,11 +1115,9 @@ export function sellBackpackItems(
     if (!shouldSell) {
       if (canEquipForClass(item, heroClass)) {
         const cur = activeEq[item.slot];
-        // Protect upgrades (higher score than currently equipped, or empty slot)
         shouldSell = Boolean(cur && itemScore(item) <= itemScore(cur));
       } else {
-        // Other class's low/mid gear (non-starlight/legendary) can be auto-sold; keep high-tier starlight/legendary for the alt class!
-        shouldSell = item.rarity !== 'starlight' && item.rarity !== 'legendary';
+        shouldSell = item.rarity !== 'mythic' && item.rarity !== 'starlight' && item.rarity !== 'legendary';
       }
     }
 
@@ -896,12 +1204,14 @@ export function rerollEquipmentAffix(
   const pool =
     item.heroClass === 'mage'
       ? MAGE_AFFIX_POOL
-      : item.heroClass === 'blade'
-        ? BLADE_AFFIX_POOL
-        : KNIGHT_AFFIX_POOL;
+      : item.heroClass === 'assassin'
+        ? ASSASSIN_AFFIX_POOL
+        : item.heroClass === 'blade'
+          ? BLADE_AFFIX_POOL
+          : KNIGHT_AFFIX_POOL;
   const candidates = pool.filter((a) => a !== item.affixText);
   item.affixText = candidates[Math.floor(Math.random() * candidates.length)] ?? pool[0];
-  item.critBonus = Math.min(14, item.critBonus + 1);
+  item.critBonus = Math.min(16, item.critBonus + 1);
   return { ok: true };
 }
 
@@ -910,81 +1220,127 @@ export function generateDungeonLoot(
   difficulty: DungeonDifficulty = 'normal',
   rng: () => number = Math.random,
   heroClass: HeroClassId = 'knight',
+  towerFloor = 0,
 ): EquipItem {
   const slots: EquipSlot[] = ['weapon', 'helmet', 'armor', 'gloves', 'boots', 'necklace', 'ring', 'cape'];
   const slot = slots[Math.floor(rng() * slots.length)];
   const diff = DIFFICULTY_META[difficulty];
   const roll = rng();
-  const starChance = (isBoss ? 0.24 : 0.04) + diff.starlightBonus;
+  const tCfg = towerFloor > 0 ? getTowerFloorConfig(towerFloor) : null;
+  const mythicChance = tCfg ? (isBoss ? tCfg.mythicChance : tCfg.mythicChance * 0.35) : 0;
+  const starChance = mythicChance + (isBoss ? 0.24 : 0.04) + diff.starlightBonus + (tCfg ? 0.18 : 0);
   const legChance = starChance + (isBoss ? 0.36 : 0.22);
   const epicChance = legChance + 0.36;
   const rarity: ItemRarity =
-    roll < starChance
-      ? 'starlight'
-      : roll < legChance
-        ? 'legendary'
-        : roll < epicChance || difficulty !== 'normal'
-          ? 'epic'
-          : 'rare';
+    roll < mythicChance
+      ? 'mythic'
+      : roll < starChance
+        ? 'starlight'
+        : roll < legChance
+          ? 'legendary'
+          : roll < epicChance || difficulty !== 'normal' || towerFloor > 0
+            ? 'epic'
+            : 'rare';
   const prefix =
-    heroClass === 'mage'
-      ? difficulty === 'inferno'
-        ? isBoss
-          ? '炼狱星穹'
-          : '炼狱秘法'
-        : difficulty === 'abyss'
-          ? isBoss
-            ? '深渊星穹'
-            : '深渊秘法'
-          : isBoss
-            ? '星穹讨伐'
-            : '星月秘境'
-      : heroClass === 'blade'
+    towerFloor > 0
+      ? `无尽${towerFloor}层·`
+      : heroClass === 'assassin'
         ? difficulty === 'inferno'
           ? isBoss
-            ? '炼狱剑皇'
-            : '炼狱绯刃'
+            ? '炼狱血月'
+            : '炼狱暗影'
           : difficulty === 'abyss'
             ? isBoss
-              ? '深渊剑皇'
-              : '深渊圣银'
+              ? '深渊血月'
+              : '深渊暗影'
             : isBoss
-              ? '圣银讨伐'
-              : '绯樱秘境'
-        : difficulty === 'inferno'
-          ? isBoss
-            ? '炼狱暗月'
-            : '炼狱深渊'
-          : difficulty === 'abyss'
+              ? '暗影讨伐'
+              : '夜行秘境'
+        : heroClass === 'blade'
+          ? difficulty === 'inferno'
             ? isBoss
-              ? '深渊暗月'
-              : '深渊秘境'
-            : isBoss
-              ? '暗月讨伐'
-              : '晨风秘境';
+              ? '炼狱剑皇'
+              : '炼狱绯刃'
+            : difficulty === 'abyss'
+              ? isBoss
+                ? '深渊剑皇'
+                : '深渊圣银'
+              : isBoss
+                ? '圣银讨伐'
+                : '绯樱秘境'
+          : heroClass === 'mage'
+            ? difficulty === 'inferno'
+              ? isBoss
+                ? '炼狱星穹'
+                : '炼狱秘法'
+              : difficulty === 'abyss'
+                ? isBoss
+                  ? '深渊星穹'
+                  : '深渊秘法'
+                : isBoss
+                  ? '星穹讨伐'
+                  : '星月秘境'
+            : difficulty === 'inferno'
+              ? isBoss
+                ? '炼狱暗月'
+                : '炼狱深渊'
+              : difficulty === 'abyss'
+                ? isBoss
+                  ? '深渊暗月'
+                  : '深渊秘境'
+                : isBoss
+                  ? '暗月讨伐'
+                  : '晨风秘境';
   const meta = getClassSlotMeta(slot, heroClass);
   const enhanceBase =
-    difficulty === 'inferno' ? (isBoss ? 12 : 10) : difficulty === 'abyss' ? (isBoss ? 9 : 6) : isBoss ? 5 : 2;
-  const statBoost = difficulty === 'inferno' ? 1.24 : difficulty === 'abyss' ? 1.12 : 1.0;
+    towerFloor > 0
+      ? Math.min(14, (isBoss ? 8 : 6) + Math.floor(towerFloor * 0.7))
+      : difficulty === 'inferno'
+        ? isBoss
+          ? 12
+          : 10
+        : difficulty === 'abyss'
+          ? isBoss
+            ? 9
+            : 6
+          : isBoss
+            ? 5
+            : 2;
+  const statBoost =
+    towerFloor > 0
+      ? 1.12 + Math.min(0.45, towerFloor * 0.045)
+      : difficulty === 'inferno'
+        ? 1.24
+        : difficulty === 'abyss'
+          ? 1.12
+          : 1.0;
   const pool =
     heroClass === 'mage'
       ? MAGE_AFFIX_POOL
-      : heroClass === 'blade'
-        ? BLADE_AFFIX_POOL
-        : KNIGHT_AFFIX_POOL;
+      : heroClass === 'assassin'
+        ? ASSASSIN_AFFIX_POOL
+        : heroClass === 'blade'
+          ? BLADE_AFFIX_POOL
+          : KNIGHT_AFFIX_POOL;
 
   return {
     uid: `eq_${++uidSeq}_${Math.floor(rng() * 9999)}`,
     slot,
     heroClass,
-    name: `${RARITY_META[rarity].label.replace('✦ ', '')} · ${prefix}${meta.label}`,
+    name: `${RARITY_META[rarity].label.replace(/^[✦❖]\s*/, '')} · ${prefix}${meta.label}`,
     rarity,
     enhance: enhanceBase,
     iconKey: meta.iconKey,
-    baseAtk: Math.round((slot === 'weapon' ? (heroClass === 'blade' ? 44 : heroClass === 'mage' ? 42 : 40) : 14 + Math.floor(rng() * 10)) * statBoost),
-    baseHp: Math.round((slot === 'armor' ? (heroClass === 'mage' ? 72 : heroClass === 'blade' ? 76 : 80) : 34 + Math.floor(rng() * 24)) * statBoost),
+    baseAtk: Math.round(
+      (slot === 'weapon' ? (heroClass === 'assassin' || heroClass === 'blade' ? 44 : heroClass === 'mage' ? 42 : 40) : 14 + Math.floor(rng() * 10)) *
+        statBoost,
+    ),
+    baseHp: Math.round(
+      (slot === 'armor' ? (heroClass === 'assassin' ? 68 : heroClass === 'mage' ? 72 : heroClass === 'blade' ? 76 : 80) : 34 + Math.floor(rng() * 24)) *
+        statBoost,
+    ),
     baseMp: Math.round(((heroClass === 'mage' ? 16 : 10) + Math.floor(rng() * 14)) * statBoost),
-    critBonus: (heroClass === 'blade' ? 6 : heroClass === 'mage' ? 5 : 4) + Math.floor(rng() * 6),
+    critBonus: (heroClass === 'assassin' ? 7 : heroClass === 'blade' ? 6 : heroClass === 'mage' ? 5 : 4) + Math.floor(rng() * 6),
     affixText: pool[Math.floor(rng() * pool.length)],
   };
 }
@@ -1001,23 +1357,34 @@ export function rollMonsterLootDrop(
   difficulty: DungeonDifficulty,
   rng: () => number = Math.random,
   heroClass: HeroClassId = 'knight',
+  towerFloor = 0,
 ): MonsterLootRoll {
   const diff = DIFFICULTY_META[difficulty];
+  const tCfg = towerFloor > 0 ? getTowerFloorConfig(towerFloor) : null;
+  const mult = tCfg ? tCfg.rewardMult : diff.rewardMult;
   const baseExp = enemyKind === 'boss' ? 480 : enemyKind === 'elite' ? 125 : 50;
   const baseGold = enemyKind === 'boss' ? 420 : enemyKind === 'elite' ? 110 : 38;
-  const exp = Math.round(baseExp * diff.rewardMult);
-  const gold = Math.round(baseGold * diff.rewardMult);
+  const exp = Math.round(baseExp * mult);
+  const gold = Math.round(baseGold * mult);
 
   const equips: EquipItem[] = [];
   if (enemyKind === 'boss') {
-    const count = difficulty === 'inferno' ? 3 : difficulty === 'abyss' ? 2 : 1;
+    const count =
+      tCfg
+        ? Math.min(4, 2 + (tCfg.affix.id === 'treasure' ? 1 : 0) + (towerFloor >= 5 ? 1 : 0))
+        : difficulty === 'inferno'
+          ? 3
+          : difficulty === 'abyss'
+            ? 2
+            : 1;
     for (let i = 0; i < count; i++) {
-      equips.push(generateDungeonLoot(true, difficulty, rng, heroClass));
+      equips.push(generateDungeonLoot(true, difficulty, rng, heroClass, towerFloor));
     }
   } else {
-    const chance = enemyKind === 'elite' ? Math.min(0.95, diff.dropRate + 0.25) : diff.dropRate * 0.55;
+    const baseDrop = tCfg ? (tCfg.affix.id === 'treasure' ? 0.92 : 0.72) : diff.dropRate;
+    const chance = enemyKind === 'elite' ? Math.min(0.95, baseDrop + 0.25) : baseDrop * 0.55;
     if (rng() < chance) {
-      equips.push(generateDungeonLoot(false, difficulty, rng, heroClass));
+      equips.push(generateDungeonLoot(false, difficulty, rng, heroClass, towerFloor));
     }
   }
 

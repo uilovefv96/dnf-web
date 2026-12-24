@@ -1,13 +1,15 @@
 import { createInitialBountyState, type BountyProgressState } from './bounty.ts';
 import {
   CLASS_META,
+  createDefaultRunes,
+  createDefaultRunesByClass,
   createStarterInventory,
   ensureDualClassInventory,
   type EquipItem,
   type RpgInventoryState,
   type StatAllocation,
 } from './rpg.ts';
-import type { HeroClassId } from './types';
+import type { HeroClassId, SkillRuneLoadout } from './types';
 
 export const SAVE_VERSION = 5;
 export const SAVE_PRIMARY_KEY = 'anxizhen_arpg_save_v1';
@@ -53,6 +55,8 @@ export interface SaveSnapshotV1 {
   chestOpened: boolean;
   difficulty: DungeonDifficulty;
   heroClass?: HeroClassId;
+  highestTowerFloor?: number;
+  runesByClass?: Record<HeroClassId, SkillRuneLoadout>;
   inventory: RpgInventoryState;
   bounties?: BountyProgressState;
 }
@@ -76,6 +80,8 @@ export interface CharacterSaveSlot {
   bossCleared: boolean;
   chestOpened: boolean;
   difficulty: DungeonDifficulty;
+  highestTowerFloor?: number;
+  runesByClass?: Record<HeroClassId, SkillRuneLoadout>;
   inventory: RpgInventoryState;
   bounties: BountyProgressState;
 }
@@ -113,7 +119,7 @@ function isPlainObject(v: unknown): v is Record<string, unknown> {
 }
 
 function parseHeroClass(raw: unknown): HeroClassId {
-  if (raw === 'mage' || raw === 'blade' || raw === 'knight') return raw;
+  if (raw === 'mage' || raw === 'blade' || raw === 'assassin' || raw === 'knight') return raw;
   return 'knight';
 }
 
@@ -160,6 +166,8 @@ export function createCharacterSlot(
     bossCleared: false,
     chestOpened: false,
     difficulty: 'normal',
+    highestTowerFloor: 0,
+    runesByClass: createDefaultRunesByClass(),
     inventory: inv,
     bounties: createInitialBountyState(),
   };
@@ -210,6 +218,26 @@ function parseSingleCharacterFields(raw: Record<string, unknown>): SaveSnapshotV
 
   const heroClass = parseHeroClass(raw.heroClass);
 
+  const rawRunes = isPlainObject(raw.runesByClass) ? raw.runesByClass : null;
+  const parseRuneSet = (obj: unknown): SkillRuneLoadout => {
+    if (!isPlainObject(obj)) return createDefaultRunes();
+    return {
+      s1: obj.s1 === 'B' ? 'B' : 'A',
+      s2: obj.s2 === 'B' ? 'B' : 'A',
+      s3: obj.s3 === 'B' ? 'B' : 'A',
+      s4: obj.s4 === 'B' ? 'B' : 'A',
+    };
+  };
+  const runesByClass: Record<HeroClassId, SkillRuneLoadout> = {
+    knight: parseRuneSet(rawRunes?.knight),
+    mage: parseRuneSet(rawRunes?.mage),
+    assassin: parseRuneSet(rawRunes?.assassin),
+    blade: parseRuneSet(rawRunes?.blade),
+  };
+
+  const highestTowerFloor =
+    typeof raw.highestTowerFloor === 'number' ? Math.max(0, Math.trunc(raw.highestTowerFloor)) : 0;
+
   return {
     version: SAVE_VERSION,
     savedAt: typeof raw.savedAt === 'number' ? raw.savedAt : Date.now(),
@@ -231,6 +259,8 @@ function parseSingleCharacterFields(raw: Record<string, unknown>): SaveSnapshotV
     chestOpened: Boolean(raw.chestOpened),
     difficulty,
     heroClass,
+    highestTowerFloor,
+    runesByClass: rawRunes ? runesByClass : createDefaultRunesByClass(),
     inventory: ensureDualClassInventory(raw.inventory as unknown as RpgInventoryState, heroClass),
     bounties,
   };
@@ -302,6 +332,8 @@ export function validateAndMigrateAccountSave(raw: unknown): {
         bossCleared: fields.bossCleared,
         chestOpened: fields.chestOpened,
         difficulty: fields.difficulty,
+        highestTowerFloor: fields.highestTowerFloor ?? 0,
+        runesByClass: fields.runesByClass ?? createDefaultRunesByClass(),
         inventory: fields.inventory,
         bounties: fields.bounties ?? createInitialBountyState(),
       });
@@ -311,7 +343,7 @@ export function validateAndMigrateAccountSave(raw: unknown): {
       ? (raw.sharedStash as EquipItem[]).slice(0, 64)
       : [];
     for (const it of sharedStash) {
-      if (it && it.heroClass !== 'knight' && it.heroClass !== 'mage' && it.heroClass !== 'blade') {
+      if (it && it.heroClass !== 'knight' && it.heroClass !== 'mage' && it.heroClass !== 'assassin' && it.heroClass !== 'blade') {
         it.heroClass = 'knight';
       }
     }
@@ -362,6 +394,8 @@ export function validateAndMigrateAccountSave(raw: unknown): {
     bossCleared: legacy.bossCleared,
     chestOpened: legacy.chestOpened,
     difficulty: legacy.difficulty,
+    highestTowerFloor: legacy.highestTowerFloor ?? 0,
+    runesByClass: legacy.runesByClass ?? createDefaultRunesByClass(),
     inventory: legacy.inventory,
     bounties: legacy.bounties ?? createInitialBountyState(),
   };

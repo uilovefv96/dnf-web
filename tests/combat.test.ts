@@ -15,12 +15,14 @@ import {
   enhanceEquipment,
   equipFromBackpack,
   generateDungeonLoot,
+  getTowerFloorConfig,
   grantExperience,
   moveBackpackToStash,
   moveStashToBackpack,
   rollMonsterLootDrop,
   sellBackpackItems,
   syncActiveClassEquipment,
+  toggleItemLock,
   unequipSlot,
   type EquipSlot,
 } from '../src/core/rpg.ts';
@@ -509,4 +511,107 @@ test('v5 multi-character account save migrates v4 cleanly, shares 64-slot stash,
   assert.equal(loaded.account?.characters.length, 1);
   assert.equal(loaded.account?.activeCharacterId, c2.id);
   assert.equal(loaded.account?.sharedStash.length, stashBefore, 'Deleting a character must preserve sharedStash');
+});
+
+test('Dodge i-frames trigger Perfect Dodge bullet-time counter & Enraged Bosses unleash Phase-2 hazard ultimates', () => {
+  const feel = new GameFeelController();
+  feel.triggerPerfectDodge();
+  assert.ok(feel.timeScale > 0 && feel.timeScale < 0.5, 'Perfect dodge must enter crisp bullet-time slow-mo');
+
+  const run = createRunState(true);
+  enterRoom(run, 4); // Boss Golem room
+  // Clear wave 1 so boss_golem spawns
+  run.enemies = [];
+  stepSimulation(run, idleInput(), 0.016);
+  const boss = run.enemies.find((e) => e.type === 'boss_golem')!;
+  assert.ok(boss, 'Magma Colossus boss must spawn in Room 4');
+
+  // Drop boss below 50% HP to trigger Phase-2 enrage, then let it cast Phase-2 hazard ultimate!
+  boss.hp = Math.round(boss.maxHp * 0.4);
+  boss.attackCooldown = 0;
+  boss.x = run.player.x + 120;
+  boss.y = run.player.y;
+  for (let i = 0; i < 60; i++) {
+    stepSimulation(run, idleInput(), 0.016, () => 0.1);
+    if (run.hazards.length > 0) break;
+  }
+  assert.ok(run.hazards.length >= 4, `Enraged boss must spawn Phase-2 hazard zones, got ${run.hazards.length}`);
+  assert.equal(run.hazards[0].kind, 'magma_eruption');
+
+  // Test Perfect Dodge: put player on hazard 0 right as it detonates while dodging!
+  run.player.hp = 800;
+  run.player.maxHp = 1000;
+  run.player.mp = 40;
+  run.player.maxMp = 200;
+  run.player.cooldowns.draw_sword = 5.0;
+  const h0 = run.hazards[0];
+  run.player.x = h0.x;
+  run.player.y = h0.y;
+  h0.elapsed = h0.delay - 0.01;
+
+  const evs = stepSimulation(run, { ...idleInput(), dodgePressed: true }, 0.02, () => 0.5);
+  assert.ok(evs.some((e) => e.type === 'dodge'), 'Dodge input must emit dodge event');
+  assert.ok(evs.some((e) => e.type === 'perfect_dodge'), 'Dodging into detonation must trigger Perfect Dodge!');
+  assert.equal(run.player.hp, 800, 'Perfect Dodge must negate all incoming hazard damage');
+  assert.ok(run.player.mp >= 65, 'Perfect Dodge must restore +25 MP');
+  assert.ok(run.player.cooldowns.draw_sword <= 3.6, 'Perfect Dodge must reduce skill cooldowns by 1.5s');
+  assert.ok(run.player.perfectDodgeBuffTimer > 0, 'Perfect Dodge must grant guaranteed crit counter buff');
+});
+
+test('3rd class Shadow Assassin, Item Lock anti-sell protection, Skill Rune B branches, and Endless Tower Mythic loot work end-to-end', () => {
+  const inv = createStarterInventory('assassin');
+  const aEq = syncActiveClassEquipment(inv, 'assassin');
+  assert.equal(aEq.weapon?.heroClass, 'assassin');
+  assert.equal(aEq.weapon?.iconKey, 'equip_assassin_weapon');
+
+  // Assassin cannot wear Knight or Mage gear
+  const mageBagItem = inv.backpack.find((i) => i.heroClass === 'mage')!;
+  assert.equal(equipFromBackpack(inv, mageBagItem.uid, 'assassin'), null, 'Assassin must not equip Mage gear');
+
+  // Lock a backpack item -> even bulk 'all' sell MUST protect it!
+  const target = inv.backpack[0];
+  toggleItemLock(inv, target.uid);
+  assert.equal(target.locked, true);
+  const sellAll = sellBackpackItems(inv, 'assassin', 'all');
+  assert.ok(sellAll.soldCount >= 1);
+  assert.ok(inv.backpack.some((i) => i.uid === target.uid), 'Locked item must survive sell-all!');
+
+  // Endless Tower floor 5 scales up and rolls Mythic gear cleanly!
+  const t5 = getTowerFloorConfig(5);
+  assert.ok(t5.hpMult > 2.5 && t5.mythicChance > 0.25);
+  const mythicItem = generateDungeonLoot(true, 'inferno', () => 0.01, 'assassin', 5);
+  assert.equal(mythicItem.rarity, 'mythic');
+  assert.equal(mythicItem.heroClass, 'assassin');
+
+  // Skill Rune B: Assassin J 5-way Venom Shuriken Fan & Mage K Triple Solar Beams!
+  const runA = createRunState(true);
+  runA.player.heroClass = 'assassin';
+  runA.player.runes = { s1: 'B', s2: 'B', s3: 'B', s4: 'B' };
+  runA.player.mp = 200;
+  stepSimulation(runA, { ...idleInput(), wPressed: true }, 0.016, () => 0.5);
+  for (let i = 0; i < 12; i++) stepSimulation(runA, idleInput(), 0.016, () => 0.5);
+  const venomDarts = runA.projectiles.filter((pr) => pr.style === 'venom_dart');
+  assert.equal(venomDarts.length, 5, `Assassin J Rune B must fire 5 venom shurikens, got ${venomDarts.length}`);
+
+  const runM = createRunState(true);
+  runM.player.heroClass = 'mage';
+  runM.player.runes = { s1: 'B', s2: 'B', s3: 'B', s4: 'B' };
+  runM.player.mp = 200;
+  stepSimulation(runM, { ...idleInput(), ePressed: true }, 0.016, () => 0.5);
+  for (let i = 0; i < 16; i++) stepSimulation(runM, idleInput(), 0.016, () => 0.5);
+  const beams = runM.projectiles.filter((pr) => pr.style === 'star_beam');
+  assert.equal(beams.length, 3, `Mage K Rune B must fire 3 parallel solar beams, got ${beams.length}`);
+
+  // v3 -> v5 save migration initializes assassin gear, tower progress & runes cleanly
+  const mig = validateAndMigrateSave({
+    version: 3,
+    heroLevel: 25,
+    townGold: 1200,
+    heroClass: 'mage',
+    inventory: createStarterInventory('knight'),
+  });
+  assert.equal(mig.snapshot?.version, SAVE_VERSION);
+  assert.equal(mig.snapshot?.highestTowerFloor, 0);
+  assert.ok(mig.snapshot?.inventory.equippedByClass?.assassin?.weapon);
+  assert.equal(mig.snapshot?.runesByClass?.assassin.s2, 'A');
 });

@@ -6,6 +6,8 @@ import type {
   EnemyDef,
   EnemyState,
   EnemyTypeId,
+  HazardKind,
+  HazardZone,
   InputSnapshot,
   PlayerState,
   ProjectileState,
@@ -14,6 +16,7 @@ import type {
   SkillDef,
   SkillId,
   StageConfig,
+  TowerAffixId,
 } from './types';
 
 export const SKILLS = skillsJson as Record<SkillId, SkillDef>;
@@ -36,9 +39,12 @@ export interface WorldRunState {
   kills: number;
   difficultyHpMult: number;
   difficultyAtkMult: number;
+  towerFloor: number;
+  towerAffix: TowerAffixId | null;
   player: PlayerState;
   enemies: EnemyState[];
   projectiles: ProjectileState[];
+  hazards: HazardZone[];
   drops: DropState[];
   nextUid: number;
   events: SimEvent[];
@@ -69,8 +75,11 @@ export function createRunState(startInPlaying = false): WorldRunState {
     kills: 0,
     difficultyHpMult: 1.0,
     difficultyAtkMult: 1.0,
+    towerFloor: 0,
+    towerAffix: null,
     player: {
       heroClass: 'knight',
+      runes: { s1: 'A', s2: 'A', s3: 'A', s4: 'A' },
       x: 140,
       y: 266,
       z: 0,
@@ -99,6 +108,10 @@ export function createRunState(startInPlaying = false): WorldRunState {
       hitTargets: {},
       projectileSpawned: false,
       cooldowns: emptyCooldowns(),
+      dodgeTimer: 0,
+      dodgeCooldown: 0,
+      perfectDodgeWindow: 0,
+      perfectDodgeBuffTimer: 0,
       invulnTimer: 0,
       hurtTimer: 0,
       flashTimer: 0,
@@ -111,6 +124,7 @@ export function createRunState(startInPlaying = false): WorldRunState {
     },
     enemies: [],
     projectiles: [],
+    hazards: [],
     drops: [],
     nextUid: 1,
     events: [],
@@ -145,6 +159,7 @@ export function enterRoom(run: WorldRunState, roomIndex: number): void {
   run.portalOpen = false;
   run.enemies = [];
   run.projectiles = [];
+  run.hazards = [];
   run.drops = [];
   run.player.x = 120;
   run.player.y = 266;
@@ -190,8 +205,12 @@ function spawnWave(run: WorldRunState, room: RoomDef, waveIdx: number): void {
       hp: Math.round(def.maxHp * run.difficultyHpMult),
       maxHp: Math.round(def.maxHp * run.difficultyHpMult),
       hpBars: def.hpBars ?? 1,
-      armor: Math.round(def.maxArmor * Math.pow(run.difficultyHpMult, 0.65)),
-      maxArmor: Math.round(def.maxArmor * Math.pow(run.difficultyHpMult, 0.65)),
+      armor: Math.round(
+        def.maxArmor * Math.pow(run.difficultyHpMult, 0.65) * (run.towerAffix === 'fortified' ? 1.4 : 1),
+      ),
+      maxArmor: Math.round(
+        def.maxArmor * Math.pow(run.difficultyHpMult, 0.65) * (run.towerAffix === 'fortified' ? 1.4 : 1),
+      ),
       armorRegenTimer: 0,
       scale: def.scale,
       aiTimer: 0.25 + (run.nextUid % 4) * 0.12,
@@ -215,8 +234,9 @@ function spawnWave(run: WorldRunState, room: RoomDef, waveIdx: number): void {
 export function bufferInputs(run: WorldRunState, input: InputSnapshot): void {
   if (run.phase !== 'playing') return;
   const p = run.player;
-  let desired: SkillId | 'jump' | null = null;
-  if (input.rPressed) desired = 'dark_tempest';
+  let desired: SkillId | 'jump' | 'dodge' | null = null;
+  if (input.dodgePressed) desired = 'dodge';
+  else if (input.rPressed) desired = 'dark_tempest';
   else if (input.ePressed) desired = 'draw_sword';
   else if (input.wPressed) desired = 'wave_sword';
   else if (input.qPressed) desired = 'dash_slash';
@@ -245,14 +265,18 @@ export function stepSimulation(
   stepPlayer(run, input, dt, rng);
   stepProjectiles(run, dt, rng);
   stepEnemies(run, dt, rng);
+  stepHazards(run, dt);
   stepDrops(run, dt);
   checkRoomProgression(run);
 
   return run.events;
 }
 
-function canExecuteAction(p: PlayerState, action: SkillId | 'jump'): boolean {
-  if (p.state === 'dead' || p.state === 'hurt') return false;
+function canExecuteAction(p: PlayerState, action: SkillId | 'jump' | 'dodge'): boolean {
+  if (p.state === 'dead' || p.state === 'hurt' || p.state === 'dodge') return false;
+  if (action === 'dodge') {
+    return p.dodgeCooldown <= 0;
+  }
   if (action === 'jump') {
     return p.z <= 0 && (p.state === 'idle' || p.state === 'run');
   }
@@ -335,6 +359,9 @@ function stepPlayer(
   for (const key of Object.keys(p.cooldowns) as SkillId[]) {
     if (p.cooldowns[key] > 0) p.cooldowns[key] = Math.max(0, p.cooldowns[key] - dt);
   }
+  if (p.dodgeCooldown > 0) p.dodgeCooldown = Math.max(0, p.dodgeCooldown - dt);
+  if (p.perfectDodgeWindow > 0) p.perfectDodgeWindow = Math.max(0, p.perfectDodgeWindow - dt);
+  if (p.perfectDodgeBuffTimer > 0) p.perfectDodgeBuffTimer = Math.max(0, p.perfectDodgeBuffTimer - dt);
   if (p.invulnTimer > 0) p.invulnTimer = Math.max(0, p.invulnTimer - dt);
   if (p.flashTimer > 0) p.flashTimer = Math.max(0, p.flashTimer - dt);
   if (p.comboResetTimer > 0) {
@@ -350,12 +377,33 @@ function stepPlayer(
     if (p.bufferTimer === 0) p.bufferedAction = null;
   }
 
+  const moveX = (input.right ? 1 : 0) - (input.left ? 1 : 0);
+  const moveY = (input.down ? 1 : 0) - (input.up ? 1 : 0);
+
   // Consume buffered action when legal
   if (p.bufferedAction && canExecuteAction(p, p.bufferedAction)) {
     const act = p.bufferedAction;
     p.bufferedAction = null;
     p.bufferTimer = 0;
-    if (act === 'jump') {
+    if (act === 'dodge') {
+      const cdr = Math.min(0.4, Math.max(0, p.cooldownReduction));
+      p.state = 'dodge';
+      p.activeSkill = null;
+      p.superArmor = false;
+      p.dodgeTimer = 0.25;
+      p.invulnTimer = Math.max(p.invulnTimer, 0.26);
+      p.perfectDodgeWindow = 0.22;
+      p.dodgeCooldown = Number((1.15 * (1 - cdr)).toFixed(2));
+      let dx = moveX;
+      let dy = moveY;
+      if (dx === 0 && dy === 0) dx = p.facing;
+      const len = Math.hypot(dx, dy) || 1;
+      const spd = p.heroClass === 'mage' ? 620 : 540;
+      p.vx = (dx / len) * spd;
+      p.vy = (dy / len) * (spd * 0.65);
+      if (dx !== 0) p.facing = dx > 0 ? 1 : -1;
+      run.events.push({ type: 'dodge', x: p.x, y: p.y, facing: p.facing, heroClass: p.heroClass });
+    } else if (act === 'jump') {
       p.state = 'jump';
       p.vz = PLAYER_JUMP_VZ;
       run.events.push({ type: 'jump', x: p.x, y: p.y });
@@ -367,10 +415,14 @@ function stepPlayer(
     }
   }
 
-  const moveX = (input.right ? 1 : 0) - (input.left ? 1 : 0);
-  const moveY = (input.down ? 1 : 0) - (input.up ? 1 : 0);
-
-  if (p.state === 'hurt') {
+  if (p.state === 'dodge') {
+    p.dodgeTimer -= dt;
+    if (p.dodgeTimer <= 0) {
+      p.vx *= 0.25;
+      p.vy = 0;
+      p.state = p.z > 0 ? 'jump' : 'idle';
+    }
+  } else if (p.state === 'hurt') {
     p.hurtTimer -= dt;
     p.vx *= Math.pow(0.08, dt);
     p.vy = 0;
@@ -380,10 +432,32 @@ function stepPlayer(
   } else if (p.state === 'attack' && p.activeSkill) {
     const def = SKILLS[p.activeSkill];
     const isMage = p.heroClass === 'mage';
+    const isAssassin = p.heroClass === 'assassin';
     const isBlade = p.heroClass === 'blade';
+    const runes = p.runes ?? { s1: 'A', s2: 'A', s3: 'A', s4: 'A' };
     p.skillTimer += dt * (isBlade ? 1.15 : 1.0);
 
-    // Movement during active skill (Mage hops gracefully back on H Frost Nova; Blade lunges swiftly!)
+    // Assassin H (瞬影背刺): Blink directly behind the nearest living enemy on startup!
+    if (isAssassin && p.activeSkill === 'dash_slash' && !p.projectileSpawned && p.skillTimer >= def.activeStart) {
+      let nearest: EnemyState | null = null;
+      let bestDist = Infinity;
+      for (const e of run.enemies) {
+        if (e.state === 'dead') continue;
+        const d = Math.hypot(e.x - p.x, (e.y - p.y) * 1.4);
+        if (d < bestDist) {
+          bestDist = d;
+          nearest = e;
+        }
+      }
+      if (nearest && bestDist <= 380) {
+        const behindDir: 1 | -1 = nearest.x >= p.x ? 1 : -1;
+        p.x = clamp(nearest.x + behindDir * 44, 34, STAGE.corridor.roomWidth - 34);
+        p.y = clamp(nearest.y, STAGE.corridor.minY, STAGE.corridor.maxY);
+        p.facing = nearest.x >= p.x ? 1 : -1;
+      }
+    }
+
+    // Movement during active skill
     if (p.skillTimer >= def.activeStart * 0.5 && p.skillTimer <= def.activeEnd) {
       if (isMage && p.activeSkill === 'dash_slash') {
         p.vx = -p.facing * 170;
@@ -391,6 +465,10 @@ function stepPlayer(
         p.vx = p.facing * 15;
       } else if (isBlade && p.activeSkill === 'dash_slash') {
         p.vx = p.facing * def.moveSpeedX * 1.32;
+      } else if (isAssassin && p.activeSkill === 'dash_slash') {
+        p.vx = p.facing * 120;
+      } else if (isAssassin) {
+        p.vx = p.facing * def.moveSpeedX * 1.25;
       } else {
         p.vx = p.facing * def.moveSpeedX;
       }
@@ -399,7 +477,7 @@ function stepPlayer(
     }
     p.vy = 0;
 
-    // Ranged projectile skills (Knight wave_sword, Blade twin crimson_wave, OR Mage spells!)
+    // Ranged projectile skills (Class + Rune A/B variants!)
     const mageShoots =
       isMage &&
       (p.activeSkill === 'atk1' ||
@@ -408,153 +486,288 @@ function stepPlayer(
         p.activeSkill === 'air_slash' ||
         p.activeSkill === 'wave_sword' ||
         p.activeSkill === 'draw_sword');
+    const assassinShoots =
+      isAssassin &&
+      (p.activeSkill === 'wave_sword' ||
+        p.activeSkill === 'atk3' ||
+        (p.activeSkill === 'dash_slash' && runes.s1 === 'B'));
+    const knightRuneS1Shoots = !isMage && !isAssassin && !isBlade && p.activeSkill === 'dash_slash' && runes.s1 === 'B';
 
-    if ((def.spawnsProjectile || mageShoots) && !p.projectileSpawned && p.skillTimer >= def.activeStart) {
+    if (
+      (def.spawnsProjectile || mageShoots || assassinShoots || knightRuneS1Shoots) &&
+      !p.projectileSpawned &&
+      p.skillTimer >= def.activeStart
+    ) {
       p.projectileSpawned = true;
-      const style: ProjectileState['style'] = isBlade
-        ? 'crimson_wave'
-        : !isMage
-          ? 'dark_wave'
-          : p.activeSkill === 'wave_sword'
-            ? 'lightning_chain'
-            : p.activeSkill === 'draw_sword'
-              ? 'star_beam'
-              : 'arcane_bolt';
-      const speed =
-        style === 'star_beam'
-          ? 680
-          : style === 'lightning_chain'
-            ? 580
-            : style === 'crimson_wave'
-              ? 560
-              : style === 'arcane_bolt'
-                ? 540
-                : 430;
-      const radX =
-        style === 'star_beam'
-          ? 78
-          : style === 'lightning_chain'
-            ? 52
-            : style === 'crimson_wave'
-              ? 46
-              : style === 'arcane_bolt'
-                ? 28
-                : 30;
-      const radY =
-        style === 'star_beam' ? 52 : style === 'lightning_chain' || style === 'crimson_wave' ? 44 : 28;
-      const dmgMult = isMage && p.activeSkill === 'draw_sword' ? 1.25 : 1.0;
-
-      if (isBlade && p.activeSkill === 'wave_sword') {
-        // Blade J: Twin staggered radiant crimson-gold crescent waves!
-        const twins = [
-          { dy: -12, spd: speed * 1.06, dmg: 0.65 },
-          { dy: 12, spd: speed * 0.94, dmg: 0.65 },
-        ];
-        for (const t of twins) {
-          run.projectiles.push({
-            uid: run.nextUid++,
-            owner: 'player',
-            x: p.x + p.facing * 32,
-            y: clamp(p.y + t.dy, STAGE.corridor.minY, STAGE.corridor.maxY),
-            z: p.z + 18,
-            vx: p.facing * t.spd,
-            damage: Math.max(1, Math.round(def.damage * t.dmg)),
-            critChance: def.critChance + 0.06,
-            knockbackX: def.knockbackX,
-            launchVz: def.launchVz,
-            armorBreak: def.armorBreak,
-            radiusX: radX,
-            radiusY: radY,
-            life: 0,
-            maxLife: 0.92,
-            piercing: true,
-            hitIds: [],
-            style: 'crimson_wave',
-          });
-        }
-      } else if (isMage && p.activeSkill === 'atk3') {
-        // Mage 3rd combo hit: 3-bolt spread Starlight Arcane Salvo!
-        // NOTE: Store base skill damage ONLY — applyHitToEnemy multiplies by p.atkPower once!
-        const offsets = [
-          { dy: -16, spd: speed * 0.94, dmg: 0.52 },
-          { dy: 0, spd: speed * 1.08, dmg: 0.64 },
-          { dy: 16, spd: speed * 0.94, dmg: 0.52 },
-        ];
-        for (const o of offsets) {
-          run.projectiles.push({
-            uid: run.nextUid++,
-            owner: 'player',
-            x: p.x + p.facing * 28,
-            y: clamp(p.y + o.dy, STAGE.corridor.minY, STAGE.corridor.maxY),
-            z: p.z + 20,
-            vx: p.facing * o.spd,
-            damage: Math.max(1, Math.round(def.damage * o.dmg)),
-            critChance: def.critChance + 0.04,
-            knockbackX: def.knockbackX,
-            launchVz: def.launchVz,
-            armorBreak: def.armorBreak,
-            radiusX: radX,
-            radiusY: radY,
-            life: 0,
-            maxLife: 0.85,
-            piercing: false,
-            hitIds: [],
-            style: 'arcane_bolt',
-          });
-        }
-      } else {
-        // Store base skill damage ONLY so projectiles never double-multiply p.atkPower!
+      const spawnProj = (opts: {
+        dy?: number;
+        speed: number;
+        radX: number;
+        radY: number;
+        dmg: number;
+        critBonus?: number;
+        piercing: boolean;
+        maxLife: number;
+        style: ProjectileState['style'];
+      }) => {
         run.projectiles.push({
           uid: run.nextUid++,
           owner: 'player',
           x: p.x + p.facing * 28,
-          y: p.y,
+          y: clamp(p.y + (opts.dy ?? 0), STAGE.corridor.minY, STAGE.corridor.maxY),
           z: p.z + 18,
-          vx: p.facing * speed,
-          damage: Math.max(1, Math.round(def.damage * dmgMult)),
-          critChance: def.critChance,
+          vx: p.facing * opts.speed,
+          damage: Math.max(1, Math.round(opts.dmg)),
+          critChance: def.critChance + (opts.critBonus ?? 0),
           knockbackX: def.knockbackX,
           launchVz: def.launchVz,
           armorBreak: def.armorBreak,
-          radiusX: radX,
-          radiusY: radY,
+          radiusX: opts.radX,
+          radiusY: opts.radY,
           life: 0,
-          maxLife: style === 'arcane_bolt' ? 0.82 : style === 'star_beam' ? 0.75 : 0.98,
-          piercing: style !== 'arcane_bolt',
+          maxLife: opts.maxLife,
+          piercing: opts.piercing,
           hitIds: [],
-          style,
+          style: opts.style,
         });
+      };
+
+      if (isBlade) {
+        for (const t of [
+          { dy: -12, spd: 594, dmg: 0.65 },
+          { dy: 12, spd: 526, dmg: 0.65 },
+        ]) {
+          spawnProj({
+            dy: t.dy,
+            speed: t.spd,
+            radX: 46,
+            radY: 44,
+            dmg: def.damage * t.dmg,
+            critBonus: 0.06,
+            piercing: true,
+            maxLife: 0.92,
+            style: 'crimson_wave',
+          });
+        }
+      } else if (isAssassin) {
+        if (p.activeSkill === 'wave_sword' && runes.s2 === 'B') {
+          // Assassin J Rune B: 5-way Venom Shuriken Fan!
+          for (const dy of [-28, -14, 0, 14, 28]) {
+            spawnProj({
+              dy,
+              speed: 620,
+              radX: 28,
+              radY: 22,
+              dmg: def.damage * 0.56,
+              critBonus: 0.12,
+              piercing: true,
+              maxLife: 0.78,
+              style: 'venom_dart',
+            });
+          }
+        } else if (p.activeSkill === 'wave_sword') {
+          // Assassin J Rune A: Twin piercing Venom Darts!
+          for (const dy of [-12, 12]) {
+            spawnProj({
+              dy,
+              speed: 640,
+              radX: 34,
+              radY: 26,
+              dmg: def.damage * 0.74,
+              critBonus: 0.14,
+              piercing: true,
+              maxLife: 0.82,
+              style: 'venom_dart',
+            });
+          }
+        } else {
+          // Assassin atk3 bonus dart OR H Rune B venom dart
+          spawnProj({
+            speed: 650,
+            radX: 30,
+            radY: 24,
+            dmg: def.damage * 0.65,
+            critBonus: 0.15,
+            piercing: p.activeSkill === 'dash_slash',
+            maxLife: 0.72,
+            style: 'venom_dart',
+          });
+        }
+      } else if (isMage) {
+        if (p.activeSkill === 'atk3') {
+          const offsets = [
+            { dy: -16, spd: 508, dmg: 0.52 },
+            { dy: 0, spd: 583, dmg: 0.64 },
+            { dy: 16, spd: 508, dmg: 0.52 },
+          ];
+          for (const o of offsets) {
+            spawnProj({
+              dy: o.dy,
+              speed: o.spd,
+              radX: 28,
+              radY: 28,
+              dmg: def.damage * o.dmg,
+              critBonus: 0.04,
+              piercing: false,
+              maxLife: 0.85,
+              style: 'arcane_bolt',
+            });
+          }
+        } else if (p.activeSkill === 'wave_sword' && runes.s2 === 'B') {
+          // Mage J Rune B: Triple-Forked Lightning Lances!
+          for (const dy of [-22, 0, 22]) {
+            spawnProj({
+              dy,
+              speed: 590,
+              radX: 46,
+              radY: 32,
+              dmg: def.damage * 0.68,
+              piercing: true,
+              maxLife: 0.92,
+              style: 'lightning_chain',
+            });
+          }
+        } else if (p.activeSkill === 'draw_sword' && runes.s3 === 'B') {
+          // Mage K Rune B: Triple Parallel Solar Beams!
+          for (const dy of [-24, 0, 24]) {
+            spawnProj({
+              dy,
+              speed: 680,
+              radX: 68,
+              radY: 32,
+              dmg: def.damage * 0.76,
+              piercing: true,
+              maxLife: 0.76,
+              style: 'star_beam',
+            });
+          }
+        } else {
+          const style: ProjectileState['style'] =
+            p.activeSkill === 'wave_sword'
+              ? 'lightning_chain'
+              : p.activeSkill === 'draw_sword'
+                ? 'star_beam'
+                : 'arcane_bolt';
+          spawnProj({
+            speed: style === 'star_beam' ? 680 : style === 'lightning_chain' ? 580 : 540,
+            radX: style === 'star_beam' ? 78 : style === 'lightning_chain' ? 52 : 28,
+            radY: style === 'star_beam' ? 52 : style === 'lightning_chain' ? 44 : 28,
+            dmg: def.damage * (style === 'star_beam' ? 1.25 : 1.0),
+            piercing: style !== 'arcane_bolt',
+            maxLife: style === 'arcane_bolt' ? 0.82 : style === 'star_beam' ? 0.75 : 0.98,
+            style,
+          });
+        }
+      } else {
+        // Knight projectiles (J Wave Sword Rune A/B, or H Rune B Crimson Solar Wave)
+        if (p.activeSkill === 'wave_sword' && runes.s2 === 'B') {
+          for (const dy of [-15, 15]) {
+            spawnProj({
+              dy,
+              speed: 460,
+              radX: 34,
+              radY: 26,
+              dmg: def.damage * 0.75,
+              piercing: true,
+              maxLife: 0.95,
+              style: 'dark_wave',
+            });
+          }
+        } else if (knightRuneS1Shoots) {
+          spawnProj({
+            speed: 520,
+            radX: 38,
+            radY: 28,
+            dmg: def.damage * 0.95,
+            piercing: true,
+            maxLife: 0.85,
+            style: 'crimson_wave',
+          });
+        } else {
+          spawnProj({
+            speed: 430,
+            radX: 30,
+            radY: 26,
+            dmg: def.damage,
+            piercing: true,
+            maxLife: 0.98,
+            style: 'dark_wave',
+          });
+        }
       }
     }
 
-    // Active hitbox evaluation (Knight melee, Blade oversized greatsword, OR Mage AoE!)
-    if (!def.spawnsProjectile && !mageShoots && p.skillTimer >= def.activeStart && p.skillTimer <= def.activeEnd) {
-      const effOffsetX =
+    // Active hitbox evaluation (Knight melee, Blade oversized greatsword, Assassin fast slashes/clones, Mage AoE!)
+    const isMeleeOrAoe =
+      (!def.spawnsProjectile && !mageShoots) ||
+      (isAssassin && (p.activeSkill === 'atk3' || p.activeSkill === 'dash_slash'));
+    if (isMeleeOrAoe && p.skillTimer >= def.activeStart && p.skillTimer <= def.activeEnd) {
+      let effOffsetX =
         isMage && p.activeSkill === 'upper'
           ? 135
           : isMage && p.activeSkill === 'dash_slash'
             ? 24
             : isBlade
               ? Math.round(def.offsetX * 1.12)
-              : def.offsetX;
-      const effRangeX =
+              : isAssassin && p.activeSkill === 'draw_sword'
+                ? 105
+                : def.offsetX;
+      let effRangeX =
         isMage && p.activeSkill === 'dash_slash'
-          ? 240
-          : isMage && p.activeSkill === 'dark_tempest'
-            ? 340
-            : isBlade && p.activeSkill === 'dark_tempest'
-              ? 320
-              : isBlade && p.activeSkill === 'draw_sword'
-                ? Math.round(def.rangeX * 1.28)
-                : isBlade
-                  ? Math.round(def.rangeX * 1.18)
-                  : def.rangeX;
-      const effRangeY =
-        isMage && (p.activeSkill === 'dash_slash' || p.activeSkill === 'dark_tempest')
+          ? runes.s1 === 'B'
+            ? 324
+            : 240
+          : isBlade && p.activeSkill === 'dark_tempest'
+            ? 320
+            : isBlade && p.activeSkill === 'draw_sword'
+              ? Math.round(def.rangeX * 1.28)
+              : isBlade
+                ? Math.round(def.rangeX * 1.18)
+                : isAssassin && p.activeSkill === 'draw_sword'
+                  ? 275
+                  : isAssassin && p.activeSkill === 'dark_tempest'
+                    ? 390
+                    : isMage && p.activeSkill === 'dark_tempest'
+                      ? runes.s4 === 'B'
+                        ? 410
+                        : 340
+                      : !isMage && !isAssassin && !isBlade && p.activeSkill === 'draw_sword' && runes.s3 === 'B'
+                        ? Math.round(def.rangeX * 1.4)
+                        : !isMage && !isAssassin && !isBlade && p.activeSkill === 'dark_tempest' && runes.s4 === 'B'
+                          ? Math.round(def.rangeX * 1.25)
+                          : def.rangeX;
+      let effRangeY =
+        (isMage || isAssassin || isBlade) &&
+        (p.activeSkill === 'dash_slash' || p.activeSkill === 'dark_tempest' || p.activeSkill === 'draw_sword')
           ? Math.max(def.rangeY, 72)
-          : isBlade && (p.activeSkill === 'draw_sword' || p.activeSkill === 'dark_tempest')
-            ? Math.max(def.rangeY, 68)
-            : def.rangeY;
+          : def.rangeY;
+      if (isAssassin && p.activeSkill === 'dash_slash') {
+        effOffsetX = 36;
+        effRangeX = Math.max(effRangeX, 115);
+      }
+
+      // Compute rune-adjusted effective skill stats
+      let effDmg = def.damage;
+      let effCrit = def.critChance;
+      let effBreak = def.armorBreak;
+      if (isBlade) {
+        effCrit += 0.06;
+      } else if (isAssassin) {
+        effCrit += 0.1;
+        if (p.activeSkill === 'dash_slash') effCrit += 0.22;
+        if (p.activeSkill === 'draw_sword' && runes.s3 === 'B') effBreak *= 2.0;
+        if (p.activeSkill === 'dark_tempest' && runes.s4 === 'B') {
+          effCrit = 1.0;
+          effDmg = Math.round(effDmg * 1.3);
+        }
+      } else if (isMage) {
+        if (p.activeSkill === 'dark_tempest' && runes.s4 === 'B') effDmg = Math.round(effDmg * 1.28);
+      } else {
+        if (p.activeSkill === 'draw_sword' && runes.s3 === 'B') effBreak *= 2.0;
+        if (p.activeSkill === 'dark_tempest' && runes.s4 === 'B') effDmg = Math.round(effDmg * 1.28);
+      }
+
+      const effDef = { ...def, damage: effDmg, critChance: effCrit, armorBreak: effBreak };
       const boxCenterX = p.x + p.facing * effOffsetX;
       for (const enemy of run.enemies) {
         if (enemy.state === 'dead') continue;
@@ -570,7 +783,17 @@ function stepPlayer(
         const dz = Math.abs(enemy.z - p.z);
         if (dx <= effRangeX * 0.5 + 16 * enemy.scale && dy <= effRangeY && dz <= 72) {
           p.hitTargets[enemy.uid] = p.skillTimer;
-          applyHitToEnemy(run, enemy, isBlade ? { ...def, critChance: def.critChance + 0.06 } : def, rng);
+          applyHitToEnemy(run, enemy, effDef, rng);
+          // Mage H Rune B: Absolute Zero frost slow!
+          if (isMage && p.activeSkill === 'dash_slash' && runes.s1 === 'B') {
+            enemy.slowTimer = Math.max(enemy.slowTimer, 3.2);
+          }
+          // Assassin K Rune B: Blood Blade Leech!
+          if (isAssassin && p.activeSkill === 'draw_sword' && runes.s3 === 'B' && p.hp > 0 && p.hp < p.maxHp) {
+            const heal = Math.max(24, Math.round(p.maxHp * 0.05));
+            p.hp = Math.min(p.maxHp, p.hp + heal);
+            run.events.push({ type: 'lifesteal', x: p.x, y: p.y, amount: heal });
+          }
         }
       }
     }
@@ -588,8 +811,9 @@ function stepPlayer(
       nx *= 0.7071;
       ny *= 0.7071;
     }
-    p.vx = nx * PLAYER_SPEED_X;
-    p.vy = ny * PLAYER_SPEED_Y;
+    const speedMult = p.heroClass === 'assassin' ? 1.15 : 1.0;
+    p.vx = nx * PLAYER_SPEED_X * speedMult;
+    p.vy = ny * PLAYER_SPEED_Y * speedMult;
     if (p.z <= 0) {
       p.state = nx !== 0 || ny !== 0 ? 'run' : 'idle';
     }
@@ -623,10 +847,13 @@ function applyHitToEnemy(
   rng: () => number
 ): void {
   const p = run.player;
+  const hasCounter = p.perfectDodgeBuffTimer > 0;
+  if (hasCounter) p.perfectDodgeBuffTimer = 0;
   const effCrit = Math.min(0.95, def.critChance + p.critRateBonus);
-  const crit = rng() < effCrit;
+  const crit = hasCounter || rng() < effCrit;
   const variance = 0.92 + rng() * 0.16;
-  const rawDamage = def.damage * p.atkPower * (crit ? 1.55 : 1.0) * variance;
+  const counterMult = hasCounter ? 1.35 : 1.0;
+  const rawDamage = def.damage * p.atkPower * (crit ? 1.55 : 1.0) * counterMult * variance;
   const finalDamage = Math.max(1, Math.round(rawDamage));
 
   enemy.hp = Math.max(0, enemy.hp - finalDamage);
@@ -831,7 +1058,21 @@ function stepProjectiles(run: WorldRunState, dt: number, rng: () => number): voi
 
 function applyHitToPlayer(run: WorldRunState, rawDamage: number, pushDir: 1 | -1): void {
   const p = run.player;
-  if (p.invulnTimer > 0 || p.state === 'dead') return;
+  if (p.state === 'dead') return;
+  if (p.perfectDodgeWindow > 0) {
+    // PERFECT DODGE!! Negate damage, restore MP, slash cooldowns, empower next counterattack!
+    p.perfectDodgeWindow = 0;
+    p.invulnTimer = Math.max(p.invulnTimer, 0.45);
+    p.mp = Math.min(p.maxMp, p.mp + 25);
+    p.perfectDodgeBuffTimer = 4.0;
+    p.score += 150;
+    for (const sk of ['dash_slash', 'wave_sword', 'draw_sword', 'dark_tempest'] as SkillId[]) {
+      p.cooldowns[sk] = Math.max(0, Number((p.cooldowns[sk] - 1.5).toFixed(2)));
+    }
+    run.events.push({ type: 'perfect_dodge', x: p.x, y: p.y });
+    return;
+  }
+  if (p.invulnTimer > 0) return;
   const damage = Math.max(1, Math.round(rawDamage * run.difficultyAtkMult));
   p.hp = Math.max(0, p.hp - damage);
   run.damageTaken += damage;
@@ -938,7 +1179,47 @@ function stepEnemies(run: WorldRunState, dt: number, rng: () => number): void {
 
       const enrageDmgMult = e.enraged ? 1.25 : 1.0;
 
-      if (e.attackPattern === 'boss_charge') {
+      if (e.attackPattern === 'boss_phase2_ult') {
+        // Boss Phase-2 Signature Ultimate: channel then unleash multi-zone hazard barrage!
+        e.vx = 0;
+        e.vy = 0;
+        if (!e.hasHitCurrentSwing && e.windupTimer >= e.windupDuration) {
+          e.hasHitCurrentSwing = true;
+          const kind: HazardKind =
+            e.type === 'boss_golem'
+              ? 'magma_eruption'
+              : e.type === 'boss_wraith'
+                ? 'phantom_flame'
+                : 'eclipse_pillar';
+          const count = kind === 'magma_eruption' ? 5 : 4;
+          const baseRadius = kind === 'magma_eruption' ? 68 : kind === 'phantom_flame' ? 64 : 62;
+          const dmgMult = kind === 'magma_eruption' ? 1.6 : 1.48;
+          const hazardDmg = Math.round(def.damage * dmgMult * enrageDmgMult);
+
+          for (let i = 0; i < count; i++) {
+            // Zone 0 locks onto player's current spot; remaining zones form a tactical pattern with safe lanes!
+            const angle = (Math.PI * 2 * i) / Math.max(1, count - 1) + (rng() - 0.5) * 0.4;
+            const spreadX = i === 0 ? 0 : Math.cos(angle) * (125 + rng() * 55);
+            const spreadY = i === 0 ? 0 : Math.sin(angle) * 34;
+            run.hazards.push({
+              uid: run.nextUid++,
+              kind,
+              x: clamp(p.x + spreadX, 60, STAGE.corridor.roomWidth - 60),
+              y: clamp(p.y + spreadY, STAGE.corridor.minY + 6, STAGE.corridor.maxY - 6),
+              radius: baseRadius,
+              delay: (kind === 'magma_eruption' ? 0.72 : 0.82) + i * 0.08,
+              elapsed: 0,
+              damage: hazardDmg,
+              detonated: false,
+            });
+          }
+        }
+        if (e.windupTimer >= e.windupDuration + 0.45) {
+          e.state = 'idle';
+          e.telegraph = null;
+          e.attackCooldown = 1.65;
+        }
+      } else if (e.attackPattern === 'boss_charge') {
         if (e.windupTimer >= e.windupDuration && e.windupTimer <= e.windupDuration + 0.34) {
           e.vx = e.facing * 420;
           if (
@@ -1049,8 +1330,21 @@ function stepEnemies(run: WorldRunState, dt: number, rng: () => number): void {
         e.vy = 0;
 
         if (e.kind === 'boss') {
+          const usePhase2Ult = e.enraged && run.hazards.length === 0 && rng() < 0.45;
           const useNova = Math.abs(dxToPlayer) < 105 && rng() < 0.55;
-          if (useNova) {
+          if (usePhase2Ult) {
+            e.attackPattern = 'boss_phase2_ult';
+            e.windupDuration = 0.55;
+            e.telegraph = {
+              kind: 'circle',
+              x: e.x,
+              y: e.y,
+              radius: 78,
+              length: 0,
+              facing: e.facing,
+              progress: 0,
+            };
+          } else if (useNova) {
             e.attackPattern = 'boss_nova';
             e.windupDuration = e.enraged ? 0.68 : 0.85;
             e.telegraph = {
@@ -1107,7 +1401,8 @@ function stepEnemies(run: WorldRunState, dt: number, rng: () => number): void {
         const dx = targetX - e.x;
         const dy = targetY - e.y;
         const dist = Math.hypot(dx, dy);
-        const spd = (e.enraged ? def.speed * 1.2 : def.speed) * (e.slowTimer > 0 ? 0.65 : 1.0);
+        const hasteMult = run.towerAffix === 'haste' ? 1.18 : 1.0;
+        const spd = (e.enraged ? def.speed * 1.2 : def.speed) * hasteMult * (e.slowTimer > 0 ? 0.65 : 1.0);
         if (dist > 8) {
           e.vx = (dx / dist) * spd;
           e.vy = (dy / dist) * spd * 0.72;
@@ -1126,6 +1421,34 @@ function stepEnemies(run: WorldRunState, dt: number, rng: () => number): void {
   }
 
   run.enemies = remaining;
+}
+
+function stepHazards(run: WorldRunState, dt: number): void {
+  const p = run.player;
+  const active: HazardZone[] = [];
+
+  for (const h of run.hazards) {
+    h.elapsed += dt;
+    if (!h.detonated && h.elapsed >= h.delay) {
+      h.detonated = true;
+      run.events.push({
+        type: 'hazard_detonate',
+        kind: h.kind,
+        x: h.x,
+        y: h.y,
+        radius: h.radius,
+      });
+      const dist = Math.hypot(p.x - h.x, (p.y - h.y) * 1.55);
+      if (dist <= h.radius && p.z < 52) {
+        applyHitToPlayer(run, h.damage, p.x >= h.x ? 1 : -1);
+      }
+      continue;
+    }
+    if (!h.detonated) {
+      active.push(h);
+    }
+  }
+  run.hazards = active;
 }
 
 function stepDrops(run: WorldRunState, dt: number): void {

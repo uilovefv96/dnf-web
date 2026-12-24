@@ -17,7 +17,7 @@
             <div class="quest-text">
               <div id="quest-title" class="quest-title">序章 · 安息镇的异象</div>
               <div id="quest-obj" class="quest-obj">与炼金师·澄月交谈</div>
-              <div id="quest-hint" class="quest-hint">WASD/左键移动 · H/J/K/L 技能 · I 装备背包</div>
+              <div id="quest-hint" class="quest-hint">WASD移动 · Shift/右键闪避 · H/J/K/L 技能 · I 背包</div>
             </div>
           </div>
 
@@ -45,6 +45,7 @@
             <div id="location-plate">安息镇</div>
             <div class="quick-toggles">
               <button id="btn-char-hall" class="mini-btn hidden">换角色</button>
+              <button id="btn-tower" class="mini-btn tower-mini hidden">无尽塔</button>
               <button id="btn-bounty" class="mini-btn bounty-mini">悬赏<span id="bounty-mini-dot" class="bounty-dot hidden">0</span></button>
               <button id="btn-town" class="mini-btn hidden">回安息镇</button>
               <button id="btn-settings" class="mini-btn">设置</button>
@@ -178,6 +179,7 @@
                     <div id="inv-right-slots" class="slot-col"></div>
                   </div>
                   <div id="inv-set-bonus" class="set-bonus-strip"></div>
+                  <div id="inv-rune-bar" class="inv-rune-strip"></div>
                   <div class="inv-bag-bar">
                     <span id="inv-bag-count">背包 8 / 24</span>
                     <div class="inv-bag-actions">
@@ -194,8 +196,8 @@
                 </div>
               </div>
               <div class="rpg-modal-footer">
-                <span>品质 <em class="c-star">✦ 星辉</em> &gt; <em class="c-leg">传说</em> &gt; <em class="c-epic">卓越</em> &gt; <em class="c-rare">精良</em> &gt; <em class="c-com">普通</em></span>
-                <span>▲ 绿色=比身上好　▼ 红色=比身上差　左键穿戴/卸下 · 右键🔒锁定防误卖</span>
+                <span>品质 <em class="c-myth">❖ 神话</em> &gt; <em class="c-star">✦ 星辉</em> &gt; <em class="c-leg">传说</em> &gt; <em class="c-epic">卓越</em> &gt; <em class="c-rare">精良</em></span>
+                <span>▲ 绿色=比身上好　▼ 红色=比身上差　左键穿戴/卸下 · <strong>右键加锁 🔒 防误卖</strong></span>
               </div>
             </div>
 
@@ -299,6 +301,13 @@
                     <div>
                       <div class="create-class-name">❖ 圣银女剑士 · 剑皇</div>
                       <div class="create-class-tag">NEW · 巨剑御姐 · 高暴击双段剑气</div>
+                    </div>
+                  </button>
+                  <button type="button" class="create-class-btn" data-pick-class="assassin">
+                    <img src="./assets/portraits/assassin_portrait.png" alt="影刃刺客" />
+                    <div>
+                      <div class="create-class-name">🗡 影刃刺客</div>
+                      <div class="create-class-tag">瞬影背刺 · 毒镖连击 · 极速收割</div>
                     </div>
                   </button>
                   <button type="button" class="create-class-btn" data-pick-class="knight">
