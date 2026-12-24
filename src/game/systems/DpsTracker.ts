@@ -1,7 +1,7 @@
 import { CLASS_META } from '../../core/rpg';
 import type { HeroClassId, SkillId } from '../../core/types';
 
-export type DamageBucketKey = 'basic' | 'upper' | 's1' | 's2' | 's3' | 's4' | 'pet' | 'starfall';
+export type DamageBucketKey = 'neo' | 's4' | 's3' | 's2' | 's1' | 'basic' | 'upper' | 'pet' | 'starfall' | 'ailment';
 
 export interface DpsBreakdownRow {
   key: DamageBucketKey;
@@ -22,9 +22,10 @@ export interface DpsSummary {
   rows: DpsBreakdownRow[];
 }
 
-const BUCKET_ORDER: DamageBucketKey[] = ['s4', 's3', 's2', 's1', 'basic', 'upper', 'pet', 'starfall'];
+const BUCKET_ORDER: DamageBucketKey[] = ['neo', 's4', 's3', 's2', 's1', 'basic', 'upper', 'pet', 'starfall', 'ailment'];
 
-function mapSourceToBucket(src?: SkillId | 'pet' | 'starfall'): DamageBucketKey {
+function mapSourceToBucket(src?: SkillId | 'pet' | 'starfall' | 'ailment'): DamageBucketKey {
+  if (src === 'neo_awakening') return 'neo';
   if (src === 'dash_slash') return 's1';
   if (src === 'wave_sword') return 's2';
   if (src === 'draw_sword') return 's3';
@@ -32,6 +33,7 @@ function mapSourceToBucket(src?: SkillId | 'pet' | 'starfall'): DamageBucketKey 
   if (src === 'upper') return 'upper';
   if (src === 'pet') return 'pet';
   if (src === 'starfall') return 'starfall';
+  if (src === 'ailment') return 'ailment';
   return 'basic';
 }
 
@@ -50,6 +52,7 @@ export class DpsTracker {
 
   private emptyBuckets(): Record<DamageBucketKey, { dmg: number; hits: number }> {
     return {
+      neo: { dmg: 0, hits: 0 },
       basic: { dmg: 0, hits: 0 },
       upper: { dmg: 0, hits: 0 },
       s1: { dmg: 0, hits: 0 },
@@ -58,6 +61,7 @@ export class DpsTracker {
       s4: { dmg: 0, hits: 0 },
       pet: { dmg: 0, hits: 0 },
       starfall: { dmg: 0, hits: 0 },
+      ailment: { dmg: 0, hits: 0 },
     };
   }
 
@@ -80,7 +84,7 @@ export class DpsTracker {
     }
   }
 
-  recordHit(damage: number, sourceSkill?: SkillId | 'pet' | 'starfall'): void {
+  recordHit(damage: number, sourceSkill?: SkillId | 'pet' | 'starfall' | 'ailment'): void {
     if (this.trainingMode && this.trainingFinished) return;
     if (!this.started) {
       this.started = true;
@@ -95,6 +99,7 @@ export class DpsTracker {
   getSummary(heroClass: HeroClassId): DpsSummary {
     const meta = CLASS_META[heroClass];
     const labelMap: Record<DamageBucketKey, string> = {
+      neo: 'O 二觉终焉奥义',
       s4: meta.skills.s4,
       s3: meta.skills.s3,
       s2: meta.skills.s2,
@@ -103,6 +108,7 @@ export class DpsTracker {
       upper: meta.skills.upper,
       pet: '宠物主动技',
       starfall: '8件·星辉落雷',
+      ailment: '异常(出血/感电/灼烧)',
     };
     const denom = Math.max(1, this.totalDamage);
     const rows: DpsBreakdownRow[] = BUCKET_ORDER.map((key) => ({

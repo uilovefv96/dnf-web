@@ -42,7 +42,13 @@
               <canvas id="minimap-canvas" width="116" height="116"></canvas>
               <div class="minimap-ring"></div>
             </div>
-            <div id="location-plate">安息镇</div>
+            <div id="location-plate">安息镇 · 中央广场</div>
+            <div id="town-zone-bar" class="town-zone-bar hidden">
+              <button class="zone-pill" data-town-zone="inn" title="冒险家旅馆：仓库 / 天空套 / 图鉴">旅馆</button>
+              <button class="zone-pill active" data-town-zone="plaza" title="中央广场：铁匠 / 澄月 / 杂货">广场</button>
+              <button class="zone-pill" data-town-zone="dojo" title="修炼道场：SP技能 / 20秒打桩 / 无尽塔">道场</button>
+              <button class="zone-pill" data-town-zone="harbor" title="远征港口：格子副本 / 肉鸽 / 使徒团本">港口</button>
+            </div>
             <div class="quick-toggles">
               <button id="btn-char-hall" class="mini-btn hidden">换角色</button>
               <button id="btn-rift" class="mini-btn rift-mini hidden">🎲 肉鸽</button>
@@ -136,6 +142,11 @@
                 <img src="./assets/icons/icon_skill_4.png" alt="暗月剑阵" />
                 <span class="slot-key">F</span>
                 <span class="slot-cd" id="cd-4"></span>
+              </button>
+              <button class="skill-slot neo-slot" id="btn-skill-neo" data-skill="5" title="G / O 二觉·终焉真觉醒（Lv.20或修炼场解锁）">
+                <img src="./assets/icons/icon_neo_awakening.png" alt="二觉奥义" />
+                <span class="slot-key">G</span>
+                <span class="slot-cd" id="cd-5"></span>
               </button>
             </div>
 
@@ -331,11 +342,18 @@
               </div>
               <div class="char-create-grid">
                 <div class="create-class-list">
-                  <button type="button" class="create-class-btn active" data-pick-class="blade">
+                  <button type="button" class="create-class-btn active" data-pick-class="gunner">
+                    <img src="./assets/portraits/gunner_portrait.png" alt="银翼枪神" />
+                    <div>
+                      <div class="create-class-name">🔫 银翼枪神 · 漫游</div>
+                      <div class="create-class-tag">NEW · 双枪乱射 · 滑铲散弹全屏弹幕</div>
+                    </div>
+                  </button>
+                  <button type="button" class="create-class-btn" data-pick-class="blade">
                     <img src="./assets/portraits/blade_portrait.png" alt="圣银女剑士" />
                     <div>
                       <div class="create-class-name">❖ 圣银女剑士 · 剑皇</div>
-                      <div class="create-class-tag">NEW · 巨剑御姐 · 高暴击双段剑气</div>
+                      <div class="create-class-tag">巨剑御姐 · 高暴击双段剑气</div>
                     </div>
                   </button>
                   <button type="button" class="create-class-btn" data-pick-class="assassin">
@@ -425,9 +443,26 @@
                 <span>打击震屏</span>
                 <input id="set-shake-on" type="checkbox" checked />
               </div>
-              <div class="settings-row" style="border-bottom: none">
+              <div class="settings-row">
+                <span>操作键位方案</span>
+                <select id="set-control-scheme" style="background:#1c1726;color:#f8fafc;border:1px solid #6b5a3e;border-radius:6px;padding:4px 8px;font-size:12px;">
+                  <option value="wasd">WASD / 方向键移动（H/J/K/L/O 技能 · U/左键 平A）</option>
+                  <option value="dnf">经典 DNF（方向键移动 · A/S/D/F/G 技能 · X 平A）</option>
+                </select>
+              </div>
+              <div class="settings-row">
                 <span>精简特效模式（低配优化）</span>
                 <input id="set-low-vfx" type="checkbox" />
+              </div>
+              <div id="hof-record-box" class="hof-record-box"></div>
+              <div class="save-code-box">
+                <div class="save-code-title">📦 跨设备存档备份码（一键导出 / 导入）</div>
+                <textarea id="save-code-input" rows="2" placeholder="点击「导出存档码」生成，或粘贴好友/旧设备存档码点击导入…"></textarea>
+                <div class="save-code-actions">
+                  <button id="btn-export-save" type="button" class="mini-gold-btn">📤 导出并复制</button>
+                  <button id="btn-import-save" type="button" class="mini-sell-btn">📥 导入存档码</button>
+                </div>
+                <div id="save-code-msg" class="save-code-msg"></div>
               </div>
             </div>
           </div>
@@ -440,8 +475,8 @@
               <p id="overlay-desc">
                 阳光与紫藤笼罩的边境石城「安息镇」正面临暗月裂隙的侵蚀。<br />
                 漫步超大可卷动全景石城，按 <strong>I</strong> 打开背包穿戴 <strong>+12 星辉神装</strong> 激活圣盾双光环，踏入晨风原野与试炼回廊讨伐暗月领主！<br /><br />
-                <strong>主城：</strong>↑↓←→ / 鼠标点击移动（Shift 疾跑）· Space/Enter 交互 · M/I 角色背包 · B 铁匠铺<br />
-                <strong>战斗（经典 DNF 键位）：</strong>↑↓←→ 走位 · X 平A（按住连斩）· Z 上挑 · C/Space 跳跃 · Shift 闪避 · A/S/D/F 技能 · 1/2 药水
+                <strong>主城：</strong>WASD / 方向键 / 鼠标点击移动（Shift 疾跑）· F/Space 交互 · M/I 角色背包 · B 铁匠铺<br />
+                <strong>战斗（可在设置切换键位）：</strong>WASD/方向键 走位 · U/X/左键 平A（按住连发）· Z 上挑 · Space 跳跃 · Shift 闪避 · H/J/K/L/O 技能 · Q/E 药水
               </p>
               <div class="overlay-actions">
                 <button id="overlay-cta" class="gold-cta">踏入安息镇</button>

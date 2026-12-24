@@ -8,6 +8,8 @@ import {
 } from '../src/core/bounty.ts';
 import { GameFeelController } from '../src/core/feel.ts';
 import {
+  amplifyEquipment,
+  buyRaidShopItem,
   canEquipForClass,
   collectCodexFromItems,
   computeCodexBonus,
@@ -40,6 +42,8 @@ import {
   createCharacterSlot,
   createEmptyAccountSave,
   deleteCharacterFromAccount,
+  exportAccountSaveCode,
+  importAccountSaveCode,
   loadAccountSaveDefensive,
   loadSaveDefensive,
   SAVE_PRIMARY_KEY,
@@ -51,7 +55,19 @@ import {
   type SaveSnapshotV1,
   type StorageAdapter,
 } from '../src/core/save.ts';
-import { createRunState, enterRoom, stepSimulation } from '../src/core/simulation.ts';
+import {
+  buildGridRoomDef,
+  detectGridPortalHit,
+  generateDungeonGrid,
+  getCurrentGridCell,
+  getGridMinimapSnapshot,
+  getSpawnForEntryDirection,
+  isBossReachable,
+  markCurrentGridCellCleared,
+  moveGridCell,
+} from '../src/core/dungeonMap.ts';
+import { getTownActorsForZone, TOWN_ZONE_ORDER, TOWN_ZONES } from '../src/core/townZones.ts';
+import { createRunState, enterCustomRoom, enterRoom, stepSimulation } from '../src/core/simulation.ts';
 import type { InputSnapshot } from '../src/core/types.ts';
 
 function idleInput(): InputSnapshot {
@@ -674,9 +690,11 @@ test('DNF Counter-Hit, Muscle-Shift Skill Cancel, Abyss Party Pillar Shatter, an
 
   // 3. Apostle Raid Boss Safe-Zone Cataclysm -> standing inside puts Apostle into 5s Groggy!
   raidRun.enemies = [];
-  stepSimulation(raidRun, idleInput(), 0.016, () => 0.5); // spawns wave 2: boss_apostle
+  stepSimulation(raidRun, idleInput(), 0.016, () => 0.5); // spawns wave 2: Void Orbs
+  raidRun.enemies = [];
+  stepSimulation(raidRun, idleInput(), 0.016, () => 0.5); // spawns wave 3: boss_apostle
   const apostle = raidRun.enemies.find((e) => e.type === 'boss_apostle')!;
-  assert.ok(apostle, 'Room 5 wave 2 must spawn Void Seraph Apostle boss');
+  assert.ok(apostle, 'Room 5 wave 3 must spawn Void Seraph Apostle boss');
   apostle.hp = Math.round(apostle.maxHp * 0.68);
   const startEvs = stepSimulation(raidRun, idleInput(), 0.016, () => 0.5);
   assert.ok(startEvs.some((e) => e.type === 'raid_safezone_start'), 'Apostle below 72% HP must trigger Safe-Zone mechanic');
@@ -888,4 +906,146 @@ test('Lossless Gear Inheritance, Account-Wide Epic Codex, and Pet/Sky-Wing cosme
   });
   assert.ok(styled.atkPower > base.atkPower * 1.2, 'Pet + Sky Wings + Codex must scale ATK');
   assert.ok(styled.maxHp > base.maxHp + 200, 'Sky Wings + Codex must scale Max HP');
+});
+
+test('4-Zone Town layout and 3x3 DNF Grid Dungeon (BFS reachability, portals, fountain & backtrack) work end-to-end', () => {
+  // 1. All 4 town zones have distinct backgrounds and interactive actors
+  assert.equal(TOWN_ZONE_ORDER.length, 4);
+  for (const z of TOWN_ZONE_ORDER) {
+    assert.ok(TOWN_ZONES[z].bgKey.length > 0);
+    const actors = getTownActorsForZone(z);
+    assert.ok(actors.length >= 3, `Town zone ${z} must have at least 3 interactive actors`);
+    assert.ok(actors.some((a) => Boolean(a.targetZone)), `Town zone ${z} must have a gate back to another zone`);
+  }
+
+  // 2. 3x3 Grid Dungeon always connects start -> boss and spawns treasure, fountain, and hidden abyss rooms
+  const map = generateDungeonGrid(() => 0.35);
+  assert.equal(isBossReachable(map), true, 'Boss cell must always be reachable from start');
+  const snap = getGridMinimapSnapshot(map);
+  assert.ok(snap.some((c) => c.kind === 'treasure'), 'Grid must contain a Treasure room');
+  assert.ok(snap.some((c) => c.kind === 'fountain'), 'Grid must contain a Fountain room');
+  assert.ok(snap.some((c) => c.kind === 'abyss'), 'Grid must contain a Hidden Abyss room');
+  assert.ok(snap.some((c) => c.kind === 'boss'), 'Grid must contain a Boss room');
+
+  // 3. Directional portal hit detection & opposite-side spawning
+  assert.equal(detectGridPortalHit(map, 970, 266), 'E');
+  const eastSpawn = getSpawnForEntryDirection('E');
+  assert.ok(eastSpawn.x < 200 && eastSpawn.facing === 1, 'Entering via East door spawns hero on West side');
+
+  // 4. Simulation integration: Fountain opens portal immediately; cleared room backtrack spawns 0 enemies
+  const run = createRunState(false);
+  const startCell = getCurrentGridCell(map);
+  enterCustomRoom(run, buildGridRoomDef(startCell), { x: 130, y: 266, facing: 1 }, false);
+  assert.ok(run.enemies.length > 0 && !run.portalOpen);
+  markCurrentGridCellCleared(map);
+
+  const nextCell = moveGridCell(map, 'E')!;
+  assert.equal(nextCell.col, 1);
+  assert.equal(nextCell.row, 1);
+  // Backtrack to cleared start cell -> 0 enemies & portal already open!
+  const backCell = moveGridCell(map, 'W')!;
+  enterCustomRoom(run, buildGridRoomDef(backCell), getSpawnForEntryDirection('W'), backCell.cleared);
+  assert.equal(run.enemies.length, 0, 'Backtracking to cleared cell must not respawn enemies');
+  assert.equal(run.portalOpen, true, 'Backtracking to cleared cell must keep portals open');
+});
+
+test('5th class Silver-Wing Gunner, Lv.20 Second Awakening (neo_awakening), Status Ailments (Bleed/Shock), and 3-Stage Raid Void Orbs work end-to-end', () => {
+  // 1. Gunner J shotgun fan fires 5 silver_bullet projectiles + inflicts Bleed Burst & Shock!
+  const runG = createRunState(true);
+  runG.player.heroClass = 'gunner';
+  runG.player.mp = 240;
+  runG.player.level = 5;
+  const target = runG.enemies[0];
+  target.x = runG.player.x + 80;
+  target.y = runG.player.y;
+  target.hp = 9999;
+
+  // Lv.5 outside Training Room cannot cast neo_awakening
+  stepSimulation(runG, { ...idleInput(), neoPressed: true }, 0.016, () => 0.5);
+  assert.notEqual(runG.player.activeSkill, 'neo_awakening', 'Lv.5 must not cast Lv.20 Neo Awakening outside Training Room');
+
+  // Lv.20 unlocks neo_awakening immediately!
+  runG.player.level = 20;
+  const neoEvs = stepSimulation(runG, { ...idleInput(), neoPressed: true }, 0.016, () => 0.5);
+  assert.equal(runG.player.activeSkill, 'neo_awakening', 'Lv.20 must unlock Neo Awakening');
+  assert.ok(neoEvs.some((e) => e.type === 'skill_cast' && e.skillId === 'neo_awakening'));
+
+  // Gunner J fan fires 5 silver bullets & hits trigger Bleed/Shock
+  const runB = createRunState(true);
+  runB.player.heroClass = 'gunner';
+  runB.player.mp = 200;
+  runB.enemies[0].hp = 9999;
+  runB.enemies[0].bleedStacks = 4; // next hit pops 5-stack Bleed Burst!
+  runB.enemies[0].x = runB.player.x + 70;
+  runB.enemies[0].y = runB.player.y;
+  stepSimulation(runB, { ...idleInput(), wPressed: true }, 0.016, () => 0.1);
+  let sawBullets = 0;
+  let sawBleedBurst = false;
+  for (let i = 0; i < 16; i++) {
+    const evs = stepSimulation(runB, idleInput(), 0.016, () => 0.1);
+    sawBullets = Math.max(sawBullets, runB.projectiles.filter((p) => p.style === 'silver_bullet').length);
+    if (evs.some((e) => e.type === 'ailment_tick' && e.kind === 'bleed_burst')) sawBleedBurst = true;
+  }
+  assert.equal(sawBullets, 5, `Gunner J must fire 5 silver bullets, got ${sawBullets}`);
+  assert.ok(sawBleedBurst, 'Reaching 5 bleed stacks must trigger Bleed Burst detonation');
+
+  // 2. 3-Stage Apostle Raid Wave 2 spawns 2 Void Orbs -> shattering both grants +18% ATK surge!
+  const raid = createRunState(true);
+  enterRoom(raid, 5);
+  raid.enemies = [];
+  stepSimulation(raid, idleInput(), 0.016, () => 0.5); // advance to Wave 2 (Void Orbs)
+  const orbs = raid.enemies.filter((e) => e.type === 'void_orb');
+  assert.equal(orbs.length, 2, 'Raid Stage 2 must spawn 2 Void Orbs');
+  orbs[0].state = 'dead';
+  orbs[1].hp = 10;
+  raid.player.x = orbs[1].x - 40;
+  raid.player.y = orbs[1].y;
+  let sawOrbClear = false;
+  stepSimulation(raid, { ...idleInput(), attackPressed: true }, 0.016, () => 0.5);
+  for (let i = 0; i < 12; i++) {
+    const evs = stepSimulation(raid, idleInput(), 0.016, () => 0.5);
+    if (evs.some((e) => e.type === 'void_orb_break' && e.remainingOrbs === 0)) sawOrbClear = true;
+  }
+  assert.ok(sawOrbClear, 'Breaking final Void Orb must emit void_orb_break with remainingOrbs=0');
+  assert.ok(raid.player.petBuffTimer >= 14.5, 'Breaking all Void Orbs must grant 15s surge buff');
+});
+
+test('Red Amplification, Raid Shop Mythic Pity Exchange, and Portable Save Export/Import work cleanly', () => {
+  const inv = createStarterInventory('gunner');
+  const eq = syncActiveClassEquipment(inv, 'gunner');
+  const wpn = eq.weapon!;
+  inv.materials.chaosCore = 5;
+  assert.equal(amplifyEquipment(inv, wpn, 1000).ok, false, 'Cannot amplify below +10');
+  wpn.enhance = 10;
+  const ampRes = amplifyEquipment(inv, wpn, 1000);
+  assert.equal(ampRes.ok, true);
+  assert.equal(wpn.ampLevel, 1);
+
+  // Raid Shop: spend 10 Apostle Marks -> guaranteed Gunner +10 Mythic Weapon!
+  inv.apostleMarks = 10;
+  const shopRes = buyRaidShopItem(inv, 'gunner', 'mythic_weapon_box');
+  assert.equal(shopRes.ok, true);
+  assert.equal(inv.apostleMarks, 0);
+  assert.equal(shopRes.item?.rarity, 'mythic');
+  assert.equal(shopRes.item?.heroClass, 'gunner');
+  assert.equal(shopRes.item?.slot, 'weapon');
+
+  // Portable Account Save Code export -> import round-trip & tamper rejection!
+  const acc = createEmptyAccountSave();
+  acc.characters.push(createCharacterSlot('银翼特工', 'gunner'));
+  acc.activeCharacterId = acc.characters[0].id;
+  acc.hallOfFame = {
+    bestTowerFloor: 7,
+    bestTowerHeroName: '🔫枪神 Lv.25',
+    bestTraining20s: 128500,
+    bestTrainingHeroName: '🔫枪神 Lv.25',
+  };
+  const code = exportAccountSaveCode(acc);
+  assert.ok(code.startsWith('ANXIZHEN_V5:'));
+  const imported = importAccountSaveCode(code);
+  assert.ok(imported.account, `Valid save code must import cleanly: ${imported.error}`);
+  assert.equal(imported.account!.characters[0].heroClass, 'gunner');
+  assert.equal(imported.account!.hallOfFame?.bestTowerFloor, 7);
+  assert.equal(imported.account!.hallOfFame?.bestTraining20s, 128500);
+  assert.equal(importAccountSaveCode('BROKEN_CODE').account, null, 'Invalid save code must be rejected');
 });

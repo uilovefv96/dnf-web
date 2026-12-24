@@ -1292,6 +1292,124 @@ body {
   border-color: #fbcfe8;
 }
 
+#awakening-cutin.theme-gunner .cutin-band {
+  background: linear-gradient(90deg, rgba(10, 18, 42, 0.96) 0%, rgba(2, 132, 199, 0.92) 44%, rgba(245, 158, 11, 0.88) 78%, rgba(10, 18, 42, 0.96) 100%);
+  border-color: #38bdf8;
+}
+
+#awakening-cutin.theme-neo .cutin-band {
+  background: linear-gradient(90deg, rgba(36, 10, 18, 0.98) 0%, rgba(225, 29, 72, 0.94) 32%, rgba(250, 204, 21, 0.95) 66%, rgba(36, 10, 18, 0.98) 100%);
+  border-color: #fef08a;
+  box-shadow: 0 0 64px rgba(250, 204, 21, 0.85), 0 0 42px rgba(244, 63, 94, 0.7);
+}
+
+.skill-slot.neo-slot {
+  border-color: #fde047;
+  box-shadow: 0 0 12px rgba(250, 204, 21, 0.45);
+}
+
+.skill-slot.neo-locked {
+  opacity: 0.42;
+  filter: grayscale(0.8);
+}
+
+.item-amp-badge {
+  position: absolute;
+  bottom: 2px;
+  left: 3px;
+  padding: 0 3px;
+  border-radius: 3px;
+  background: rgba(159, 18, 57, 0.92);
+  border: 1px solid #fda4af;
+  color: #ffe4e6;
+  font-size: 9px;
+  font-weight: 900;
+  line-height: 1.2;
+}
+
+@keyframes forgeHammerFlash {
+  0% {
+    transform: scale(1);
+    box-shadow: 0 0 0 rgba(253, 224, 71, 0);
+  }
+  35% {
+    transform: scale(1.16);
+    box-shadow: 0 0 36px rgba(253, 224, 71, 0.98), 0 0 22px rgba(244, 63, 94, 0.9);
+  }
+  100% {
+    transform: scale(1);
+    box-shadow: 0 0 14px rgba(250, 204, 21, 0.35);
+  }
+}
+
+.smith-focus-icon.forge-flash {
+  animation: forgeHammerFlash 0.42s ease-out;
+}
+
+.smith-amp-btn {
+  width: 100%;
+  margin-top: 6px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  border: 1.5px solid #fb7185;
+  background: linear-gradient(180deg, rgba(159, 18, 57, 0.92), rgba(92, 12, 34, 0.96));
+  color: #ffe4e6;
+  font-size: 12px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.smith-amp-btn.lack {
+  opacity: 0.58;
+}
+
+.hof-record-box {
+  margin-top: 8px;
+  padding: 7px 9px;
+  border-radius: 7px;
+  background: rgba(48, 28, 68, 0.72);
+  border: 1px solid rgba(253, 224, 71, 0.35);
+  font-size: 11px;
+  color: #fef08a;
+  line-height: 1.5;
+}
+
+.save-code-box {
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.save-code-title {
+  font-size: 11px;
+  font-weight: 700;
+  color: #cbd5e1;
+}
+
+.save-code-box textarea {
+  width: 100%;
+  resize: none;
+  border-radius: 6px;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  background: rgba(12, 10, 22, 0.92);
+  color: #e2e8f0;
+  font-size: 10px;
+  padding: 5px 7px;
+  font-family: monospace;
+}
+
+.save-code-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.save-code-msg {
+  font-size: 11px;
+  color: #4ade80;
+  min-height: 14px;
+}
+
 /* === DNF Enchantment Orbs & Prestige Title Picker === */
 .enchant-orb-list {
   display: flex;

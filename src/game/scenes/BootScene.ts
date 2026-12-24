@@ -90,6 +90,17 @@ export default class BootScene extends Phaser.Scene {
     this.load.image('assassin_walk_3', './assets/sprites/assassin_walk_3.png');
     this.load.image('assassin_atk', './assets/sprites/assassin_atk.png');
 
+    // Gunner (Silver-Wing Ranger) sprites
+    this.load.image('gunner_idle', './assets/sprites/gunner_idle.png');
+    this.load.image('gunner_walk_0', './assets/sprites/gunner_walk_0.png');
+    this.load.image('gunner_walk_1', './assets/sprites/gunner_walk_1.png');
+    this.load.image('gunner_walk_2', './assets/sprites/gunner_walk_2.png');
+    this.load.image('gunner_walk_3', './assets/sprites/gunner_walk_3.png');
+    this.load.image('gunner_attack', './assets/sprites/gunner_attack.png');
+
+    // Raid Void Energy Orb
+    this.load.image('void_orb', './assets/sprites/void_orb.png');
+
     // Town NPCs
     this.load.image('npc_alchemist', './assets/sprites/npc_alchemist.png');
     this.load.image('npc_blacksmith', './assets/sprites/npc_blacksmith.png');

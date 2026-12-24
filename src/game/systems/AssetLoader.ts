@@ -1,4 +1,5 @@
 import Phaser from 'phaser';
+import { TOWN_ZONES, type TownZoneId } from '../../core/townZones';
 
 export type DungeonAssetKind = 'wilds' | 'crypt' | 'volcano' | 'trials' | 'raid' | 'training';
 
@@ -9,7 +10,13 @@ const DUNGEON_BUNDLES: Record<DungeonAssetKind, Array<[string, string]>> = {
   ],
   wilds: [
     ['bg_wilds', './assets/bg/wilds_bg.webp'],
+    ['bg_sanctum', './assets/bg/sanctum_bg.webp'],
     ['abyss_pillar', './assets/sprites/abyss_pillar.png'],
+    ['boss_malakor', './assets/sprites/boss_malakor.png'],
+    ['boss_hover', './assets/sprites/boss_hover.png'],
+    ['boss_charge', './assets/sprites/boss_charge.png'],
+    ['boss_cast', './assets/sprites/boss_cast.png'],
+    ['boss_cleave', './assets/sprites/boss_cleave.png'],
   ],
   crypt: [
     ['bg_crypt', './assets/bg/crypt_bg.webp'],
@@ -36,6 +43,7 @@ const DUNGEON_BUNDLES: Record<DungeonAssetKind, Array<[string, string]>> = {
   raid: [
     ['bg_raid', './assets/bg/raid_bg.webp'],
     ['abyss_pillar', './assets/sprites/abyss_pillar.png'],
+    ['void_orb', './assets/sprites/void_orb.png'],
     ['boss_apostle_hover', './assets/sprites/boss_apostle_hover.png'],
     ['boss_apostle_cast', './assets/sprites/boss_apostle_cast.png'],
   ],
@@ -75,6 +83,33 @@ export function ensureDungeonAssetsLoaded(
     for (const [key, url] of missing) {
       scene.load.image(key, url);
     }
+    scene.load.start();
+  });
+}
+
+/**
+ * Lazy-load a town zone background texture on demand (inn / dojo / harbor).
+ */
+export function ensureTownZoneLoaded(
+  scene: Phaser.Scene,
+  zone: TownZoneId,
+): Promise<{ ok: boolean; error?: string }> {
+  const def = TOWN_ZONES[zone];
+  if (scene.textures.exists(def.bgKey)) {
+    return Promise.resolve({ ok: true });
+  }
+  return new Promise((resolve) => {
+    let failed = false;
+    const onError = (file: Phaser.Loader.File) => {
+      if (file.key === def.bgKey) failed = true;
+    };
+    const onComplete = () => {
+      scene.load.off(Phaser.Loader.Events.FILE_LOAD_ERROR, onError);
+      resolve(failed ? { ok: false, error: `城镇场景加载失败: ${def.nameZh}` } : { ok: true });
+    };
+    scene.load.on(Phaser.Loader.Events.FILE_LOAD_ERROR, onError);
+    scene.load.once(Phaser.Loader.Events.COMPLETE, onComplete);
+    scene.load.image(def.bgKey, def.bgUrl);
     scene.load.start();
   });
 }

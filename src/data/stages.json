@@ -90,7 +90,7 @@
     },
     {
       "id": "room_raid",
-      "nameZh": "使徒团本 · 虚空使徒圣殿",
+      "nameZh": "使徒团本 · 三阶段虚空攻坚战",
       "theme": "raid",
       "isBossRoom": true,
       "waves": [
@@ -98,6 +98,11 @@
           { "type": "abyss_pillar", "x": 740, "y": 266 },
           { "type": "elite_knight", "x": 620, "y": 238 },
           { "type": "elite_knight", "x": 640, "y": 296 }
+        ],
+        [
+          { "type": "void_orb", "x": 580, "y": 232 },
+          { "type": "void_orb", "x": 820, "y": 300 },
+          { "type": "elite_knight", "x": 700, "y": 266 }
         ],
         [
           { "type": "boss_apostle", "x": 770, "y": 266 },

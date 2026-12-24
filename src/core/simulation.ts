@@ -35,6 +35,10 @@ export interface WorldRunState {
   roomIndex: number;
   waveIndex: number;
   portalOpen: boolean;
+  /** Optional custom room override used by 3x3 DNF grid dungeons */
+  customRoom?: RoomDef | null;
+  /** When true, directional room transitions are driven by DungeonGridMap */
+  gridManaged?: boolean;
   elapsedSec: number;
   damageTaken: number;
   kills: number;
@@ -63,6 +67,7 @@ function emptyCooldowns(): Record<SkillId, number> {
     wave_sword: 0,
     draw_sword: 0,
     dark_tempest: 0,
+    neo_awakening: 0,
   };
 }
 
@@ -147,6 +152,7 @@ export function createRunState(startInPlaying = false): WorldRunState {
 }
 
 export function getCurrentRoom(run: WorldRunState): RoomDef {
+  if (run.customRoom) return run.customRoom;
   return STAGE.rooms[Math.min(run.roomIndex, STAGE.rooms.length - 1)];
 }
 
@@ -164,6 +170,7 @@ export function computeGrade(run: WorldRunState): 'SSS' | 'SS' | 'S' | 'A' | 'B'
 }
 
 export function enterRoom(run: WorldRunState, roomIndex: number): void {
+  run.customRoom = null;
   run.roomIndex = roomIndex;
   run.waveIndex = 0;
   run.portalOpen = false;
@@ -220,6 +227,14 @@ export function enterRoom(run: WorldRunState, roomIndex: number): void {
       slowTimer: 0,
       juggleHits: 0,
       downTimer: 0,
+      bleedStacks: 0,
+      bleedTimer: 0,
+      bleedTickAcc: 0,
+      shockStacks: 0,
+      shockTimer: 0,
+      burnStacks: 0,
+      burnTimer: 0,
+      burnTickAcc: 0,
       groggyTimer: 0,
       raidSafeZoneTriggers: 0,
       telegraph: null,
@@ -230,6 +245,47 @@ export function enterRoom(run: WorldRunState, roomIndex: number): void {
   run.events.push({
     type: 'room_enter',
     roomIndex,
+    roomNameZh: room.nameZh,
+    isBossRoom: Boolean(room.isBossRoom),
+  });
+}
+
+export function enterCustomRoom(
+  run: WorldRunState,
+  room: RoomDef,
+  spawn: { x: number; y: number; facing: 1 | -1 },
+  alreadyCleared = false,
+): void {
+  run.customRoom = room;
+  run.gridManaged = true;
+  run.waveIndex = 0;
+  run.enemies = [];
+  run.projectiles = [];
+  run.hazards = [];
+  run.safeZones = [];
+  run.drops = [];
+  run.player.x = spawn.x;
+  run.player.y = clamp(spawn.y, STAGE.corridor.minY, STAGE.corridor.maxY);
+  run.player.z = 0;
+  run.player.vx = 0;
+  run.player.vy = 0;
+  run.player.vz = 0;
+  run.player.facing = spawn.facing;
+  if (run.player.state === 'attack' || run.player.state === 'hurt') {
+    run.player.state = 'idle';
+    run.player.activeSkill = null;
+  }
+
+  if (alreadyCleared || room.waves.length === 0) {
+    run.portalOpen = true;
+  } else {
+    run.portalOpen = false;
+    spawnWave(run, room, 0);
+  }
+
+  run.events.push({
+    type: 'room_enter',
+    roomIndex: run.roomIndex,
     roomNameZh: room.nameZh,
     isBossRoom: Boolean(room.isBossRoom),
   });
@@ -276,6 +332,14 @@ function spawnWave(run: WorldRunState, room: RoomDef, waveIdx: number): void {
       slowTimer: 0,
       juggleHits: 0,
       downTimer: 0,
+      bleedStacks: 0,
+      bleedTimer: 0,
+      bleedTickAcc: 0,
+      shockStacks: 0,
+      shockTimer: 0,
+      burnStacks: 0,
+      burnTimer: 0,
+      burnTickAcc: 0,
       groggyTimer: 0,
       raidSafeZoneTriggers: 0,
       telegraph: null,
@@ -290,6 +354,7 @@ export function bufferInputs(run: WorldRunState, input: InputSnapshot): void {
   const p = run.player;
   let desired: SkillId | 'jump' | 'dodge' | null = null;
   if (input.dodgePressed) desired = 'dodge';
+  else if (input.neoPressed) desired = 'neo_awakening';
   else if (input.rPressed) desired = 'dark_tempest';
   else if (input.ePressed) desired = 'draw_sword';
   else if (input.wPressed) desired = 'wave_sword';
@@ -337,9 +402,10 @@ const SKILL_CANCEL_RANK: Record<SkillId, number> = {
   wave_sword: 3,
   draw_sword: 4,
   dark_tempest: 5,
+  neo_awakening: 6,
 };
 
-function canExecuteAction(p: PlayerState, action: SkillId | 'jump' | 'dodge'): boolean {
+function canExecuteAction(run: WorldRunState, p: PlayerState, action: SkillId | 'jump' | 'dodge'): boolean {
   if (p.state === 'dead' || p.state === 'hurt' || p.state === 'dodge') return false;
   if (action === 'dodge') {
     return p.dodgeCooldown <= 0;
@@ -349,6 +415,10 @@ function canExecuteAction(p: PlayerState, action: SkillId | 'jump' | 'dodge'): b
   }
   const actualId: SkillId =
     action === 'atk1' ? resolveBasicComboSkill(p) : action;
+  // Lv.20 Second Awakening gate (unlocked freely inside Room 6 Training Room for instant preview!)
+  if (actualId === 'neo_awakening' && p.level < 20 && run.roomIndex !== 6) {
+    return false;
+  }
   const def = SKILLS[actualId];
   if (p.cooldowns[actualId] > 0) return false;
   if (p.mp < def.mpCost) return false;
@@ -515,7 +585,7 @@ function stepPlayer(
   const moveY = (input.down ? 1 : 0) - (input.up ? 1 : 0);
 
   // Consume buffered action when legal
-  if (p.bufferedAction && canExecuteAction(p, p.bufferedAction)) {
+  if (p.bufferedAction && canExecuteAction(run, p, p.bufferedAction)) {
     const act = p.bufferedAction;
     p.bufferedAction = null;
     p.bufferTimer = 0;
@@ -579,8 +649,9 @@ function stepPlayer(
     const isMage = p.heroClass === 'mage';
     const isAssassin = p.heroClass === 'assassin';
     const isBlade = p.heroClass === 'blade';
+    const isGunner = p.heroClass === 'gunner';
     const runes = p.runes ?? { s1: 'A', s2: 'A', s3: 'A', s4: 'A' };
-    p.skillTimer += dt * (isBlade ? 1.15 : 1.0);
+    p.skillTimer += dt * (isBlade || isGunner ? 1.15 : 1.0);
 
     // Assassin H (瞬影背刺): Blink directly behind the nearest living enemy on startup!
     if (isAssassin && p.activeSkill === 'dash_slash' && !p.projectileSpawned && p.skillTimer >= def.activeStart) {
@@ -636,12 +707,23 @@ function stepPlayer(
       (p.activeSkill === 'wave_sword' ||
         p.activeSkill === 'atk3' ||
         (p.activeSkill === 'dash_slash' && runes.s1 === 'B'));
-    const knightRuneS1Shoots = !isMage && !isAssassin && !isBlade && p.activeSkill === 'dash_slash' && runes.s1 === 'B';
+    const gunnerShoots =
+      isGunner &&
+      (p.activeSkill === 'atk1' ||
+        p.activeSkill === 'atk2' ||
+        p.activeSkill === 'atk3' ||
+        p.activeSkill === 'upper' ||
+        p.activeSkill === 'air_slash' ||
+        p.activeSkill === 'dash_slash' ||
+        p.activeSkill === 'wave_sword' ||
+        p.activeSkill === 'draw_sword');
+    const knightRuneS1Shoots =
+      !isMage && !isAssassin && !isBlade && !isGunner && p.activeSkill === 'dash_slash' && runes.s1 === 'B';
     const fivePieceFormShoots =
       p.fivePieceFormEnabled && (p.activeSkill === 'dash_slash' || p.activeSkill === 'draw_sword');
 
     if (
-      (def.spawnsProjectile || mageShoots || assassinShoots || knightRuneS1Shoots || fivePieceFormShoots) &&
+      (def.spawnsProjectile || mageShoots || assassinShoots || gunnerShoots || knightRuneS1Shoots || fivePieceFormShoots) &&
       !p.projectileSpawned &&
       p.skillTimer >= def.activeStart
     ) {
@@ -649,6 +731,7 @@ function stepPlayer(
       const lvBonus = getSkillLevelDamageMult(p, p.activeSkill);
       const spawnProj = (opts: {
         dy?: number;
+        dirMult?: 1 | -1;
         speed: number;
         radX: number;
         radY: number;
@@ -658,13 +741,14 @@ function stepPlayer(
         maxLife: number;
         style: ProjectileState['style'];
       }) => {
+        const dir = (p.facing * (opts.dirMult ?? 1)) as 1 | -1;
         run.projectiles.push({
           uid: run.nextUid++,
           owner: 'player',
-          x: p.x + p.facing * 28,
+          x: p.x + dir * 28,
           y: clamp(p.y + (opts.dy ?? 0), STAGE.corridor.minY, STAGE.corridor.maxY),
           z: p.z + 18,
-          vx: p.facing * opts.speed,
+          vx: dir * opts.speed,
           damage: Math.max(1, Math.round(opts.dmg * lvBonus)),
           critChance: def.critChance + (opts.critBonus ?? 0),
           knockbackX: def.knockbackX,
@@ -681,7 +765,119 @@ function stepPlayer(
         });
       };
 
-      if (isBlade) {
+      if (isGunner) {
+        if (p.activeSkill === 'draw_sword') {
+          // 移动乱射旋风: High-velocity 5-lane piercing barrage (+ 3-lane rear 360° salvo!)
+          for (const dy of [-32, -16, 0, 16, 32]) {
+            spawnProj({
+              dy,
+              speed: 860,
+              radX: 32,
+              radY: 26,
+              dmg: def.damage * (runes.s3 === 'B' ? 0.56 : 0.48),
+              critBonus: 0.18,
+              piercing: true,
+              maxLife: 0.78,
+              style: 'silver_bullet',
+            });
+          }
+          for (const dy of [-18, 0, 18]) {
+            spawnProj({
+              dy,
+              dirMult: -1,
+              speed: 820,
+              radX: 28,
+              radY: 24,
+              dmg: def.damage * (runes.s3 === 'B' ? 0.48 : 0.36),
+              critBonus: 0.16,
+              piercing: true,
+              maxLife: 0.7,
+              style: 'silver_bullet',
+            });
+          }
+        } else if (p.activeSkill === 'wave_sword') {
+          for (const dy of [-28, -14, 0, 14, 28]) {
+            spawnProj({
+              dy,
+              speed: 780,
+              radX: 28,
+              radY: 22,
+              dmg: def.damage * (runes.s2 === 'B' ? 0.56 : 0.48),
+              critBonus: 0.16,
+              piercing: true,
+              maxLife: 0.72,
+              style: 'silver_bullet',
+            });
+          }
+        } else if (p.activeSkill === 'dash_slash') {
+          const count = runes.s1 === 'B' ? [-22, -11, 0, 11, 22] : [-14, 0, 14];
+          for (const dy of count) {
+            spawnProj({
+              dy,
+              speed: 820,
+              radX: 26,
+              radY: 20,
+              dmg: def.damage * 0.62,
+              critBonus: 0.14,
+              piercing: true,
+              maxLife: 0.74,
+              style: 'silver_bullet',
+            });
+          }
+        } else if (p.activeSkill === 'upper') {
+          // 远程浮空爆破狙击弹 (launches distant enemies skyward!)
+          spawnProj({
+            speed: 860,
+            radX: 34,
+            radY: 28,
+            dmg: def.damage * 1.05,
+            critBonus: 0.16,
+            piercing: true,
+            maxLife: 0.74,
+            style: 'silver_bullet',
+          });
+        } else if (p.activeSkill === 'atk3') {
+          for (const dy of [-11, 0, 11]) {
+            spawnProj({
+              dy,
+              speed: 880,
+              radX: 26,
+              radY: 20,
+              dmg: def.damage * 0.54,
+              critBonus: 0.14,
+              piercing: true,
+              maxLife: 0.72,
+              style: 'silver_bullet',
+            });
+          }
+        } else if (p.activeSkill === 'atk2') {
+          // 双枪交替连射 (2 crisp offset high-speed bullets!)
+          for (const dy of [-7, 7]) {
+            spawnProj({
+              dy,
+              speed: 860,
+              radX: 24,
+              radY: 20,
+              dmg: def.damage * 0.62,
+              critBonus: 0.12,
+              piercing: false,
+              maxLife: 0.72,
+              style: 'silver_bullet',
+            });
+          }
+        } else {
+          spawnProj({
+            speed: 850,
+            radX: 26,
+            radY: 22,
+            dmg: def.damage * 1.02,
+            critBonus: 0.12,
+            piercing: false,
+            maxLife: 0.74,
+            style: 'silver_bullet',
+          });
+        }
+      } else if (isBlade) {
         for (const t of [
           { dy: -12, spd: 594, dmg: 0.65 },
           { dy: 12, spd: 526, dmg: 0.65 },
@@ -846,9 +1042,10 @@ function stepPlayer(
       }
     }
 
-    // Active hitbox evaluation (Knight melee, Blade oversized greatsword, Assassin fast slashes/clones, Mage AoE!)
+    // Active hitbox evaluation (Knight melee, Blade greatsword, Assassin slashes, Gunner K/L/O AoE, Mage AoE!)
     const isMeleeOrAoe =
-      (!def.spawnsProjectile && !mageShoots) ||
+      (!def.spawnsProjectile && !mageShoots && !gunnerShoots) ||
+      p.activeSkill === 'neo_awakening' ||
       (isAssassin && (p.activeSkill === 'atk3' || p.activeSkill === 'dash_slash'));
     if (isMeleeOrAoe && p.skillTimer >= def.activeStart && p.skillTimer <= def.activeEnd) {
       let effOffsetX =
@@ -858,9 +1055,11 @@ function stepPlayer(
             ? 24
             : isBlade
               ? Math.round(def.offsetX * 1.12)
-              : isAssassin && p.activeSkill === 'draw_sword'
-                ? 105
-                : def.offsetX;
+              : isGunner && (p.activeSkill === 'dark_tempest' || p.activeSkill === 'neo_awakening')
+                ? 240
+                : isAssassin && p.activeSkill === 'draw_sword'
+                  ? 105
+                  : def.offsetX;
       let effRangeX =
         isMage && p.activeSkill === 'dash_slash'
           ? runes.s1 === 'B'
@@ -880,15 +1079,21 @@ function stepPlayer(
                       ? runes.s4 === 'B'
                         ? 410
                         : 340
-                      : !isMage && !isAssassin && !isBlade && p.activeSkill === 'draw_sword' && runes.s3 === 'B'
-                        ? Math.round(def.rangeX * 1.4)
-                        : !isMage && !isAssassin && !isBlade && p.activeSkill === 'dark_tempest' && runes.s4 === 'B'
-                          ? Math.round(def.rangeX * 1.25)
-                          : def.rangeX;
+                      : isGunner && p.activeSkill === 'draw_sword'
+                        ? runes.s3 === 'B'
+                          ? 410
+                          : 340
+                        : isGunner && p.activeSkill === 'dark_tempest'
+                          ? 420
+                          : !isMage && !isAssassin && !isBlade && !isGunner && p.activeSkill === 'draw_sword' && runes.s3 === 'B'
+                            ? Math.round(def.rangeX * 1.4)
+                            : !isMage && !isAssassin && !isBlade && !isGunner && p.activeSkill === 'dark_tempest' && runes.s4 === 'B'
+                              ? Math.round(def.rangeX * 1.25)
+                              : def.rangeX;
       let effRangeY =
-        (isMage || isAssassin || isBlade) &&
+        (isMage || isAssassin || isBlade || isGunner) &&
         (p.activeSkill === 'dash_slash' || p.activeSkill === 'dark_tempest' || p.activeSkill === 'draw_sword')
-          ? Math.max(def.rangeY, 72)
+          ? Math.max(def.rangeY, 76)
           : def.rangeY;
       if (isAssassin && p.activeSkill === 'dash_slash') {
         effOffsetX = 36;
@@ -902,7 +1107,14 @@ function stepPlayer(
       let effDmg = Math.round(def.damage * spDmgMult);
       let effCrit = def.critChance;
       let effBreak = def.armorBreak;
-      if (isBlade) {
+      if (isGunner) {
+        effCrit += 0.12;
+        if (p.activeSkill === 'draw_sword' && runes.s3 === 'B') effDmg = Math.round(effDmg * 1.24);
+        if (p.activeSkill === 'dark_tempest' && runes.s4 === 'B') {
+          effCrit += 0.25;
+          effDmg = Math.round(effDmg * 1.25);
+        }
+      } else if (isBlade) {
         effCrit += 0.06;
       } else if (isAssassin) {
         effCrit += 0.1;
@@ -1105,6 +1317,43 @@ function applyHitToEnemy(
     run.events.push({ type: 'starfall_proc', x: enemy.x, y: enemy.y, damage: bonusDmg });
   }
 
+  // DNF 110-Cap Status Ailments (Bleed / Shock / Burn)!
+  if (enemy.hp > 0 && enemy.kind !== 'pillar') {
+    if (enemy.shockTimer > 0 && enemy.shockStacks > 0) {
+      const shockDmg = Math.max(8, Math.round(finalDamage * (0.08 + enemy.shockStacks * 0.03)));
+      enemy.hp = Math.max(0, enemy.hp - shockDmg);
+      if (enemy.kind === 'dummy' && enemy.hp < enemy.maxHp * 0.5) enemy.hp = enemy.maxHp;
+      run.events.push({ type: 'ailment_tick', kind: 'shock', x: enemy.x, y: enemy.y, damage: shockDmg });
+    }
+    if (enemy.burnTimer > 0 && enemy.burnStacks > 0 && (def.tier === 'large' || p.frostSlowEnabled)) {
+      const detDmg = Math.max(24, Math.round(p.atkPower * 36 * enemy.burnStacks * 1.8));
+      enemy.hp = Math.max(0, enemy.hp - detDmg);
+      if (enemy.kind === 'dummy' && enemy.hp < enemy.maxHp * 0.5) enemy.hp = enemy.maxHp;
+      enemy.burnStacks = 0;
+      enemy.burnTimer = 0;
+      run.events.push({ type: 'ailment_tick', kind: 'burn_detonate', x: enemy.x, y: enemy.y, damage: detDmg });
+    }
+    if (p.heroClass === 'assassin' || p.heroClass === 'blade' || p.heroClass === 'gunner') {
+      enemy.bleedStacks = Math.min(5, enemy.bleedStacks + 1);
+      enemy.bleedTimer = 4.2;
+      if (enemy.bleedStacks >= 5) {
+        const burstDmg = Math.max(36, Math.round(p.atkPower * 110));
+        enemy.hp = Math.max(0, enemy.hp - burstDmg);
+        if (enemy.kind === 'dummy' && enemy.hp < enemy.maxHp * 0.5) enemy.hp = enemy.maxHp;
+        enemy.bleedStacks = 1;
+        run.events.push({ type: 'ailment_tick', kind: 'bleed_burst', x: enemy.x, y: enemy.y, damage: burstDmg });
+      }
+    }
+    if (p.heroClass === 'mage' || p.heroClass === 'knight' || (p.heroClass === 'gunner' && crit)) {
+      enemy.shockStacks = Math.min(3, enemy.shockStacks + 1);
+      enemy.shockTimer = 3.8;
+    }
+    if (p.heroClass === 'mage' && (def.tier === 'large' || crit)) {
+      enemy.burnStacks = Math.min(4, enemy.burnStacks + 1);
+      enemy.burnTimer = 4.0;
+    }
+  }
+
   let armorBroken = false;
   if (enemy.armor > 0) {
     const effArmorBreak = def.armorBreak * (isCounterHit ? 1.45 : 1.0) * (b?.armorBreakMult ?? 1.0);
@@ -1122,7 +1371,16 @@ function applyHitToEnemy(
   if (enemy.hp <= 0) {
     enemy.state = 'dead';
     enemy.telegraph = null;
-    if (enemy.kind === 'pillar') {
+    if (enemy.type === 'void_orb') {
+      enemy.vx = 0;
+      enemy.vz = 0;
+      const remOrbs = run.enemies.filter((o) => o.type === 'void_orb' && o.state !== 'dead' && o.uid !== enemy.uid).length;
+      if (remOrbs === 0) {
+        p.petBuffTimer = Math.max(p.petBuffTimer, 15.0);
+        p.mp = Math.min(p.maxMp, p.mp + 50);
+      }
+      run.events.push({ type: 'void_orb_break', x: enemy.x, y: enemy.y, remainingOrbs: remOrbs });
+    } else if (enemy.kind === 'pillar') {
       enemy.vx = 0;
       enemy.vz = 0;
       run.events.push({ type: 'pillar_shatter', x: enemy.x, y: enemy.y });
@@ -1374,6 +1632,38 @@ function stepEnemies(run: WorldRunState, dt: number, rng: () => number): void {
     if (e.flashTimer > 0) e.flashTimer = Math.max(0, e.flashTimer - dt);
     if (e.slowTimer > 0) e.slowTimer = Math.max(0, e.slowTimer - dt);
     if (e.attackCooldown > 0) e.attackCooldown = Math.max(0, e.attackCooldown - dt);
+
+    // Step DNF Status Ailment DoT timers (Bleed & Burn ticks!)
+    if (e.state !== 'dead' && e.kind !== 'pillar') {
+      if (e.shockTimer > 0) {
+        e.shockTimer = Math.max(0, e.shockTimer - dt);
+        if (e.shockTimer === 0) e.shockStacks = 0;
+      }
+      if (e.bleedTimer > 0 && e.bleedStacks > 0) {
+        e.bleedTimer = Math.max(0, e.bleedTimer - dt);
+        e.bleedTickAcc += dt;
+        if (e.bleedTickAcc >= 0.55) {
+          e.bleedTickAcc = 0;
+          const tickDmg = Math.max(6, Math.round(p.atkPower * 16 * e.bleedStacks));
+          e.hp = Math.max(1, e.hp - tickDmg);
+          if (e.kind === 'dummy' && e.hp < e.maxHp * 0.5) e.hp = e.maxHp;
+          run.events.push({ type: 'ailment_tick', kind: 'bleed', x: e.x, y: e.y, damage: tickDmg });
+        }
+        if (e.bleedTimer === 0) e.bleedStacks = 0;
+      }
+      if (e.burnTimer > 0 && e.burnStacks > 0) {
+        e.burnTimer = Math.max(0, e.burnTimer - dt);
+        e.burnTickAcc += dt;
+        if (e.burnTickAcc >= 0.65) {
+          e.burnTickAcc = 0;
+          const tickDmg = Math.max(8, Math.round(p.atkPower * 20 * e.burnStacks));
+          e.hp = Math.max(1, e.hp - tickDmg);
+          if (e.kind === 'dummy' && e.hp < e.maxHp * 0.5) e.hp = e.maxHp;
+          run.events.push({ type: 'ailment_tick', kind: 'burn', x: e.x, y: e.y, damage: tickDmg });
+        }
+        if (e.burnTimer === 0) e.burnStacks = 0;
+      }
+    }
 
     // Stationary Abyss Party Pillar & Training Sandbag never move or attack
     if (e.kind === 'pillar' || e.kind === 'dummy') {
@@ -1898,7 +2188,7 @@ function checkRoomProgression(run: WorldRunState): void {
 
   if (!run.portalOpen) {
     run.portalOpen = true;
-    const isFinal = Boolean(room.isBossRoom) || run.roomIndex >= STAGE.rooms.length - 1;
+    const isFinal = Boolean(room.isBossRoom) || (!run.gridManaged && run.roomIndex >= STAGE.rooms.length - 1);
     run.events.push({ type: 'room_clear', roomIndex: run.roomIndex, isFinal });
     if (isFinal) {
       run.phase = 'victory';
@@ -1906,8 +2196,9 @@ function checkRoomProgression(run: WorldRunState): void {
     return;
   }
 
-  // Player enters right-side glowing dungeon portal to proceed to next room
+  // Player enters right-side glowing dungeon portal to proceed to next room (linear mode only)
   if (
+    !run.gridManaged &&
     run.roomIndex < STAGE.rooms.length - 1 &&
     run.player.x >= STAGE.corridor.roomWidth - 62 &&
     Math.abs(run.player.y - 266) <= 44

@@ -1,7 +1,7 @@
 import type { RoguelikeBoonEffects } from './roguelike';
 
 export type FeedbackTier = 'small' | 'medium' | 'large';
-export type HeroClassId = 'knight' | 'mage' | 'assassin' | 'blade';
+export type HeroClassId = 'knight' | 'mage' | 'assassin' | 'blade' | 'gunner';
 export type RuneChoice = 'A' | 'B';
 export type TowerAffixId = 'fury' | 'fortified' | 'haste' | 'treasure';
 export type PetId = 'star_dragon' | 'moon_cat' | 'sakura_spirit';
@@ -30,7 +30,8 @@ export type SkillId =
   | 'dash_slash'
   | 'wave_sword'
   | 'draw_sword'
-  | 'dark_tempest';
+  | 'dark_tempest'
+  | 'neo_awakening';
 
 export interface SkillDef {
   id: SkillId;
@@ -64,6 +65,7 @@ export type EnemyTypeId =
   | 'skeleton_archer'
   | 'elite_knight'
   | 'abyss_pillar'
+  | 'void_orb'
   | 'training_dummy'
   | 'boss_malakor'
   | 'boss_wraith'
@@ -208,6 +210,14 @@ export interface EnemyState {
   slowTimer: number;
   juggleHits: number;
   downTimer: number;
+  bleedStacks: number;
+  bleedTimer: number;
+  bleedTickAcc: number;
+  shockStacks: number;
+  shockTimer: number;
+  burnStacks: number;
+  burnTimer: number;
+  burnTickAcc: number;
   groggyTimer: number;
   raidSafeZoneTriggers: number;
   telegraph: EnemyTelegraph | null;
@@ -245,7 +255,7 @@ export interface ProjectileState {
   maxLife: number;
   piercing: boolean;
   hitIds: number[];
-  style: 'dark_wave' | 'shadow_arrow' | 'arcane_bolt' | 'lightning_chain' | 'star_beam' | 'venom_dart' | 'crimson_wave';
+  style: 'dark_wave' | 'shadow_arrow' | 'arcane_bolt' | 'lightning_chain' | 'star_beam' | 'venom_dart' | 'crimson_wave' | 'silver_bullet';
   sourceSkill?: SkillId;
 }
 
@@ -401,6 +411,19 @@ export type SimEvent =
       pulledCount: number;
     }
   | {
+      type: 'ailment_tick';
+      kind: 'bleed' | 'bleed_burst' | 'shock' | 'burn' | 'burn_detonate';
+      x: number;
+      y: number;
+      damage: number;
+    }
+  | {
+      type: 'void_orb_break';
+      x: number;
+      y: number;
+      remainingOrbs: number;
+    }
+  | {
       type: 'jump' | 'land';
       x: number;
       y: number;
@@ -420,4 +443,5 @@ export interface InputSnapshot {
   wPressed: boolean;
   ePressed: boolean;
   rPressed: boolean;
+  neoPressed?: boolean;
 }
