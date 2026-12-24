@@ -12,6 +12,7 @@ import type {
   PlayerState,
   ProjectileState,
   RoomDef,
+  SafeZoneMechanic,
   SimEvent,
   SkillDef,
   SkillId,
@@ -45,6 +46,7 @@ export interface WorldRunState {
   enemies: EnemyState[];
   projectiles: ProjectileState[];
   hazards: HazardZone[];
+  safeZones: SafeZoneMechanic[];
   drops: DropState[];
   nextUid: number;
   events: SimEvent[];
@@ -80,6 +82,10 @@ export function createRunState(startInPlaying = false): WorldRunState {
     player: {
       heroClass: 'knight',
       runes: { s1: 'A', s2: 'A', s3: 'A', s4: 'A' },
+      skillLevels: { s1: 1, s2: 1, s3: 1, s4: 1 },
+      activePet: 'star_dragon',
+      petCooldown: 0,
+      petBuffTimer: 0,
       x: 140,
       y: 266,
       z: 0,
@@ -101,6 +107,9 @@ export function createRunState(startInPlaying = false): WorldRunState {
       lifestealPct: 0,
       frostSlowEnabled: false,
       starfallProcChance: 0,
+      counterBonusMult: 0,
+      fivePieceFormEnabled: false,
+      muscleShiftBuff: false,
       activeSkill: null,
       skillTimer: 0,
       comboStep: 0,
@@ -125,6 +134,7 @@ export function createRunState(startInPlaying = false): WorldRunState {
     enemies: [],
     projectiles: [],
     hazards: [],
+    safeZones: [],
     drops: [],
     nextUid: 1,
     events: [],
@@ -160,6 +170,7 @@ export function enterRoom(run: WorldRunState, roomIndex: number): void {
   run.enemies = [];
   run.projectiles = [];
   run.hazards = [];
+  run.safeZones = [];
   run.drops = [];
   run.player.x = 120;
   run.player.y = 266;
@@ -175,6 +186,47 @@ export function enterRoom(run: WorldRunState, roomIndex: number): void {
 
   const room = getCurrentRoom(run);
   spawnWave(run, room, 0);
+  // Endless Tower Floor 2+: spawn a bonus Abyss Party Demonic Pillar in the arena!
+  if (run.towerFloor >= 2 && !run.enemies.some((e) => e.type === 'abyss_pillar')) {
+    const pDef = ENEMIES.abyss_pillar;
+    run.enemies.push({
+      uid: run.nextUid++,
+      type: 'abyss_pillar',
+      nameZh: pDef.nameZh,
+      kind: 'pillar',
+      x: 560,
+      y: 266,
+      z: 0,
+      vx: 0,
+      vy: 0,
+      vz: 0,
+      facing: -1,
+      state: 'idle',
+      hp: Math.round(pDef.maxHp * run.difficultyHpMult * 0.85),
+      maxHp: Math.round(pDef.maxHp * run.difficultyHpMult * 0.85),
+      hpBars: 2,
+      armor: 0,
+      maxArmor: 0,
+      armorRegenTimer: 0,
+      scale: pDef.scale,
+      aiTimer: 99,
+      attackCooldown: 99,
+      windupTimer: 0,
+      windupDuration: 99,
+      attackPattern: 'melee',
+      hasHitCurrentSwing: false,
+      hurtTimer: 0,
+      flashTimer: 0,
+      slowTimer: 0,
+      juggleHits: 0,
+      downTimer: 0,
+      groggyTimer: 0,
+      raidSafeZoneTriggers: 0,
+      telegraph: null,
+      superArmor: true,
+      enraged: false,
+    });
+  }
   run.events.push({
     type: 'room_enter',
     roomIndex,
@@ -224,8 +276,10 @@ function spawnWave(run: WorldRunState, room: RoomDef, waveIdx: number): void {
       slowTimer: 0,
       juggleHits: 0,
       downTimer: 0,
+      groggyTimer: 0,
+      raidSafeZoneTriggers: 0,
       telegraph: null,
-      superArmor: def.maxArmor > 0,
+      superArmor: def.maxArmor > 0 || def.kind === 'pillar',
       enraged: false,
     });
   }
@@ -266,11 +320,24 @@ export function stepSimulation(
   stepProjectiles(run, dt, rng);
   stepEnemies(run, dt, rng);
   stepHazards(run, dt);
+  stepSafeZones(run, dt);
   stepDrops(run, dt);
   checkRoomProgression(run);
 
   return run.events;
 }
+
+const SKILL_CANCEL_RANK: Record<SkillId, number> = {
+  atk1: 0,
+  atk2: 0,
+  atk3: 0,
+  air_slash: 0,
+  upper: 1,
+  dash_slash: 2,
+  wave_sword: 3,
+  draw_sword: 4,
+  dark_tempest: 5,
+};
 
 function canExecuteAction(p: PlayerState, action: SkillId | 'jump' | 'dodge'): boolean {
   if (p.state === 'dead' || p.state === 'hurt' || p.state === 'dodge') return false;
@@ -292,9 +359,13 @@ function canExecuteAction(p: PlayerState, action: SkillId | 'jump' | 'dodge'): b
   }
   if (p.state === 'attack' && p.activeSkill) {
     const cur = SKILLS[p.activeSkill];
-    // Allow smooth DNF cancel from basic attacks into next combo hit or special skills!
+    // DNF Muscle Shift (柔化取消): allow cancelling lower-tier skill into higher-tier skill right after activeStart!
+    const isMuscleShift =
+      SKILL_CANCEL_RANK[actualId] > SKILL_CANCEL_RANK[p.activeSkill] &&
+      SKILL_CANCEL_RANK[p.activeSkill] >= 1 &&
+      p.skillTimer >= cur.activeStart;
     const inCancelWindow = p.skillTimer >= cur.cancelStart;
-    if (!inCancelWindow) return false;
+    if (!inCancelWindow && !isMuscleShift) return false;
     if (actualId !== p.activeSkill) return true;
     return false;
   }
@@ -312,10 +383,15 @@ function resolveBasicComboSkill(p: PlayerState): SkillId {
 
 function startPlayerSkill(run: WorldRunState, requested: SkillId): void {
   const p = run.player;
+  const prevSkill = p.state === 'attack' ? p.activeSkill : null;
   const skillId: SkillId = requested === 'atk1' ? resolveBasicComboSkill(p) : requested;
+  const isMuscleShift =
+    prevSkill !== null &&
+    SKILL_CANCEL_RANK[skillId] > SKILL_CANCEL_RANK[prevSkill] &&
+    SKILL_CANCEL_RANK[prevSkill] >= 1;
   const def = SKILLS[skillId];
   p.mp = Math.max(0, p.mp - def.mpCost);
-  const cdr = Math.min(0.45, Math.max(0, p.cooldownReduction));
+  const cdr = Math.min(0.55, Math.max(0, p.cooldownReduction + (p.boons?.cdrBonus ?? 0)));
   p.cooldowns[skillId] = Number((def.cooldown * (1 - cdr)).toFixed(2));
   p.state = 'attack';
   p.activeSkill = skillId;
@@ -323,6 +399,7 @@ function startPlayerSkill(run: WorldRunState, requested: SkillId): void {
   p.hitTargets = {};
   p.projectileSpawned = false;
   p.superArmor = def.superArmor;
+  p.muscleShiftBuff = isMuscleShift;
 
   if (skillId === 'atk1') {
     p.comboStep = 1;
@@ -343,6 +420,7 @@ function startPlayerSkill(run: WorldRunState, requested: SkillId): void {
     z: p.z,
     facing: p.facing,
     vfx: def.vfx,
+    muscleShift: isMuscleShift,
   });
 }
 
@@ -360,7 +438,63 @@ function stepPlayer(
     if (p.cooldowns[key] > 0) p.cooldowns[key] = Math.max(0, p.cooldowns[key] - dt);
   }
   if (p.dodgeCooldown > 0) p.dodgeCooldown = Math.max(0, p.dodgeCooldown - dt);
+  if (p.petCooldown > 0) p.petCooldown = Math.max(0, p.petCooldown - dt);
+  if (p.petBuffTimer > 0) p.petBuffTimer = Math.max(0, p.petBuffTimer - dt);
   if (p.perfectDodgeWindow > 0) p.perfectDodgeWindow = Math.max(0, p.perfectDodgeWindow - dt);
+
+  // Tab Pet Active Skill (can be triggered anytime without interrupting player combos!)
+  if (input.petSkillPressed && p.petCooldown <= 0 && p.state !== 'dead') {
+    const cdr = Math.min(0.45, Math.max(0, p.cooldownReduction));
+    p.petCooldown = Number((10.0 * (1 - cdr)).toFixed(2));
+    const anchorX = clamp(p.x + p.facing * 78, 48, STAGE.corridor.roomWidth - 48);
+    const anchorY = p.y;
+    let pulledCount = 0;
+
+    if (p.activePet === 'star_dragon') {
+      p.petBuffTimer = 6.0;
+    } else if (p.activePet === 'moon_cat') {
+      p.mp = Math.min(p.maxMp, p.mp + 40);
+    }
+
+    const pullRadius = p.activePet === 'sakura_spirit' ? 460 : 320;
+    for (const e of run.enemies) {
+      if (e.state === 'dead') continue;
+      const d = Math.hypot(e.x - p.x, (e.y - p.y) * 1.4);
+      if (d <= pullRadius) {
+        if (e.kind !== 'pillar' && e.kind !== 'dummy' && e.kind !== 'boss') {
+          e.x = clamp(anchorX + ((e.uid % 3) - 1) * 18, 40, STAGE.corridor.roomWidth - 40);
+          e.y = clamp(anchorY + ((e.uid % 5) - 2) * 5, STAGE.corridor.minY, STAGE.corridor.maxY);
+          pulledCount += 1;
+        }
+        if (p.activePet === 'moon_cat' && e.kind !== 'pillar' && e.kind !== 'dummy') {
+          e.slowTimer = Math.max(e.slowTimer, 3.6);
+        }
+        applyHitToEnemy(
+          run,
+          e,
+          {
+            damage: p.activePet === 'sakura_spirit' ? 76 : p.activePet === 'star_dragon' ? 58 : 48,
+            critChance: 0.25,
+            knockbackX: 25,
+            launchVz: p.activePet === 'sakura_spirit' ? 140 : 0,
+            hitstun: 0.45,
+            armorBreak: p.activePet === 'moon_cat' ? 95 : 42,
+            tier: 'medium',
+            vfx: 'pet_burst',
+            sourceSkill: 'pet',
+          },
+          rng,
+        );
+      }
+    }
+    run.events.push({
+      type: 'pet_skill',
+      petId: p.activePet,
+      x: anchorX,
+      y: anchorY,
+      pulledCount,
+    });
+  }
   if (p.perfectDodgeBuffTimer > 0) p.perfectDodgeBuffTimer = Math.max(0, p.perfectDodgeBuffTimer - dt);
   if (p.invulnTimer > 0) p.invulnTimer = Math.max(0, p.invulnTimer - dt);
   if (p.flashTimer > 0) p.flashTimer = Math.max(0, p.flashTimer - dt);
@@ -393,6 +527,17 @@ function stepPlayer(
       p.dodgeTimer = 0.25;
       p.invulnTimer = Math.max(p.invulnTimer, 0.26);
       p.perfectDodgeWindow = 0.22;
+      if (p.boons && p.boons.dodgeShockwaveRatio > 0) {
+        const burstDmg = Math.max(24, Math.round(42 * p.atkPower * p.boons.dodgeShockwaveRatio));
+        for (const enemy of run.enemies) {
+          if (enemy.state === 'dead') continue;
+          if (Math.hypot(enemy.x - p.x, (enemy.y - p.y) * 1.4) <= 165) {
+            enemy.hp = Math.max(0, enemy.hp - burstDmg);
+            enemy.flashTimer = 0.12;
+          }
+        }
+        run.events.push({ type: 'boon_burst', kind: 'thunder_dodge', x: p.x, y: p.y, damage: burstDmg });
+      }
       p.dodgeCooldown = Number((1.15 * (1 - cdr)).toFixed(2));
       let dx = moveX;
       let dy = moveY;
@@ -492,13 +637,16 @@ function stepPlayer(
         p.activeSkill === 'atk3' ||
         (p.activeSkill === 'dash_slash' && runes.s1 === 'B'));
     const knightRuneS1Shoots = !isMage && !isAssassin && !isBlade && p.activeSkill === 'dash_slash' && runes.s1 === 'B';
+    const fivePieceFormShoots =
+      p.fivePieceFormEnabled && (p.activeSkill === 'dash_slash' || p.activeSkill === 'draw_sword');
 
     if (
-      (def.spawnsProjectile || mageShoots || assassinShoots || knightRuneS1Shoots) &&
+      (def.spawnsProjectile || mageShoots || assassinShoots || knightRuneS1Shoots || fivePieceFormShoots) &&
       !p.projectileSpawned &&
       p.skillTimer >= def.activeStart
     ) {
       p.projectileSpawned = true;
+      const lvBonus = getSkillLevelDamageMult(p, p.activeSkill);
       const spawnProj = (opts: {
         dy?: number;
         speed: number;
@@ -517,7 +665,7 @@ function stepPlayer(
           y: clamp(p.y + (opts.dy ?? 0), STAGE.corridor.minY, STAGE.corridor.maxY),
           z: p.z + 18,
           vx: p.facing * opts.speed,
-          damage: Math.max(1, Math.round(opts.dmg)),
+          damage: Math.max(1, Math.round(opts.dmg * lvBonus)),
           critChance: def.critChance + (opts.critBonus ?? 0),
           knockbackX: def.knockbackX,
           launchVz: def.launchVz,
@@ -529,6 +677,7 @@ function stepPlayer(
           piercing: opts.piercing,
           hitIds: [],
           style: opts.style,
+          sourceSkill: p.activeSkill ?? undefined,
         });
       };
 
@@ -746,8 +895,11 @@ function stepPlayer(
         effRangeX = Math.max(effRangeX, 115);
       }
 
-      // Compute rune-adjusted effective skill stats
-      let effDmg = def.damage;
+      // Compute rune + SP skill level adjusted effective skill stats
+      const spDmgMult = getSkillLevelDamageMult(p, p.activeSkill);
+      const spRangeMult = getSkillLevelRangeMult(p, p.activeSkill);
+      effRangeX = Math.round(effRangeX * spRangeMult);
+      let effDmg = Math.round(def.damage * spDmgMult);
       let effCrit = def.critChance;
       let effBreak = def.armorBreak;
       if (isBlade) {
@@ -767,7 +919,13 @@ function stepPlayer(
         if (p.activeSkill === 'dark_tempest' && runes.s4 === 'B') effDmg = Math.round(effDmg * 1.28);
       }
 
-      const effDef = { ...def, damage: effDmg, critChance: effCrit, armorBreak: effBreak };
+      const effDef = {
+        ...def,
+        damage: effDmg,
+        critChance: effCrit,
+        armorBreak: effBreak,
+        sourceSkill: p.activeSkill ?? undefined,
+      };
       const boxCenterX = p.x + p.facing * effOffsetX;
       for (const enemy of run.enemies) {
         if (enemy.state === 'dead') continue;
@@ -811,7 +969,7 @@ function stepPlayer(
       nx *= 0.7071;
       ny *= 0.7071;
     }
-    const speedMult = p.heroClass === 'assassin' ? 1.15 : 1.0;
+    const speedMult = (p.heroClass === 'assassin' ? 1.15 : 1.0) * (1 + (p.boons?.moveSpeedBonus ?? 0));
     p.vx = nx * PLAYER_SPEED_X * speedMult;
     p.vy = ny * PLAYER_SPEED_Y * speedMult;
     if (p.z <= 0) {
@@ -837,47 +995,111 @@ function stepPlayer(
   }
 }
 
+function getSkillLevelFor(p: PlayerState, skillId: SkillId | null): number {
+  const lv = p.skillLevels ?? { s1: 1, s2: 1, s3: 1, s4: 1 };
+  if (skillId === 'dash_slash') return lv.s1;
+  if (skillId === 'wave_sword') return lv.s2;
+  if (skillId === 'draw_sword') return lv.s3;
+  if (skillId === 'dark_tempest') return lv.s4;
+  return 1;
+}
+
+function getSkillLevelDamageMult(p: PlayerState, skillId: SkillId | null): number {
+  const level = Math.max(1, getSkillLevelFor(p, skillId));
+  const perLv = skillId === 'dark_tempest' ? 0.12 : 0.1;
+  return 1 + (level - 1) * perLv;
+}
+
+function getSkillLevelRangeMult(p: PlayerState, skillId: SkillId | null): number {
+  const level = Math.max(1, getSkillLevelFor(p, skillId));
+  return 1 + (level - 1) * 0.03;
+}
+
 function applyHitToEnemy(
   run: WorldRunState,
   enemy: EnemyState,
   def: Pick<
     SkillDef,
     'damage' | 'critChance' | 'knockbackX' | 'launchVz' | 'hitstun' | 'armorBreak' | 'tier' | 'vfx'
-  >,
+  > & { sourceSkill?: SkillId | 'pet' | 'starfall' },
   rng: () => number
 ): void {
   const p = run.player;
-  const hasCounter = p.perfectDodgeBuffTimer > 0;
-  if (hasCounter) p.perfectDodgeBuffTimer = 0;
-  const effCrit = Math.min(0.95, def.critChance + p.critRateBonus);
-  const crit = hasCounter || rng() < effCrit;
+  const hasPerfectCounter = p.perfectDodgeBuffTimer > 0;
+  if (hasPerfectCounter) p.perfectDodgeBuffTimer = 0;
+  const isCounterHit = enemy.kind !== 'pillar' && enemy.kind !== 'dummy' && enemy.state === 'attack';
+  const isGroggy = enemy.groggyTimer > 0;
+  const isAirborne = enemy.z > 6;
+  const isOtg = enemy.state === 'down';
+  const b = p.boons;
+  const isSlowed = enemy.slowTimer > 0;
+  const comboCrit = b && p.hitCount >= 20 ? b.combo20CritBonus : 0;
+  const superCrit = b && b.superconductActive && isSlowed ? 0.25 : 0;
+  const effCrit = Math.min(0.95, def.critChance + p.critRateBonus + (b?.critRateBonus ?? 0) + comboCrit + superCrit);
+  const crit = hasPerfectCounter || rng() < effCrit;
   const variance = 0.92 + rng() * 0.16;
-  const counterMult = hasCounter ? 1.35 : 1.0;
-  const rawDamage = def.damage * p.atkPower * (crit ? 1.55 : 1.0) * counterMult * variance;
+  const perfectMult = hasPerfectCounter ? 1.35 : 1.0;
+  const counterMult = isCounterHit ? 1.25 + (p.counterBonusMult || 0) + (b?.counterDmgBonus ?? 0) : 1.0;
+  const groggyMult = isGroggy ? 1.5 : 1.0;
+  const shiftMult = p.muscleShiftBuff ? 1.12 : 1.0;
+  const boonDmgMult =
+    (b?.damageMult ?? 1.0) *
+    (b && p.hitCount >= 10 ? 1 + b.combo10DmgBonus : 1.0) *
+    (b && isSlowed ? 1 + b.vsSlowedDmgBonus : 1.0) *
+    (b && b.executeThreshold > 0 && enemy.hp / Math.max(1, enemy.maxHp) <= b.executeThreshold
+      ? 1 + b.executeDmgBonus
+      : 1.0);
+  const critMult = crit ? 1.55 + (b?.critDamageBonus ?? 0) : 1.0;
+  const petBuffMult = p.petBuffTimer > 0 ? 1.18 : 1.0;
+  const rawDamage =
+    def.damage *
+    p.atkPower *
+    critMult *
+    perfectMult *
+    counterMult *
+    groggyMult *
+    shiftMult *
+    petBuffMult *
+    boonDmgMult *
+    variance;
   const finalDamage = Math.max(1, Math.round(rawDamage));
 
   enemy.hp = Math.max(0, enemy.hp - finalDamage);
-  enemy.flashTimer = 0.09;
-  if (p.frostSlowEnabled) {
-    enemy.slowTimer = Math.max(enemy.slowTimer, 2.4);
+  if (enemy.kind === 'dummy' && enemy.hp < enemy.maxHp * 0.5) {
+    enemy.hp = enemy.maxHp; // Training Sandbag never dies!
+  }
+  enemy.flashTimer = 0.1;
+  if ((p.frostSlowEnabled || b?.frostSlowEnabled) && enemy.kind !== 'pillar' && enemy.kind !== 'dummy') {
+    enemy.slowTimer = Math.max(enemy.slowTimer, b?.frostSlowEnabled ? 3.0 : 2.4);
+  }
+  if (isCounterHit && b && b.counterCdRefund > 0) {
+    for (const sk of ['dash_slash', 'wave_sword', 'draw_sword', 'dark_tempest'] as SkillId[]) {
+      p.cooldowns[sk] = Math.max(0, Number((p.cooldowns[sk] - b.counterCdRefund).toFixed(2)));
+    }
   }
   p.hitCount += 1;
   p.maxCombo = Math.max(p.maxCombo, p.hitCount);
-  p.comboTimer = 2.6;
-  p.mp = Math.min(p.maxMp, p.mp + 2.5);
-  p.score += crit ? 25 : 12;
+  p.comboTimer = 2.8;
+  p.mp = Math.min(p.maxMp, p.mp + 2.5 + (crit && b ? b.critHealMp : 0));
+  p.score += crit ? 28 : isCounterHit ? 24 : 12;
 
-  // 2pc Set Bonus: Lifesteal on critical hit (capped at 4% maxHp per crit so sustain never makes you immortal!)
-  if (crit && p.lifestealPct > 0 && p.hp > 0 && p.hp < p.maxHp) {
-    const cap = Math.max(18, Math.round(p.maxHp * 0.04));
-    const heal = Math.min(cap, Math.max(12, Math.round(finalDamage * p.lifestealPct)));
-    p.hp = Math.min(p.maxHp, p.hp + heal);
-    run.events.push({ type: 'lifesteal', x: p.x, y: p.y, amount: heal });
+  // 2pc Set Bonus + Frost Siphon Boon: Lifesteal on critical hit
+  if (crit && (p.lifestealPct > 0 || (b && b.critHealHpPct > 0)) && p.hp > 0 && p.hp < p.maxHp) {
+    const setHeal = p.lifestealPct > 0 ? Math.min(Math.max(18, Math.round(p.maxHp * 0.04)), Math.max(12, Math.round(finalDamage * p.lifestealPct))) : 0;
+    const boonHeal = b && b.critHealHpPct > 0 ? Math.max(14, Math.round(p.maxHp * b.critHealHpPct)) : 0;
+    const heal = setHeal + boonHeal;
+    if (heal > 0) {
+      p.hp = Math.min(p.maxHp, p.hp + heal);
+      run.events.push({ type: 'lifesteal', x: p.x, y: p.y, amount: heal });
+    }
   }
 
-  // 8pc Set Bonus: Starfall Lightning Sword Proc on critical hit (+45% bonus damage)
-  if (crit && p.starfallProcChance > 0 && enemy.hp > 0 && rng() < p.starfallProcChance) {
-    const bonusDmg = Math.max(12, Math.round(finalDamage * 0.45));
+  // 8pc Set Bonus + Thunder Strike / Superconduct Boon: Lightning proc on crit (or guaranteed vs slowed!)
+  const superProc = Boolean(b && b.superconductActive && isSlowed);
+  const lightningChance = superProc ? 1.0 : Math.max(p.starfallProcChance, b?.lightningProcChance ?? 0);
+  if ((crit || superProc) && lightningChance > 0 && enemy.hp > 0 && rng() < lightningChance) {
+    const ratio = Math.max(0.45, b?.lightningDmgRatio ?? 0.45);
+    const bonusDmg = Math.max(12, Math.round(finalDamage * ratio));
     enemy.hp = Math.max(0, enemy.hp - bonusDmg);
     p.score += 35;
     run.events.push({ type: 'starfall_proc', x: enemy.x, y: enemy.y, damage: bonusDmg });
@@ -885,7 +1107,8 @@ function applyHitToEnemy(
 
   let armorBroken = false;
   if (enemy.armor > 0) {
-    enemy.armor = Math.max(0, enemy.armor - def.armorBreak);
+    const effArmorBreak = def.armorBreak * (isCounterHit ? 1.45 : 1.0) * (b?.armorBreakMult ?? 1.0);
+    enemy.armor = Math.max(0, enemy.armor - effArmorBreak);
     enemy.armorRegenTimer = 3.2;
     if (enemy.armor === 0) {
       armorBroken = true;
@@ -894,14 +1117,36 @@ function applyHitToEnemy(
   }
 
   const pushDir = enemy.x >= p.x ? 1 : -1;
-  const resistsFlinch = enemy.superArmor && enemy.armor > 0;
+  const resistsFlinch = enemy.kind === 'pillar' || enemy.kind === 'dummy' || (enemy.superArmor && enemy.armor > 0);
 
   if (enemy.hp <= 0) {
     enemy.state = 'dead';
     enemy.telegraph = null;
-    enemy.vx = pushDir * 150;
-    enemy.vz = Math.max(enemy.vz, 210);
+    if (enemy.kind === 'pillar') {
+      enemy.vx = 0;
+      enemy.vz = 0;
+      run.events.push({ type: 'pillar_shatter', x: enemy.x, y: enemy.y });
+    } else {
+      enemy.vx = pushDir * 150;
+      enemy.vz = Math.max(enemy.vz, 210);
+    }
     run.kills += 1;
+    if (b && b.killCdRefundPct > 0) {
+      for (const sk of ['dash_slash', 'wave_sword', 'draw_sword', 'dark_tempest'] as SkillId[]) {
+        p.cooldowns[sk] = Math.max(0, Number((p.cooldowns[sk] * (1 - b.killCdRefundPct)).toFixed(2)));
+      }
+    }
+    if (b && b.killExplodeRatio > 0 && enemy.kind !== 'pillar') {
+      const expDmg = Math.max(25, Math.round(finalDamage * b.killExplodeRatio));
+      for (const other of run.enemies) {
+        if (other.uid === enemy.uid || other.state === 'dead') continue;
+        if (Math.hypot(other.x - enemy.x, (other.y - enemy.y) * 1.4) <= 170) {
+          other.hp = Math.max(0, other.hp - expDmg);
+          other.flashTimer = 0.14;
+        }
+      }
+      run.events.push({ type: 'boon_burst', kind: 'flame_explode', x: enemy.x, y: enemy.y, damage: expDmg });
+    }
     const edef = ENEMIES[enemy.type];
     p.score += edef.score;
     spawnEnemyDrops(run, enemy);
@@ -915,20 +1160,29 @@ function applyHitToEnemy(
       nameZh: enemy.nameZh,
     });
   } else if (!resistsFlinch) {
-    enemy.state = 'hurt';
-    enemy.telegraph = null;
-    enemy.hurtTimer = Math.max(enemy.hurtTimer, def.hitstun);
-    enemy.vx = pushDir * def.knockbackX;
-    if (def.launchVz > 0) {
-      enemy.juggleHits += 1;
-      // Gravity scaling after repeated air juggles prevents infinite lock
-      const juggleDecay = Math.max(0.45, 1 - (enemy.juggleHits - 1) * 0.14);
-      enemy.vz = Math.max(enemy.vz, def.launchVz * juggleDecay);
-    } else if (enemy.z > 4) {
-      // Mid-air extension pop!
-      enemy.juggleHits += 1;
-      const juggleDecay = Math.max(0.4, 1 - (enemy.juggleHits - 1) * 0.14);
-      enemy.vz = Math.max(enemy.vz, 165 * juggleDecay);
+    if (isOtg) {
+      // DNF OTG (扫地追击): keep downed mob popped slightly for juicy ground follow-ups!
+      enemy.state = 'hurt';
+      enemy.hurtTimer = Math.max(0.26, def.hitstun * 0.72);
+      enemy.vx = pushDir * Math.min(95, def.knockbackX * 0.65);
+      enemy.vz = Math.max(enemy.vz, 105);
+      enemy.downTimer = 0;
+    } else {
+      enemy.state = 'hurt';
+      enemy.telegraph = null;
+      enemy.hurtTimer = Math.max(enemy.hurtTimer, def.hitstun);
+      enemy.vx = pushDir * def.knockbackX;
+      if (def.launchVz > 0) {
+        enemy.juggleHits += 1;
+        // Gravity scaling after repeated air juggles prevents infinite lock
+        const juggleDecay = Math.max(0.45, 1 - (enemy.juggleHits - 1) * 0.13);
+        enemy.vz = Math.max(enemy.vz, def.launchVz * juggleDecay);
+      } else if (enemy.z > 4) {
+        // Mid-air juggle extension pop!
+        enemy.juggleHits += 1;
+        const juggleDecay = Math.max(0.42, 1 - (enemy.juggleHits - 1) * 0.13);
+        enemy.vz = Math.max(enemy.vz, 178 * juggleDecay);
+      }
     }
   }
 
@@ -939,10 +1193,15 @@ function applyHitToEnemy(
     z: enemy.z + 24,
     damage: finalDamage,
     crit,
-    tier: armorBroken || crit ? 'large' : def.tier,
+    tier: armorBroken || crit || isCounterHit || isGroggy ? 'large' : def.tier,
     vfx: def.vfx,
     target: 'enemy',
     armorBroken,
+    counter: isCounterHit,
+    airborne: isAirborne,
+    otg: isOtg,
+    groggy: isGroggy,
+    sourceSkill: def.sourceSkill,
   });
 }
 
@@ -1029,6 +1288,7 @@ function stepProjectiles(run: WorldRunState, dt: number, rng: () => number): voi
               armorBreak: proj.armorBreak,
               tier: 'medium',
               vfx: 'wave_hit',
+              sourceSkill: proj.sourceSkill,
             },
             rng
           );
@@ -1073,7 +1333,8 @@ function applyHitToPlayer(run: WorldRunState, rawDamage: number, pushDir: 1 | -1
     return;
   }
   if (p.invulnTimer > 0) return;
-  const damage = Math.max(1, Math.round(rawDamage * run.difficultyAtkMult));
+  const reduction = 1 - Math.min(0.5, p.boons?.damageReduction ?? 0);
+  const damage = Math.max(1, Math.round(rawDamage * run.difficultyAtkMult * reduction));
   p.hp = Math.max(0, p.hp - damage);
   run.damageTaken += damage;
   p.flashTimer = 0.14;
@@ -1114,6 +1375,79 @@ function stepEnemies(run: WorldRunState, dt: number, rng: () => number): void {
     if (e.slowTimer > 0) e.slowTimer = Math.max(0, e.slowTimer - dt);
     if (e.attackCooldown > 0) e.attackCooldown = Math.max(0, e.attackCooldown - dt);
 
+    // Stationary Abyss Party Pillar & Training Sandbag never move or attack
+    if (e.kind === 'pillar' || e.kind === 'dummy') {
+      if (e.state === 'dead' && e.kind === 'pillar') {
+        e.hurtTimer += dt;
+        if (e.hurtTimer > 0.35) continue;
+      }
+      remaining.push(e);
+      continue;
+    }
+
+    // Apostle Raid Boss: Safe-Zone Cataclysm Mechanic at 70% HP & 35% HP!
+    if (
+      e.type === 'boss_apostle' &&
+      e.state !== 'dead' &&
+      e.groggyTimer <= 0 &&
+      run.safeZones.length === 0
+    ) {
+      const hpPct = e.hp / Math.max(1, e.maxHp);
+      const shouldTrigger =
+        (e.raidSafeZoneTriggers === 0 && hpPct <= 0.72) ||
+        (e.raidSafeZoneTriggers === 1 && hpPct <= 0.36);
+      if (shouldTrigger) {
+        e.raidSafeZoneTriggers += 1;
+        e.state = 'attack';
+        e.attackPattern = 'boss_phase2_ult';
+        e.windupTimer = 0;
+        e.windupDuration = 3.0;
+        e.hasHitCurrentSwing = true; // SafeZone resolves damage/groggy itself
+        e.vx = 0;
+        e.vy = 0;
+        e.telegraph = null;
+        // Place golden Safe Zone ~190px away from player so player dashes into it!
+        const dir = p.x > STAGE.corridor.roomWidth * 0.5 ? -1 : 1;
+        const szX = clamp(p.x + dir * 200, 140, STAGE.corridor.roomWidth - 140);
+        const szY = clamp(266 + (e.raidSafeZoneTriggers === 1 ? -22 : 22), STAGE.corridor.minY + 14, STAGE.corridor.maxY - 14);
+        run.safeZones.push({
+          uid: run.nextUid++,
+          casterUid: e.uid,
+          x: szX,
+          y: szY,
+          radius: 92,
+          delay: 3.0,
+          elapsed: 0,
+          damage: Math.round(p.maxHp * 0.38),
+          resolved: false,
+        });
+        run.events.push({
+          type: 'raid_safezone_start',
+          x: szX,
+          y: szY,
+          radius: 92,
+          delay: 3.0,
+        });
+      }
+    }
+
+    // Boss Groggy Stun Window (after player survives Safe-Zone Cataclysm: 5s +50% damage vulnerability!)
+    if (e.groggyTimer > 0 && e.state !== 'dead') {
+      e.groggyTimer = Math.max(0, e.groggyTimer - dt);
+      e.vx *= Math.pow(0.06, dt);
+      e.vy = 0;
+      e.telegraph = null;
+      e.superArmor = false;
+      e.state = 'hurt';
+      if (e.groggyTimer === 0) {
+        e.state = 'idle';
+        e.armor = e.maxArmor;
+        e.superArmor = true;
+      }
+      remaining.push(e);
+      continue;
+    }
+
     // Boss enrage below 50% HP
     if (e.kind === 'boss' && !e.enraged && e.hp > 0 && e.hp <= e.maxHp * 0.5) {
       e.enraged = true;
@@ -1130,17 +1464,25 @@ function stepEnemies(run: WorldRunState, dt: number, rng: () => number): void {
       }
     }
 
-    // Gravity & Z physics
+    // Gravity & Z physics (with DNF Ground-Bounce on heavy juggled landings!)
     if (e.z > 0 || e.vz > 0) {
       e.vz -= GRAVITY * dt;
       e.z += e.vz * dt;
       if (e.z <= 0) {
+        const impactVz = e.vz;
         e.z = 0;
-        e.vz = 0;
-        if (e.state === 'hurt' && e.juggleHits >= 3) {
-          e.state = 'down';
-          e.downTimer = 0.55;
-          e.juggleHits = 0;
+        if (e.state === 'hurt' && e.juggleHits >= 1 && impactVz < -180 && e.downTimer <= 0) {
+          // Crisp DNF Ground Bounce!
+          e.vz = 118;
+          e.downTimer = 0.01; // mark bounce used for this air chain
+          run.events.push({ type: 'ground_bounce', x: e.x, y: e.y });
+        } else {
+          e.vz = 0;
+          if (e.state === 'hurt' && (e.juggleHits >= 2 || e.downTimer > 0)) {
+            e.state = 'down';
+            e.downTimer = 0.65;
+            e.juggleHits = 0;
+          }
         }
       }
     }
@@ -1449,6 +1791,45 @@ function stepHazards(run: WorldRunState, dt: number): void {
     }
   }
   run.hazards = active;
+}
+
+function stepSafeZones(run: WorldRunState, dt: number): void {
+  const p = run.player;
+  const active: SafeZoneMechanic[] = [];
+
+  for (const sz of run.safeZones) {
+    sz.elapsed += dt;
+    if (!sz.resolved && sz.elapsed >= sz.delay) {
+      sz.resolved = true;
+      const dist = Math.hypot(p.x - sz.x, (p.y - sz.y) * 1.45);
+      const inside = dist <= sz.radius + 14;
+      const boss = run.enemies.find((e) => e.uid === sz.casterUid && e.state !== 'dead');
+      if (inside) {
+        // Player dodged the Apostle's Cataclysm inside the Golden Safe Zone -> 5s Groggy Burst Window!
+        if (boss) {
+          boss.groggyTimer = 5.0;
+          boss.armor = 0;
+          boss.superArmor = false;
+          boss.state = 'hurt';
+          boss.telegraph = null;
+        }
+        p.score += 500;
+        p.mp = Math.min(p.maxMp, p.mp + 40);
+      } else {
+        applyHitToPlayer(run, sz.damage, p.x >= sz.x ? 1 : -1);
+      }
+      run.events.push({
+        type: 'raid_safezone_resolve',
+        success: inside,
+        x: sz.x,
+        y: sz.y,
+        bossUid: sz.casterUid,
+      });
+      continue;
+    }
+    if (!sz.resolved) active.push(sz);
+  }
+  run.safeZones = active;
 }
 
 function stepDrops(run: WorldRunState, dt: number): void {

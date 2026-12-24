@@ -6,31 +6,42 @@ import {
 import {
   canEquipForClass,
   CLASS_META,
+  computeCodexBonus,
   computeHeroStats,
+  ENCHANT_META,
+  enchantEquipment,
   enhanceEquipment,
   EQUIP_SLOT_META,
   equipFromBackpack,
+  getAvailableSp,
   getClassSlotMeta,
   getEnhanceCost,
   getEquippedForClass,
+  inheritEquipment,
   itemEffectiveStats,
   itemScore,
   MATERIAL_META,
+  MAX_SKILL_LEVEL,
   moveBackpackToStash,
   moveStashToBackpack,
+  PET_META,
   RARITY_META,
   rerollEquipmentAffix,
   sellBackpackItems,
   SKILL_RUNE_DEFS,
+  TITLE_META,
   toggleItemLock,
   unequipSlot,
+  WING_META,
+  type EnchantId,
   type EquipItem,
   type EquipSlot,
   type MaterialKey,
   type RpgInventoryState,
   type StatAllocation,
+  type TitleId,
 } from '../core/rpg';
-import type { HeroClassId, RuneChoice, SkillRuneLoadout } from '../core/types';
+import type { HeroClassId, PetId, RuneChoice, SkillLevelLoadout, SkillRuneLoadout, WingId } from '../core/types';
 
 export type RpgModalKind = 'none' | 'inventory' | 'stash' | 'blacksmith' | 'bounty';
 
@@ -41,6 +52,15 @@ export interface RpgPanelHost {
   onSelectClass: (cls: HeroClassId) => void;
   getSkillRunes: () => SkillRuneLoadout;
   onSetSkillRune: (slot: keyof SkillRuneLoadout, choice: RuneChoice) => void;
+  getHeroLevel: () => number;
+  getSkillLevels: () => SkillLevelLoadout;
+  onUpgradeSkill: (slot: keyof SkillLevelLoadout) => void;
+  onResetSkills: () => void;
+  getActivePet: () => PetId;
+  onSelectPet: (pet: PetId) => void;
+  getActiveWing: () => WingId;
+  onSelectWing: (wing: WingId) => void;
+  getEpicCodex: () => string[];
   getGold: () => number;
   setGold: (gold: number) => void;
   getPotions: () => { hp: number; mp: number };
@@ -49,8 +69,11 @@ export interface RpgPanelHost {
   getStatPoints: () => number;
   onAllocateStat: (stat: keyof StatAllocation) => void;
   onResetStats: () => void;
+  getActiveTitle: () => TitleId;
+  getUnlockedTitles: () => TitleId[];
+  onSelectTitle: (title: TitleId) => void;
   onClaimBounty: (bountyId: string) => void;
-  onQuickTravel: (dest: 'wilds' | 'crypt' | 'volcano' | 'trials') => void;
+  onQuickTravel: (dest: 'wilds' | 'crypt' | 'volcano' | 'trials' | 'raid') => void;
   onStatsChanged: (bannerMsg?: string) => void;
   playClickSound: (epic?: boolean) => void;
 }
@@ -63,7 +86,7 @@ const MATERIALS: MaterialKey[] = ['sunstone', 'soulCrystal', 'chaosCore', 'runeS
 export class RpgPanelsController {
   public activeModal: RpgModalKind = 'none';
   private host: RpgPanelHost | null = null;
-  private smithTab: 'enhance' | 'reroll' = 'enhance';
+  private smithTab: 'enhance' | 'reroll' | 'enchant' | 'inherit' = 'enhance';
   private selectedUid: string | null = null;
   private smithFeedback: { text: string; isError: boolean } | null = null;
 
@@ -160,6 +183,16 @@ export class RpgPanelsController {
     });
     document.getElementById('smith-tab-reroll')?.addEventListener('click', () => {
       this.smithTab = 'reroll';
+      this.smithFeedback = null;
+      this.renderBlacksmith();
+    });
+    document.getElementById('smith-tab-enchant')?.addEventListener('click', () => {
+      this.smithTab = 'enchant';
+      this.smithFeedback = null;
+      this.renderBlacksmith();
+    });
+    document.getElementById('smith-tab-inherit')?.addEventListener('click', () => {
+      this.smithTab = 'inherit';
       this.smithFeedback = null;
       this.renderBlacksmith();
     });
@@ -291,7 +324,19 @@ export class RpgPanelsController {
     const activeEq = getEquippedForClass(inv, curCls);
     const alloc = this.host.getStatAlloc();
     const freePts = this.host.getStatPoints();
-    const stats = computeHeroStats(inv, this.host.getWeaponPlus(), alloc, curCls);
+    const codex = this.host.getEpicCodex();
+    const stats = computeHeroStats(
+      inv,
+      this.host.getWeaponPlus(),
+      alloc,
+      curCls,
+      this.host.getActiveTitle(),
+      {
+        activePet: this.host.getActivePet(),
+        activeWing: this.host.getActiveWing(),
+        codexCount: codex.length,
+      },
+    );
     const potions = this.host.getPotions();
 
     const leftCol = document.getElementById('inv-left-slots')!;
@@ -355,25 +400,29 @@ export class RpgPanelsController {
         .join('');
     }
 
-    // Skill Rune A/B Loadout Switcher for active class!
+    // Skill Rune A/B Loadout + SP Skill Level Tree for active class!
     const runeEl = document.getElementById('inv-rune-bar');
     if (runeEl) {
       const curRunes = this.host.getSkillRunes();
+      const curLvs = this.host.getSkillLevels();
+      const availSp = getAvailableSp(this.host.getHeroLevel(), curLvs);
       const defs = SKILL_RUNE_DEFS[curCls];
       const keys: { slot: keyof SkillRuneLoadout; key: string }[] = [
-        { slot: 's1', key: 'H' },
-        { slot: 's2', key: 'J' },
-        { slot: 's3', key: 'K' },
-        { slot: 's4', key: 'L' },
+        { slot: 's1', key: 'A' },
+        { slot: 's2', key: 'S' },
+        { slot: 's3', key: 'D' },
+        { slot: 's4', key: 'F' },
       ];
       runeEl.innerHTML = keys
         .map(({ slot, key }) => {
           const activeId = curRunes[slot];
+          const lv = curLvs[slot] ?? 1;
           const optA = defs[slot][0];
           const optB = defs[slot][1];
           const curOpt = activeId === 'B' ? optB : optA;
+          const bonusPct = (lv - 1) * (slot === 's4' ? 12 : 10);
           return `
-            <div class="rune-card" title="${curOpt.effectZh}">
+            <div class="rune-card" title="${curOpt.effectZh}（当前技能等级加成 +${bonusPct}% 伤害）">
               <div class="rune-card-head">
                 <span class="rune-key">${key}</span>
                 <div class="rune-toggle">
@@ -382,6 +431,10 @@ export class RpgPanelsController {
                 </div>
               </div>
               <div class="rune-name">${curOpt.nameZh}</div>
+              <div class="sp-lv-row">
+                <span>Lv.${lv}${bonusPct > 0 ? ` (+${bonusPct}%)` : ''}</span>
+                <button type="button" class="sp-plus-btn" data-sp-slot="${slot}" ${availSp <= 0 || lv >= MAX_SKILL_LEVEL ? 'disabled' : ''}>+SP(${availSp})</button>
+              </div>
             </div>`;
         })
         .join('');
@@ -390,6 +443,13 @@ export class RpgPanelsController {
           const slot = btn.dataset.runeSlot as keyof SkillRuneLoadout;
           const val = btn.dataset.runeVal as RuneChoice;
           this.host!.onSetSkillRune(slot, val);
+          this.renderInventory();
+        });
+      });
+      runeEl.querySelectorAll<HTMLButtonElement>('[data-sp-slot]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const slot = btn.dataset.spSlot as keyof SkillLevelLoadout;
+          this.host!.onUpgradeSkill(slot);
           this.renderInventory();
         });
       });
@@ -478,7 +538,78 @@ export class RpgPanelsController {
       <div class="supply-sep"></div>
       <div class="supply-row"><span class="supply-name"><img src="./assets/icons/icon_hp_potion.png" alt="" />生命药水</span><strong>${potions.hp}</strong></div>
       <div class="supply-row"><span class="supply-name"><img src="./assets/icons/icon_mp_potion.png" alt="" />魔力药水</span><strong>${potions.mp}</strong></div>
+      <div class="supply-sep"></div>
+      <div class="title-picker-box">
+        <div class="title-picker-head">📖 账号史诗图鉴</div>
+        <div class="codex-card">
+          已点亮 <strong>${computeCodexBonus(codex).count} / ${computeCodexBonus(codex).totalSlots}</strong> 件高阶图鉴<br/>
+          全角色永久：攻+${Math.round(computeCodexBonus(codex).atkPct * 100)}% · 血+${computeCodexBonus(codex).hpBonus} · 暴+${(computeCodexBonus(codex).critPct * 100).toFixed(1)}%
+        </div>
+        <div class="title-picker-head" style="margin-top:4px">🐉 随身战斗宠物（Tab 放技）</div>
+        <div class="cosmetic-grid">
+          ${(['star_dragon', 'moon_cat', 'sakura_spirit'] as PetId[])
+            .map((pid) => {
+              const pm = PET_META[pid];
+              const act = this.host!.getActivePet() === pid;
+              return `<button type="button" class="title-chip${act ? ' active' : ''}" data-pet-id="${pid}" title="${pm.skillNameZh}：${pm.skillDescZh}">
+                <span style="color:${pm.color}">${pm.nameZh}</span>
+              </button>`;
+            })
+            .join('')}
+        </div>
+        <div class="title-picker-head" style="margin-top:4px">✦ 天空套光翼</div>
+        <div class="cosmetic-grid">
+          ${(['none', 'seraph_gold', 'abyss_crimson', 'starlight_ice'] as WingId[])
+            .map((wid) => {
+              const wm = WING_META[wid];
+              const act = this.host!.getActiveWing() === wid;
+              return `<button type="button" class="title-chip${act ? ' active' : ''}" data-wing-id="${wid}" title="攻+${Math.round(wm.atkPct * 100)}% · 血+${wm.hpBonus}">
+                <span style="color:${wm.color}">${wm.nameZh}</span>
+              </button>`;
+            })
+            .join('')}
+        </div>
+        <div class="title-picker-head" style="margin-top:4px">👑 称号与光环</div>
+        ${(['guardian', 'abyss_hunter', 'tower_conqueror', 'apostle_slayer'] as TitleId[])
+          .map((tid) => {
+            const tm = TITLE_META[tid];
+            const unlocked = this.host!.getUnlockedTitles().includes(tid);
+            const active = this.host!.getActiveTitle() === tid;
+            return `<button type="button" class="title-chip${active ? ' active' : ''}${unlocked ? '' : ' locked'}" data-title-id="${tid}" title="${unlocked ? `攻+${Math.round(tm.atkPct * 100)}% 暴+${Math.round(tm.critPct * 100)}% 血+${tm.hpBonus}` : tm.unlockHintZh}">
+              <span style="color:${unlocked ? tm.color : '#64748b'}">${unlocked ? tm.nameZh : `🔒 ${tm.nameZh}`}</span>
+            </button>`;
+          })
+          .join('')}
+      </div>
     `;
+    matList.querySelectorAll<HTMLButtonElement>('[data-pet-id]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const pid = btn.dataset.petId as PetId;
+        this.host!.onSelectPet(pid);
+        this.host!.playClickSound(true);
+        this.renderInventory();
+      });
+    });
+    matList.querySelectorAll<HTMLButtonElement>('[data-wing-id]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const wid = btn.dataset.wingId as WingId;
+        this.host!.onSelectWing(wid);
+        this.host!.playClickSound(true);
+        this.renderInventory();
+      });
+    });
+    matList.querySelectorAll<HTMLButtonElement>('[data-title-id]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const tid = btn.dataset.titleId as TitleId;
+        if (!this.host!.getUnlockedTitles().includes(tid)) {
+          this.host!.onStatsChanged(`尚未解锁：${TITLE_META[tid].unlockHintZh}`);
+          return;
+        }
+        this.host!.onSelectTitle(tid);
+        this.host!.playClickSound(true);
+        this.renderInventory();
+      });
+    });
     matList.querySelectorAll<HTMLButtonElement>('[data-stat]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const stat = btn.dataset.stat as keyof StatAllocation;
@@ -572,8 +703,12 @@ export class RpgPanelsController {
 
     const tabEnh = document.getElementById('smith-tab-enhance')!;
     const tabRer = document.getElementById('smith-tab-reroll')!;
+    const tabEnc = document.getElementById('smith-tab-enchant')!;
+    const tabInh = document.getElementById('smith-tab-inherit')!;
     tabEnh.classList.toggle('active', this.smithTab === 'enhance');
     tabRer.classList.toggle('active', this.smithTab === 'reroll');
+    tabEnc.classList.toggle('active', this.smithTab === 'enchant');
+    tabInh.classList.toggle('active', this.smithTab === 'inherit');
 
     let selected = this.findItemByUid(inv, this.selectedUid, curCls);
     if (!selected) {
@@ -748,7 +883,7 @@ export class RpgPanelsController {
         this.host!.onStatsChanged(`分解【${curItem.name}】获得 +${salvageGold} G、晨曦石 ×${salvageStones}`);
         this.renderBlacksmith();
       });
-    } else {
+    } else if (this.smithTab === 'reroll') {
       const lackRune = inv.materials.runeStone < 1;
       detail.innerHTML = `
         <div class="smith-focus-icon rarity-${curItem.rarity}">
@@ -778,6 +913,110 @@ export class RpgPanelsController {
         this.smithFeedback = { text: `✦ 重随成功：${curItem.affixText}`, isError: false };
         this.host!.onStatsChanged(`律石重随成功！新词条：${curItem.affixText}`);
         this.renderBlacksmith();
+      });
+    } else if (this.smithTab === 'enchant') {
+      const curEnch = curItem.enchant ? ENCHANT_META[curItem.enchant] : null;
+      const curGold = this.host.getGold();
+      detail.innerHTML = `
+        <div class="smith-item-name" style="color:${rar.color}">${curItem.name} +${curItem.enhance}</div>
+        <div class="smith-item-sub">当前附魔：${curEnch ? `<strong style="color:${curEnch.color}">【${curEnch.nameZh}】</strong>` : '无附魔（选择下方宝珠注入属性）'}</div>
+        <div class="enchant-orb-list">
+          ${(['fire', 'frost', 'light', 'shadow', 'apostle'] as EnchantId[])
+            .map((eid) => {
+              const ed = ENCHANT_META[eid];
+              const ok =
+                curGold >= ed.goldCost &&
+                inv.materials.soulCrystal >= ed.soulCost &&
+                inv.materials.chaosCore >= ed.chaosCost;
+              const isCur = curItem.enchant === eid;
+              return `<button type="button" class="enchant-orb-btn${isCur ? ' active' : ''}${ok ? '' : ' lack'}" data-enchant-id="${eid}">
+                <div class="enchant-orb-top">
+                  <strong style="color:${ed.color}">● ${ed.nameZh}</strong>
+                  <span>${ed.goldCost}G · 魂${ed.soulCost}${ed.chaosCost > 0 ? ` · 核${ed.chaosCost}` : ''}</span>
+                </div>
+                <div class="enchant-orb-desc">${ed.descZh}</div>
+              </button>`;
+            })
+            .join('')}
+        </div>
+        ${fbHtml}
+      `;
+      detail.querySelectorAll<HTMLButtonElement>('[data-enchant-id]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const eid = btn.dataset.enchantId as EnchantId;
+          const res = enchantEquipment(inv, curItem, eid, this.host!.getGold());
+          if (!res.ok) {
+            this.smithFeedback = { text: res.reason ?? '材料不足', isError: true };
+            this.host!.onStatsChanged(res.reason);
+            this.renderBlacksmith();
+            return;
+          }
+          this.host!.setGold(res.newGold);
+          this.host!.playClickSound(true);
+          this.smithFeedback = {
+            text: `✦ 附魔成功！【${curItem.name}】已注入【${ENCHANT_META[eid].nameZh}】`,
+            isError: false,
+          };
+          this.host!.onStatsChanged(`附魔成功！注入【${ENCHANT_META[eid].nameZh}】`);
+          this.renderBlacksmith();
+        });
+      });
+    } else {
+      // Tab 4: Lossless Equipment Inheritance (无损继承强化等级 + 附魔宝珠 -> 150 G!)
+      const candidates: EquipItem[] = [];
+      const eqSlot = activeEq[curItem.slot];
+      if (eqSlot && eqSlot.uid !== curItem.uid && (eqSlot.heroClass ?? 'knight') === (curItem.heroClass ?? 'knight')) {
+        candidates.push(eqSlot);
+      }
+      for (const b of inv.backpack) {
+        if (b.uid !== curItem.uid && b.slot === curItem.slot && (b.heroClass ?? 'knight') === (curItem.heroClass ?? 'knight')) {
+          candidates.push(b);
+        }
+      }
+      const hasLegacy = curItem.enhance > 0 || Boolean(curItem.enchant);
+      detail.innerHTML = `
+        <div class="smith-item-name" style="color:${rar.color}">源装备：${curItem.name} +${curItem.enhance}</div>
+        <div class="smith-item-sub">将此装备的【+${curItem.enhance}${curItem.enchant ? ` · ${ENCHANT_META[curItem.enchant].shortZh}宝珠` : ''}】无损继承给同职业同部位新装（150 G）</div>
+        <div class="inherit-list">
+          ${
+            !hasLegacy
+              ? `<div class="smith-cost-line">该装备暂无强化等级或附魔，请在左侧点选高强化旧装备作为源装备。</div>`
+              : candidates.length === 0
+                ? `<div class="smith-cost-line">背包或身上暂无其他同职业【${EQUIP_SLOT_META[curItem.slot].label}】可接收继承。</div>`
+                : candidates
+                    .map((t) => {
+                      const tr = RARITY_META[t.rarity];
+                      return `<button type="button" class="inherit-target-btn" data-inherit-uid="${t.uid}">
+                        <span style="color:${tr.color}"><strong>${t.name}</strong> +${t.enhance}</span>
+                        <span style="color:#fde047">✦ 继承给它</span>
+                      </button>`;
+                    })
+                    .join('')
+          }
+        </div>
+        ${fbHtml}
+      `;
+      detail.querySelectorAll<HTMLButtonElement>('[data-inherit-uid]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const target = candidates.find((c) => c.uid === btn.dataset.inheritUid);
+          if (!target) return;
+          const res = inheritEquipment(curItem, target, this.host!.getGold());
+          if (!res.ok) {
+            this.smithFeedback = { text: res.reason ?? '继承失败', isError: true };
+            this.host!.onStatsChanged(res.reason);
+            this.renderBlacksmith();
+            return;
+          }
+          this.host!.setGold(res.newGold);
+          this.selectedUid = target.uid;
+          this.host!.playClickSound(true);
+          this.smithFeedback = {
+            text: `✦ 无损继承成功！【${target.name}】已变为 +${target.enhance}${target.enchant ? `（含${ENCHANT_META[target.enchant].shortZh}宝珠）` : ''}！`,
+            isError: false,
+          };
+          this.host!.onStatsChanged(`无损继承成功！【${target.name}】已升至 +${target.enhance}`);
+          this.renderBlacksmith();
+        });
       });
     }
   }
@@ -869,12 +1108,14 @@ export class RpgPanelsController {
     const curCls = this.host?.getHeroClass() ?? 'knight';
     const mismatch = itemCls !== curCls;
     const slotMeta = getClassSlotMeta(item.slot, itemCls);
+    const ench = item.enchant ? ENCHANT_META[item.enchant] : null;
     return `
       ${badgeText ? `<div class="tt-badge${isNew ? ' new' : ''}">${badgeText}</div>` : ''}
       <div class="tt-title" style="color:${rar.color}">${item.locked ? '🔒 ' : ''}${item.name} <span>+${item.enhance}</span></div>
       <div class="tt-cls${mismatch ? ' mismatch' : ''}">${CLASS_META[itemCls].shortZh} · ${CLASS_META[itemCls].nameZh}专属${mismatch ? '（当前职业不可穿戴）' : ''}</div>
       <div class="tt-meta">${rar.label} · ${slotMeta.label} · 评分 ${itemScore(item)}${item.locked ? ' · 已防误卖锁定' : ''}</div>
       <div class="tt-stats">攻击 +${eff.atk}　生命 +${eff.hp}<br/>魔力 +${eff.mp}　暴击 +${eff.crit}%</div>
+      ${ench ? `<div class="tt-enchant" style="color:${ench.color}">● 附魔：${ench.nameZh}（${ench.descZh}）</div>` : ''}
       <div class="tt-affix">✦ ${item.affixText}</div>
     `;
   }

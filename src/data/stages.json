@@ -33,9 +33,10 @@
           { "type": "skeleton_archer", "x": 800, "y": 302 }
         ],
         [
-          { "type": "elite_knight", "x": 680, "y": 265 },
-          { "type": "goblin", "x": 560, "y": 298 },
-          { "type": "skeleton_archer", "x": 860, "y": 255 }
+          { "type": "elite_knight", "x": 660, "y": 265 },
+          { "type": "abyss_pillar", "x": 820, "y": 266 },
+          { "type": "goblin", "x": 540, "y": 298 },
+          { "type": "skeleton_archer", "x": 880, "y": 248 }
         ]
       ]
     },
@@ -84,6 +85,34 @@
         [
           { "type": "boss_golem", "x": 755, "y": 266 },
           { "type": "elite_knight", "x": 610, "y": 232 }
+        ]
+      ]
+    },
+    {
+      "id": "room_raid",
+      "nameZh": "使徒团本 · 虚空使徒圣殿",
+      "theme": "raid",
+      "isBossRoom": true,
+      "waves": [
+        [
+          { "type": "abyss_pillar", "x": 740, "y": 266 },
+          { "type": "elite_knight", "x": 620, "y": 238 },
+          { "type": "elite_knight", "x": 640, "y": 296 }
+        ],
+        [
+          { "type": "boss_apostle", "x": 770, "y": 266 },
+          { "type": "skeleton_archer", "x": 660, "y": 228 }
+        ]
+      ]
+    },
+    {
+      "id": "room_training",
+      "nameZh": "修炼场 · 20 秒打桩测秒伤",
+      "theme": "training",
+      "isBossRoom": false,
+      "waves": [
+        [
+          { "type": "training_dummy", "x": 580, "y": 266 }
         ]
       ]
     }

@@ -20,6 +20,7 @@ export class GameFeelController {
   private flashAlpha = 0;
   private flashCountWindow: number[] = [];
   private nowSec = 0;
+  private lastShakeSec = -10;
 
   public offsetX = 0;
   public offsetY = 0;
@@ -45,20 +46,28 @@ export class GameFeelController {
 
   /** Trigger a tiered feedback bundle (small / medium / large). */
   trigger(tier: FeedbackTier): void {
+    const throttled = this.nowSec - this.lastShakeSec < 0.24;
     if (tier === 'small') {
-      this.addTrauma(0.14);
+      if (!throttled) {
+        this.addTrauma(0.07);
+        this.lastShakeSec = this.nowSec;
+      }
       return;
     }
     if (tier === 'medium') {
-      this.addTrauma(0.36);
-      this.addHitStop(0.048);
+      if (!throttled) {
+        this.addTrauma(0.18);
+        this.lastShakeSec = this.nowSec;
+      }
+      this.addHitStop(0.036);
       return;
     }
     // large
-    this.addTrauma(0.76);
-    this.addHitStop(0.105);
-    this.zoomBoost = Math.max(this.zoomBoost, 0.045);
-    this.triggerFlash(0.28);
+    this.addTrauma(throttled ? 0.2 : 0.42);
+    this.lastShakeSec = this.nowSec;
+    this.addHitStop(0.085);
+    this.zoomBoost = Math.max(this.zoomBoost, 0.025);
+    this.triggerFlash(0.18);
   }
 
   triggerBossKo(): void {
@@ -111,16 +120,16 @@ export class GameFeelController {
 
     // 1. Decay trauma in real time so shake never freezes off-center
     if (this.trauma > 0) {
-      const decay = 1.65;
+      const decay = 2.4;
       this.trauma = Math.max(0, this.trauma - decay * dt);
       if (this.trauma === 0) {
         this.offsetX = 0;
         this.offsetY = 0;
       } else {
-        this.shakeClock += dt * 36;
+        this.shakeClock += dt * 34;
         const mag = this.trauma * this.trauma * this.options.shakeStrength;
-        this.offsetX = Math.sin(this.shakeClock * 1.7) * 11 * mag;
-        this.offsetY = Math.sin(this.shakeClock * 2.3) * 7 * mag;
+        this.offsetX = Math.sin(this.shakeClock * 1.7) * 7 * mag;
+        this.offsetY = Math.sin(this.shakeClock * 2.3) * 4.5 * mag;
       }
     } else {
       this.offsetX = 0;

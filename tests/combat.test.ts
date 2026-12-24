@@ -9,14 +9,19 @@ import {
 import { GameFeelController } from '../src/core/feel.ts';
 import {
   canEquipForClass,
+  collectCodexFromItems,
+  computeCodexBonus,
   computeHeroStats,
   createStarterInventory,
   DIFFICULTY_META,
+  enchantEquipment,
   enhanceEquipment,
   equipFromBackpack,
   generateDungeonLoot,
+  getAvailableSp,
   getTowerFloorConfig,
   grantExperience,
+  inheritEquipment,
   moveBackpackToStash,
   moveStashToBackpack,
   rollMonsterLootDrop,
@@ -26,6 +31,11 @@ import {
   unequipSlot,
   type EquipSlot,
 } from '../src/core/rpg.ts';
+import {
+  computeBoonEffects,
+  previewUnlockedDuos,
+  rollBoonChoices,
+} from '../src/core/roguelike.ts';
 import {
   createCharacterSlot,
   createEmptyAccountSave,
@@ -614,4 +624,268 @@ test('3rd class Shadow Assassin, Item Lock anti-sell protection, Skill Rune B br
   assert.equal(mig.snapshot?.highestTowerFloor, 0);
   assert.ok(mig.snapshot?.inventory.equippedByClass?.assassin?.weapon);
   assert.equal(mig.snapshot?.runesByClass?.assassin.s2, 'A');
+});
+
+test('DNF Counter-Hit, Muscle-Shift Skill Cancel, Abyss Party Pillar Shatter, and Apostle Raid Safe-Zone Groggy work end-to-end', () => {
+  // 1. Muscle Shift Skill Cancel (H dash_slash -> K draw_sword) + COUNTER! hit bonus
+  const run = createRunState(true);
+  run.player.mp = 200;
+  const mob = run.enemies[0];
+  mob.x = run.player.x + 52;
+  mob.y = run.player.y;
+  mob.hp = 9999;
+  mob.state = 'attack'; // enemy mid-swing -> COUNTER!
+  mob.windupTimer = 0.1;
+  mob.windupDuration = 0.8;
+
+  stepSimulation(run, { ...idleInput(), qPressed: true }, 0.016, () => 0.99);
+  let sawCounter = false;
+  let sawMuscleShift = false;
+  for (let i = 0; i < 12; i++) {
+    const evs = stepSimulation(
+      run,
+      i === 6 ? { ...idleInput(), ePressed: true } : idleInput(),
+      0.016,
+      () => 0.99,
+    );
+    if (evs.some((e) => e.type === 'hit' && e.target === 'enemy' && e.counter)) sawCounter = true;
+    if (evs.some((e) => e.type === 'skill_cast' && e.muscleShift)) sawMuscleShift = true;
+  }
+  assert.ok(sawCounter, 'Hitting an attacking enemy must trigger DNF COUNTER! hit');
+  assert.ok(sawMuscleShift, 'Cancelling H (dash_slash) into K (draw_sword) must trigger Muscle Shift cancel');
+
+  // 2. Abyss Party Pillar shatter emits pillar_shatter & drops 2+ guaranteed high-tier beams
+  const raidRun = createRunState(true);
+  enterRoom(raidRun, 5); // Room 5: Apostle Raid (wave 1 has abyss_pillar!)
+  const pillar = raidRun.enemies.find((e) => e.type === 'abyss_pillar')!;
+  assert.ok(pillar, 'Room 5 wave 1 must spawn Abyss Party Demonic Pillar');
+  pillar.hp = 10;
+  raidRun.player.x = pillar.x - 40;
+  raidRun.player.y = pillar.y;
+  let shattered = false;
+  stepSimulation(raidRun, { ...idleInput(), attackPressed: true }, 0.016, () => 0.5);
+  for (let i = 0; i < 12; i++) {
+    const evs = stepSimulation(raidRun, idleInput(), 0.016, () => 0.5);
+    if (evs.some((e) => e.type === 'pillar_shatter')) shattered = true;
+  }
+  assert.ok(shattered, 'Destroying abyss_pillar must emit pillar_shatter event');
+  const pillarLoot = rollMonsterLootDrop('pillar', 'normal', () => 0.2, 'blade', 0);
+  assert.ok(pillarLoot.equips.length >= 2, 'Abyss Pillar must drop at least 2 high-tier loot items');
+
+  // 3. Apostle Raid Boss Safe-Zone Cataclysm -> standing inside puts Apostle into 5s Groggy!
+  raidRun.enemies = [];
+  stepSimulation(raidRun, idleInput(), 0.016, () => 0.5); // spawns wave 2: boss_apostle
+  const apostle = raidRun.enemies.find((e) => e.type === 'boss_apostle')!;
+  assert.ok(apostle, 'Room 5 wave 2 must spawn Void Seraph Apostle boss');
+  apostle.hp = Math.round(apostle.maxHp * 0.68);
+  const startEvs = stepSimulation(raidRun, idleInput(), 0.016, () => 0.5);
+  assert.ok(startEvs.some((e) => e.type === 'raid_safezone_start'), 'Apostle below 72% HP must trigger Safe-Zone mechanic');
+  assert.equal(raidRun.safeZones.length, 1);
+
+  // Move player inside the Golden Safe Zone & fast-forward countdown
+  const sz = raidRun.safeZones[0];
+  raidRun.player.x = sz.x;
+  raidRun.player.y = sz.y;
+  sz.elapsed = sz.delay - 0.01;
+  const resEvs = stepSimulation(raidRun, idleInput(), 0.02, () => 0.5);
+  assert.ok(
+    resEvs.some((e) => e.type === 'raid_safezone_resolve' && e.success),
+    'Standing inside Golden Safe Zone must resolve successfully',
+  );
+  assert.ok(apostle.groggyTimer >= 4.9, `Apostle must enter 5s groggy state, got ${apostle.groggyTimer}`);
+});
+
+test('Enchantment Orbs, Weapon +10/+12/+15 Glow Tiers, and Prestige Titles scale hero stats cleanly', () => {
+  const inv = createStarterInventory('blade');
+  const eq = syncActiveClassEquipment(inv, 'blade');
+  const wpn = eq.weapon!;
+  inv.materials.soulCrystal = 10;
+  inv.materials.chaosCore = 5;
+
+  const baseStats = computeHeroStats(inv, 0, { str: 0, vit: 0, agi: 0 }, 'blade', 'guardian');
+  assert.equal(baseStats.weaponGlowTier, 0);
+
+  // Enchant with Void Apostle Orb
+  const enchRes = enchantEquipment(inv, wpn, 'apostle', 1000);
+  assert.equal(enchRes.ok, true);
+  assert.equal(wpn.enchant, 'apostle');
+
+  // Verify weapon glow tiers at +10, +12, +15
+  wpn.enhance = 10;
+  assert.equal(computeHeroStats(inv, 0, { str: 0, vit: 0, agi: 0 }, 'blade', 'guardian').weaponGlowTier, 1);
+  wpn.enhance = 12;
+  assert.equal(computeHeroStats(inv, 0, { str: 0, vit: 0, agi: 0 }, 'blade', 'guardian').weaponGlowTier, 2);
+  wpn.enhance = 15;
+  const maxStats = computeHeroStats(inv, 0, { str: 0, vit: 0, agi: 0 }, 'blade', 'apostle_slayer');
+  assert.equal(maxStats.weaponGlowTier, 3);
+  assert.ok(maxStats.atkPower > baseStats.atkPower * 1.4, 'Apostle Orb + +15 + Apostle Title must scale ATK strongly');
+  assert.ok(maxStats.counterBonusMult >= 0.12, 'Apostle Orb must grant +12% counter hit bonus');
+});
+
+test('Roguelike Rift boons deduplicate rolls, activate Duo Synergies, and trigger dodge shockwave + kill flame explosion', () => {
+  // 1) Deduplicated 3-card roll never repeats picked boons
+  const picked: ('thunder_dodge' | 'flame_explode' | 'frost_domain' | 'exec_refresh')[] = [
+    'thunder_dodge',
+    'flame_explode',
+  ];
+  const choices = rollBoonChoices(picked, 3, () => 0.25);
+  assert.equal(choices.length, 3);
+  for (const c of choices) {
+    assert.ok(!picked.includes(c.id as typeof picked[number]), 'Rolled choices must exclude already-picked boons');
+  }
+
+  // 2) Duo Synergy detection & preview
+  const fx = computeBoonEffects(['thunder_dodge', 'flame_explode', 'frost_domain', 'exec_refresh']);
+  assert.ok(fx.activeDuos.includes('overload'), 'Thunder + Flame must activate Overload Duo');
+  assert.ok(fx.activeDuos.includes('superconduct'), 'Thunder + Frost must activate Superconduct Duo');
+  assert.ok(fx.activeDuos.includes('blood_execute'), 'Flame + Execute must activate Blood Execute Duo');
+  assert.ok(fx.killExplodeRatio >= 1.6, 'Overload Duo must double kill flame explosion damage ratio');
+
+  const preview = previewUnlockedDuos(['thunder_strike'], 'flame_cleave');
+  assert.equal(preview.length, 1);
+  assert.equal(preview[0].id, 'overload');
+
+  // 3) Live simulation integration: dodge thunder shockwave + kill flame explosion + CD refund
+  const run = createRunState(true);
+  run.player.heroClass = 'blade';
+  run.player.atkPower = 2.0;
+  run.player.boons = fx;
+  run.player.cooldowns.draw_sword = 8.0;
+
+  // Position 2 goblins near player; 1st at low HP to trigger kill explosion onto 2nd
+  run.enemies = run.enemies.slice(0, 2);
+  run.enemies[0].x = run.player.x + 50;
+  run.enemies[0].y = run.player.y;
+  run.enemies[0].hp = 15;
+  run.enemies[1].x = run.player.x + 95;
+  run.enemies[1].y = run.player.y;
+  run.enemies[1].hp = 500;
+  run.enemies[1].maxHp = 500;
+
+  // Trigger dodge -> must emit thunder_dodge boon_burst and damage nearby goblin!
+  const dodgeEvs = stepSimulation(run, { ...idleInput(), dodgePressed: true }, 0.016, () => 0.5);
+  assert.ok(
+    dodgeEvs.some((e) => e.type === 'boon_burst' && e.kind === 'thunder_dodge'),
+    'Thunder Dodge boon must trigger thunder_dodge shockwave on dodge',
+  );
+  assert.ok(run.enemies[1].hp < 500, 'Dodge thunder shockwave must damage nearby enemy');
+
+  // Wait for dodge to end, then strike to kill 1st goblin -> must trigger flame_explode + 25% CD refund!
+  for (let i = 0; i < 20; i++) stepSimulation(run, idleInput(), 0.02, () => 0.5);
+  run.enemies[0].hp = 10;
+  run.enemies[0].state = 'idle';
+  run.enemies[0].x = run.player.x + 40;
+  run.enemies[0].y = run.player.y;
+  const hp2Before = run.enemies[1].hp;
+  const cdBefore = run.player.cooldowns.draw_sword;
+  let sawFlameExplode = false;
+  stepSimulation(run, { ...idleInput(), attackPressed: true }, 0.016, () => 0.5);
+  for (let i = 0; i < 15; i++) {
+    const evs = stepSimulation(run, idleInput(), 0.016, () => 0.5);
+    if (evs.some((e) => e.type === 'boon_burst' && e.kind === 'flame_explode')) {
+      sawFlameExplode = true;
+    }
+  }
+  assert.equal(sawFlameExplode, true, 'Flame Explode boon must trigger AoE flame explosion on kill');
+  assert.ok(run.enemies[1].hp < hp2Before, 'Kill flame explosion must damage nearby enemy');
+  assert.ok(run.player.cooldowns.draw_sword < cdBefore - 1.0, 'Execute Refresh boon must refund 25% skill cooldown on kill');
+});
+
+test('SP Skill Leveling, Training Room Sandbag, and Tab Pet Active Skill (pull + buff) work end-to-end', () => {
+  // 1. SP point budget & Lv.1 vs Lv.5 skill damage scaling on Training Room Sandbag
+  assert.equal(getAvailableSp(10, { s1: 1, s2: 1, s3: 1, s4: 1 }), 20);
+  const run1 = createRunState(true);
+  enterRoom(run1, 6); // Room 6: Training Room
+  const dummy1 = run1.enemies.find((e) => e.type === 'training_dummy')!;
+  assert.ok(dummy1, 'Room 6 must spawn Training Sandbag dummy');
+  run1.player.x = dummy1.x - 50;
+  run1.player.y = dummy1.y;
+  run1.player.mp = 200;
+  run1.player.skillLevels = { s1: 1, s2: 1, s3: 1, s4: 1 };
+  let dmgLv1 = 0;
+  stepSimulation(run1, { ...idleInput(), ePressed: true }, 0.016, () => 0.99);
+  for (let i = 0; i < 16; i++) {
+    const evs = stepSimulation(run1, idleInput(), 0.016, () => 0.99);
+    for (const ev of evs) {
+      if (ev.type === 'hit' && ev.target === 'enemy') {
+        dmgLv1 += ev.damage;
+        assert.equal(ev.sourceSkill, 'draw_sword');
+      }
+    }
+  }
+
+  const run5 = createRunState(true);
+  enterRoom(run5, 6);
+  const dummy5 = run5.enemies.find((e) => e.type === 'training_dummy')!;
+  run5.player.x = dummy5.x - 50;
+  run5.player.y = dummy5.y;
+  run5.player.mp = 200;
+  run5.player.skillLevels = { s1: 1, s2: 1, s3: 5, s4: 1 };
+  let dmgLv5 = 0;
+  stepSimulation(run5, { ...idleInput(), ePressed: true }, 0.016, () => 0.99);
+  for (let i = 0; i < 16; i++) {
+    const evs = stepSimulation(run5, idleInput(), 0.016, () => 0.99);
+    for (const ev of evs) {
+      if (ev.type === 'hit' && ev.target === 'enemy') dmgLv5 += ev.damage;
+    }
+  }
+  assert.ok(dmgLv1 > 0 && dmgLv5 > dmgLv1 * 1.3, `Lv.5 skill (${dmgLv5}) must significantly exceed Lv.1 (${dmgLv1})`);
+
+  // 2. Tab Pet Active Skill: Sakura Spirit pulls distant goblins & Star Dragon activates +18% ATK buff!
+  const runPet = createRunState(true);
+  runPet.player.activePet = 'sakura_spirit';
+  runPet.enemies[0].x = runPet.player.x + 320;
+  const petEvs = stepSimulation(runPet, { ...idleInput(), petSkillPressed: true }, 0.016, () => 0.5);
+  assert.ok(petEvs.some((e) => e.type === 'pet_skill' && e.pulledCount >= 1), 'Sakura Spirit must pull enemies');
+  assert.ok(Math.abs(runPet.enemies[0].x - (runPet.player.x + 78)) < 60, 'Pulled enemy must move in front of player');
+
+  runPet.player.petCooldown = 0;
+  runPet.player.activePet = 'star_dragon';
+  stepSimulation(runPet, { ...idleInput(), petSkillPressed: true }, 0.016, () => 0.5);
+  assert.ok(runPet.player.petBuffTimer >= 5.9, 'Star Dragon Tab skill must grant 6s +18% ATK buff');
+});
+
+test('Lossless Gear Inheritance, Account-Wide Epic Codex, and Pet/Sky-Wing cosmetics work cleanly', () => {
+  const inv = createStarterInventory('blade');
+  const eq = syncActiveClassEquipment(inv, 'blade');
+  const oldWpn = eq.weapon!;
+  oldWpn.enhance = 13;
+  oldWpn.enchant = 'apostle';
+
+  const newMythic = generateDungeonLoot(true, 'inferno', () => 0.01, 'blade', 5);
+  newMythic.slot = 'weapon';
+  newMythic.enhance = 6;
+  newMythic.enchant = undefined;
+
+  // Inherit +13 & Apostle Orb losslessly onto new Mythic weapon!
+  const inh = inheritEquipment(oldWpn, newMythic, 500);
+  assert.equal(inh.ok, true);
+  assert.equal(inh.newGold, 350);
+  assert.equal(newMythic.enhance, 13);
+  assert.equal(newMythic.enchant, 'apostle');
+  assert.equal(oldWpn.enhance, 0);
+  assert.equal(oldWpn.enchant, undefined);
+
+  // Reject cross-class inheritance
+  const knightWpn = generateDungeonLoot(true, 'abyss', () => 0.2, 'knight', 0);
+  knightWpn.slot = 'weapon';
+  const badInh = inheritEquipment(newMythic, knightWpn, 500);
+  assert.equal(badInh.ok, false);
+
+  // Account-Wide Epic Codex deduplicates and boosts hero stats alongside Pet & Sky-Set Wings!
+  const codex: string[] = [];
+  const added1 = collectCodexFromItems(codex, [newMythic, newMythic, knightWpn]);
+  assert.ok(added1.length >= 1);
+  const bonus = computeCodexBonus(codex);
+  assert.equal(bonus.count, codex.length);
+  assert.ok(bonus.atkPct > 0 && bonus.hpBonus > 0);
+
+  const base = computeHeroStats(inv, 0, { str: 0, vit: 0, agi: 0 }, 'blade', 'guardian');
+  const styled = computeHeroStats(inv, 0, { str: 0, vit: 0, agi: 0 }, 'blade', 'guardian', {
+    activePet: 'sakura_spirit',
+    activeWing: 'seraph_gold',
+    codexCount: 10,
+  });
+  assert.ok(styled.atkPower > base.atkPower * 1.2, 'Pet + Sky Wings + Codex must scale ATK');
+  assert.ok(styled.maxHp > base.maxHp + 200, 'Sky Wings + Codex must scale Max HP');
 });

@@ -3,13 +3,15 @@ import {
   CLASS_META,
   createDefaultRunes,
   createDefaultRunesByClass,
+  createDefaultSkillLevels,
   createStarterInventory,
   ensureDualClassInventory,
   type EquipItem,
   type RpgInventoryState,
   type StatAllocation,
+  type TitleId,
 } from './rpg.ts';
-import type { HeroClassId, SkillRuneLoadout } from './types';
+import type { HeroClassId, PetId, SkillLevelLoadout, SkillRuneLoadout, WingId } from './types';
 
 export const SAVE_VERSION = 5;
 export const SAVE_PRIMARY_KEY = 'anxizhen_arpg_save_v1';
@@ -81,7 +83,15 @@ export interface CharacterSaveSlot {
   chestOpened: boolean;
   difficulty: DungeonDifficulty;
   highestTowerFloor?: number;
+  highestRiftClear?: number;
   runesByClass?: Record<HeroClassId, SkillRuneLoadout>;
+  skillLevels?: SkillLevelLoadout;
+  activePet?: PetId;
+  activeWing?: WingId;
+  activeTitle?: TitleId;
+  unlockedTitles?: TitleId[];
+  abyssPillarsBroken?: number;
+  apostleCleared?: boolean;
   inventory: RpgInventoryState;
   bounties: BountyProgressState;
 }
@@ -91,6 +101,7 @@ export interface AccountSaveV5 {
   savedAt: number;
   activeCharacterId: string | null;
   sharedStash: EquipItem[];
+  epicCodex?: string[];
   settings: GameSettings;
   characters: CharacterSaveSlot[];
 }
@@ -167,6 +178,7 @@ export function createCharacterSlot(
     chestOpened: false,
     difficulty: 'normal',
     highestTowerFloor: 0,
+    highestRiftClear: 0,
     runesByClass: createDefaultRunesByClass(),
     inventory: inv,
     bounties: createInitialBountyState(),
@@ -334,6 +346,39 @@ export function validateAndMigrateAccountSave(raw: unknown): {
         difficulty: fields.difficulty,
         highestTowerFloor: fields.highestTowerFloor ?? 0,
         runesByClass: fields.runesByClass ?? createDefaultRunesByClass(),
+        skillLevels: isPlainObject(entry.skillLevels)
+          ? {
+              s1: Math.max(1, Math.min(10, Math.trunc(Number(entry.skillLevels.s1) || 1))),
+              s2: Math.max(1, Math.min(10, Math.trunc(Number(entry.skillLevels.s2) || 1))),
+              s3: Math.max(1, Math.min(10, Math.trunc(Number(entry.skillLevels.s3) || 1))),
+              s4: Math.max(1, Math.min(10, Math.trunc(Number(entry.skillLevels.s4) || 1))),
+            }
+          : createDefaultSkillLevels(),
+        activePet:
+          entry.activePet === 'moon_cat' || entry.activePet === 'sakura_spirit'
+            ? entry.activePet
+            : 'star_dragon',
+        activeWing:
+          entry.activeWing === 'seraph_gold' ||
+          entry.activeWing === 'abyss_crimson' ||
+          entry.activeWing === 'starlight_ice'
+            ? entry.activeWing
+            : 'none',
+        activeTitle:
+          entry.activeTitle === 'abyss_hunter' ||
+          entry.activeTitle === 'tower_conqueror' ||
+          entry.activeTitle === 'apostle_slayer'
+            ? entry.activeTitle
+            : 'guardian',
+        unlockedTitles: Array.isArray(entry.unlockedTitles)
+          ? (entry.unlockedTitles.filter(
+              (t): t is TitleId =>
+                t === 'guardian' || t === 'abyss_hunter' || t === 'tower_conqueror' || t === 'apostle_slayer',
+            ))
+          : ['guardian'],
+        abyssPillarsBroken:
+          typeof entry.abyssPillarsBroken === 'number' ? Math.max(0, Math.trunc(entry.abyssPillarsBroken)) : 0,
+        apostleCleared: Boolean(entry.apostleCleared),
         inventory: fields.inventory,
         bounties: fields.bounties ?? createInitialBountyState(),
       });
@@ -353,12 +398,17 @@ export function validateAndMigrateAccountSave(raw: unknown): {
         ? raw.activeCharacterId
         : (characters[0]?.id ?? null);
 
+    const epicCodex: string[] = Array.isArray(raw.epicCodex)
+      ? Array.from(new Set(raw.epicCodex.filter((k): k is string => typeof k === 'string')))
+      : [];
+
     return {
       account: {
         version: SAVE_VERSION,
         savedAt: typeof raw.savedAt === 'number' ? raw.savedAt : Date.now(),
         activeCharacterId: activeId,
         sharedStash,
+        epicCodex,
         settings: parseSettings(raw.settings),
         characters,
       },
