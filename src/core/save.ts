@@ -1,12 +1,40 @@
 import { createInitialBountyState, type BountyProgressState } from './bounty.ts';
-import { ensureDualClassInventory, type RpgInventoryState, type StatAllocation } from './rpg.ts';
+import {
+  CLASS_META,
+  createStarterInventory,
+  ensureDualClassInventory,
+  type EquipItem,
+  type RpgInventoryState,
+  type StatAllocation,
+} from './rpg.ts';
 import type { HeroClassId } from './types';
 
-export const SAVE_VERSION = 4;
+export const SAVE_VERSION = 5;
 export const SAVE_PRIMARY_KEY = 'anxizhen_arpg_save_v1';
 export const SAVE_BACKUP_KEY = 'anxizhen_arpg_save_v1_bak';
+export const MAX_CHARACTER_SLOTS = 4;
 
 export type DungeonDifficulty = 'normal' | 'abyss' | 'inferno';
+
+export interface GameSettings {
+  sfxEnabled: boolean;
+  bgmEnabled: boolean;
+  sfxVolume: number; // 0..1
+  bgmVolume: number; // 0..1
+  shakeEnabled: boolean;
+  lowVfx: boolean;
+}
+
+export function createDefaultSettings(): GameSettings {
+  return {
+    sfxEnabled: true,
+    bgmEnabled: true,
+    sfxVolume: 0.75,
+    bgmVolume: 0.45,
+    shakeEnabled: true,
+    lowVfx: false,
+  };
+}
 
 export interface SaveSnapshotV1 {
   version: number;
@@ -29,6 +57,38 @@ export interface SaveSnapshotV1 {
   bounties?: BountyProgressState;
 }
 
+export interface CharacterSaveSlot {
+  id: string;
+  name: string;
+  heroClass: HeroClassId;
+  createdAt: number;
+  lastPlayedAt: number;
+  chapter: number;
+  heroLevel: number;
+  heroExp: number;
+  statPoints: number;
+  alloc: StatAllocation;
+  townGold: number;
+  hpPotions: number;
+  mpPotions: number;
+  weaponPlus: number;
+  wildsCleared: boolean;
+  bossCleared: boolean;
+  chestOpened: boolean;
+  difficulty: DungeonDifficulty;
+  inventory: RpgInventoryState;
+  bounties: BountyProgressState;
+}
+
+export interface AccountSaveV5 {
+  version: number;
+  savedAt: number;
+  activeCharacterId: string | null;
+  sharedStash: EquipItem[];
+  settings: GameSettings;
+  characters: CharacterSaveSlot[];
+}
+
 export interface StorageAdapter {
   getItem(key: string): string | null;
   setItem(key: string, value: string): void;
@@ -41,23 +101,83 @@ export interface LoadSaveResult {
   error?: string;
 }
 
+export interface LoadAccountSaveResult {
+  account: AccountSaveV5 | null;
+  restoredFromBackup: boolean;
+  migratedFromLegacy: boolean;
+  error?: string;
+}
+
 function isPlainObject(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
 }
 
-export function validateAndMigrateSave(raw: unknown): {
-  snapshot: SaveSnapshotV1 | null;
-  error?: string;
-} {
-  if (!isPlainObject(raw)) {
-    return { snapshot: null, error: '存档格式损坏（非 JSON 对象）' };
-  }
-  const v = typeof raw.version === 'number' ? Math.trunc(raw.version) : 1;
-  if (v > SAVE_VERSION) {
-    return { snapshot: null, error: `存档版本 v${v} 高于当前游戏版本 v${SAVE_VERSION}，已拒绝加载` };
-  }
+function parseHeroClass(raw: unknown): HeroClassId {
+  if (raw === 'mage' || raw === 'blade' || raw === 'knight') return raw;
+  return 'knight';
+}
 
-  // Defensive validation of essential numeric/inventory fields
+function parseSettings(raw: unknown): GameSettings {
+  const def = createDefaultSettings();
+  if (!isPlainObject(raw)) return def;
+  const clamp01 = (val: unknown, fb: number) =>
+    typeof val === 'number' && Number.isFinite(val) ? Math.max(0, Math.min(1, val)) : fb;
+  return {
+    sfxEnabled: typeof raw.sfxEnabled === 'boolean' ? raw.sfxEnabled : def.sfxEnabled,
+    bgmEnabled: typeof raw.bgmEnabled === 'boolean' ? raw.bgmEnabled : def.bgmEnabled,
+    sfxVolume: clamp01(raw.sfxVolume, def.sfxVolume),
+    bgmVolume: clamp01(raw.bgmVolume, def.bgmVolume),
+    shakeEnabled: typeof raw.shakeEnabled === 'boolean' ? raw.shakeEnabled : def.shakeEnabled,
+    lowVfx: typeof raw.lowVfx === 'boolean' ? raw.lowVfx : def.lowVfx,
+  };
+}
+
+export function createCharacterSlot(
+  name: string,
+  heroClass: HeroClassId,
+  now: number = Date.now(),
+): CharacterSaveSlot {
+  const cleanName = name.trim().slice(0, 12) || CLASS_META[heroClass].nameZh;
+  const inv = createStarterInventory(heroClass);
+  // Stash is shared at account level; keep per-character stash empty (synced on load)
+  inv.stash = [];
+  return {
+    id: `char_${now}_${Math.floor(Math.random() * 10000)}`,
+    name: cleanName,
+    heroClass,
+    createdAt: now,
+    lastPlayedAt: now,
+    chapter: 0,
+    heroLevel: 1,
+    heroExp: 0,
+    statPoints: 0,
+    alloc: { str: 0, vit: 0, agi: 0 },
+    townGold: 120,
+    hpPotions: 6,
+    mpPotions: 4,
+    weaponPlus: 0,
+    wildsCleared: false,
+    bossCleared: false,
+    chestOpened: false,
+    difficulty: 'normal',
+    inventory: inv,
+    bounties: createInitialBountyState(),
+  };
+}
+
+export function createEmptyAccountSave(now: number = Date.now()): AccountSaveV5 {
+  const starterInv = createStarterInventory('knight');
+  return {
+    version: SAVE_VERSION,
+    savedAt: now,
+    activeCharacterId: null,
+    sharedStash: starterInv.stash,
+    settings: createDefaultSettings(),
+    characters: [],
+  };
+}
+
+function parseSingleCharacterFields(raw: Record<string, unknown>): SaveSnapshotV1 | null {
   if (
     typeof raw.heroLevel !== 'number' ||
     typeof raw.townGold !== 'number' ||
@@ -67,7 +187,7 @@ export function validateAndMigrateSave(raw: unknown): {
     !Array.isArray(raw.inventory.stash) ||
     !isPlainObject(raw.inventory.materials)
   ) {
-    return { snapshot: null, error: '存档缺少必要字段，已跳过损坏数据' };
+    return null;
   }
 
   const rawAlloc = isPlainObject(raw.alloc) ? raw.alloc : {};
@@ -88,9 +208,9 @@ export function validateAndMigrateSave(raw: unknown): {
         }
       : createInitialBountyState();
 
-  const heroClass: HeroClassId = raw.heroClass === 'mage' ? 'mage' : 'knight';
+  const heroClass = parseHeroClass(raw.heroClass);
 
-  const snapshot: SaveSnapshotV1 = {
+  return {
     version: SAVE_VERSION,
     savedAt: typeof raw.savedAt === 'number' ? raw.savedAt : Date.now(),
     chapter: typeof raw.chapter === 'number' ? Math.max(0, Math.trunc(raw.chapter)) : 0,
@@ -114,12 +234,164 @@ export function validateAndMigrateSave(raw: unknown): {
     inventory: ensureDualClassInventory(raw.inventory as unknown as RpgInventoryState, heroClass),
     bounties,
   };
+}
 
-  return { snapshot };
+export function validateAndMigrateSave(raw: unknown): {
+  snapshot: SaveSnapshotV1 | null;
+  error?: string;
+} {
+  if (!isPlainObject(raw)) {
+    return { snapshot: null, error: '存档格式损坏（非 JSON 对象）' };
+  }
+  const v = typeof raw.version === 'number' ? Math.trunc(raw.version) : 1;
+  if (v > SAVE_VERSION) {
+    return { snapshot: null, error: `存档版本 v${v} 高于当前游戏版本 v${SAVE_VERSION}，已拒绝加载` };
+  }
+  const parsed = parseSingleCharacterFields(raw);
+  if (!parsed) {
+    return { snapshot: null, error: '存档缺少必要字段，已跳过损坏数据' };
+  }
+  return { snapshot: parsed };
+}
+
+export function validateAndMigrateAccountSave(raw: unknown): {
+  account: AccountSaveV5 | null;
+  migratedFromLegacy: boolean;
+  error?: string;
+} {
+  if (!isPlainObject(raw)) {
+    return { account: null, migratedFromLegacy: false, error: '存档格式损坏（非 JSON 对象）' };
+  }
+  const v = typeof raw.version === 'number' ? Math.trunc(raw.version) : 1;
+  if (v > SAVE_VERSION) {
+    return {
+      account: null,
+      migratedFromLegacy: false,
+      error: `存档版本 v${v} 高于当前游戏版本 v${SAVE_VERSION}，已拒绝加载`,
+    };
+  }
+
+  // v5 multi-character account save
+  if (Array.isArray(raw.characters)) {
+    const characters: CharacterSaveSlot[] = [];
+    for (const entry of raw.characters.slice(0, MAX_CHARACTER_SLOTS)) {
+      if (!isPlainObject(entry)) continue;
+      const fields = parseSingleCharacterFields(entry);
+      if (!fields) continue;
+      const cls = fields.heroClass ?? 'knight';
+      const now = Date.now();
+      characters.push({
+        id: typeof entry.id === 'string' && entry.id.trim() ? entry.id : `char_${now}_${characters.length}`,
+        name:
+          typeof entry.name === 'string' && entry.name.trim()
+            ? entry.name.trim().slice(0, 12)
+            : CLASS_META[cls].nameZh,
+        heroClass: cls,
+        createdAt: typeof entry.createdAt === 'number' ? entry.createdAt : fields.savedAt,
+        lastPlayedAt: typeof entry.lastPlayedAt === 'number' ? entry.lastPlayedAt : fields.savedAt,
+        chapter: fields.chapter,
+        heroLevel: fields.heroLevel,
+        heroExp: fields.heroExp,
+        statPoints: fields.statPoints,
+        alloc: fields.alloc,
+        townGold: fields.townGold,
+        hpPotions: fields.hpPotions,
+        mpPotions: fields.mpPotions,
+        weaponPlus: fields.weaponPlus,
+        wildsCleared: fields.wildsCleared,
+        bossCleared: fields.bossCleared,
+        chestOpened: fields.chestOpened,
+        difficulty: fields.difficulty,
+        inventory: fields.inventory,
+        bounties: fields.bounties ?? createInitialBountyState(),
+      });
+    }
+
+    const sharedStash: EquipItem[] = Array.isArray(raw.sharedStash)
+      ? (raw.sharedStash as EquipItem[]).slice(0, 64)
+      : [];
+    for (const it of sharedStash) {
+      if (it && it.heroClass !== 'knight' && it.heroClass !== 'mage' && it.heroClass !== 'blade') {
+        it.heroClass = 'knight';
+      }
+    }
+
+    const activeId =
+      typeof raw.activeCharacterId === 'string' && characters.some((c) => c.id === raw.activeCharacterId)
+        ? raw.activeCharacterId
+        : (characters[0]?.id ?? null);
+
+    return {
+      account: {
+        version: SAVE_VERSION,
+        savedAt: typeof raw.savedAt === 'number' ? raw.savedAt : Date.now(),
+        activeCharacterId: activeId,
+        sharedStash,
+        settings: parseSettings(raw.settings),
+        characters,
+      },
+      migratedFromLegacy: false,
+    };
+  }
+
+  // Legacy v1..v4 single-character snapshot -> migrate cleanly into Slot 1 + sharedStash!
+  const legacy = parseSingleCharacterFields(raw);
+  if (!legacy) {
+    return { account: null, migratedFromLegacy: false, error: '存档缺少必要字段，已跳过损坏数据' };
+  }
+  const cls = legacy.heroClass ?? 'knight';
+  const sharedStash = [...legacy.inventory.stash].slice(0, 64);
+  legacy.inventory.stash = [];
+
+  const migratedChar: CharacterSaveSlot = {
+    id: 'char_migrated_1',
+    name: CLASS_META[cls].nameZh,
+    heroClass: cls,
+    createdAt: legacy.savedAt,
+    lastPlayedAt: legacy.savedAt,
+    chapter: legacy.chapter,
+    heroLevel: legacy.heroLevel,
+    heroExp: legacy.heroExp,
+    statPoints: legacy.statPoints,
+    alloc: legacy.alloc,
+    townGold: legacy.townGold,
+    hpPotions: legacy.hpPotions,
+    mpPotions: legacy.mpPotions,
+    weaponPlus: legacy.weaponPlus,
+    wildsCleared: legacy.wildsCleared,
+    bossCleared: legacy.bossCleared,
+    chestOpened: legacy.chestOpened,
+    difficulty: legacy.difficulty,
+    inventory: legacy.inventory,
+    bounties: legacy.bounties ?? createInitialBountyState(),
+  };
+
+  return {
+    account: {
+      version: SAVE_VERSION,
+      savedAt: legacy.savedAt,
+      activeCharacterId: migratedChar.id,
+      sharedStash,
+      settings: createDefaultSettings(),
+      characters: [migratedChar],
+    },
+    migratedFromLegacy: true,
+  };
+}
+
+export function deleteCharacterFromAccount(account: AccountSaveV5, characterId: string): boolean {
+  const idx = account.characters.findIndex((c) => c.id === characterId);
+  if (idx < 0) return false;
+  account.characters.splice(idx, 1);
+  if (account.activeCharacterId === characterId) {
+    account.activeCharacterId = account.characters[0]?.id ?? null;
+  }
+  // sharedStash is intentionally preserved so other/future characters inherit stored gear!
+  return true;
 }
 
 /**
- * Atomic-style dual-slot save: preserve last good primary in backup key before updating primary.
+ * Atomic-style dual-slot save for legacy SaveSnapshotV1 (kept for backward compatibility).
  */
 export function writeSaveAtomic(storage: StorageAdapter, snapshot: SaveSnapshotV1): boolean {
   try {
@@ -133,11 +405,37 @@ export function writeSaveAtomic(storage: StorageAdapter, snapshot: SaveSnapshotV
     if (prev) {
       try {
         const parsedPrev = JSON.parse(prev);
-        if (validateAndMigrateSave(parsedPrev).snapshot) {
+        if (validateAndMigrateSave(parsedPrev).snapshot || validateAndMigrateAccountSave(parsedPrev).account) {
           storage.setItem(SAVE_BACKUP_KEY, prev);
         }
       } catch {
         // Ignore corrupted previous primary; do not overwrite good backup
+      }
+    }
+    storage.setItem(SAVE_PRIMARY_KEY, serialized);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function writeAccountSaveAtomic(storage: StorageAdapter, account: AccountSaveV5): boolean {
+  try {
+    const payload: AccountSaveV5 = {
+      ...account,
+      version: SAVE_VERSION,
+      savedAt: Date.now(),
+    };
+    const serialized = JSON.stringify(payload);
+    const prev = storage.getItem(SAVE_PRIMARY_KEY);
+    if (prev) {
+      try {
+        const parsedPrev = JSON.parse(prev);
+        if (validateAndMigrateAccountSave(parsedPrev).account) {
+          storage.setItem(SAVE_BACKUP_KEY, prev);
+        }
+      } catch {
+        // Preserve known-good backup
       }
     }
     storage.setItem(SAVE_PRIMARY_KEY, serialized);
@@ -163,7 +461,6 @@ export function loadSaveDefensive(storage: StorageAdapter): LoadSaveResult {
   if (primary.snapshot) {
     return { snapshot: primary.snapshot, restoredFromBackup: false };
   }
-  // If primary failed specifically because of a newer version, refuse without silent downgrade
   if (primary.error && primary.error.includes('高于当前游戏版本')) {
     return { snapshot: null, restoredFromBackup: false, error: primary.error };
   }
@@ -175,12 +472,60 @@ export function loadSaveDefensive(storage: StorageAdapter): LoadSaveResult {
   return { snapshot: null, restoredFromBackup: false, error: primary.error ?? backup.error };
 }
 
+export function loadAccountSaveDefensive(storage: StorageAdapter): LoadAccountSaveResult {
+  const tryParse = (
+    key: string,
+  ): { account: AccountSaveV5 | null; migratedFromLegacy: boolean; error?: string } => {
+    const text = storage.getItem(key);
+    if (!text) return { account: null, migratedFromLegacy: false };
+    try {
+      const parsed = JSON.parse(text);
+      return validateAndMigrateAccountSave(parsed);
+    } catch {
+      return { account: null, migratedFromLegacy: false, error: 'JSON 解析失败' };
+    }
+  };
+
+  const primary = tryParse(SAVE_PRIMARY_KEY);
+  if (primary.account) {
+    return {
+      account: primary.account,
+      restoredFromBackup: false,
+      migratedFromLegacy: primary.migratedFromLegacy,
+    };
+  }
+  if (primary.error && primary.error.includes('高于当前游戏版本')) {
+    return {
+      account: null,
+      restoredFromBackup: false,
+      migratedFromLegacy: false,
+      error: primary.error,
+    };
+  }
+
+  const backup = tryParse(SAVE_BACKUP_KEY);
+  if (backup.account) {
+    return {
+      account: backup.account,
+      restoredFromBackup: true,
+      migratedFromLegacy: backup.migratedFromLegacy,
+      error: primary.error,
+    };
+  }
+  return {
+    account: null,
+    restoredFromBackup: false,
+    migratedFromLegacy: false,
+    error: primary.error ?? backup.error,
+  };
+}
+
 export function clearSavedGame(storage: StorageAdapter): void {
   try {
     storage.removeItem(SAVE_PRIMARY_KEY);
     storage.removeItem(SAVE_BACKUP_KEY);
   } catch {
-    // ignore storage errors
+    // ignore
   }
 }
 
@@ -190,7 +535,7 @@ export function getBrowserStorage(): StorageAdapter | null {
       return window.localStorage;
     }
   } catch {
-    return null;
+    // ignore
   }
   return null;
 }

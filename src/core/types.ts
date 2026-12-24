@@ -1,5 +1,5 @@
 export type FeedbackTier = 'small' | 'medium' | 'large';
-export type HeroClassId = 'knight' | 'mage';
+export type HeroClassId = 'knight' | 'mage' | 'blade';
 
 export type SkillId =
   | 'atk1'
@@ -195,7 +195,7 @@ export interface ProjectileState {
   maxLife: number;
   piercing: boolean;
   hitIds: number[];
-  style: 'dark_wave' | 'shadow_arrow' | 'arcane_bolt' | 'lightning_chain' | 'star_beam';
+  style: 'dark_wave' | 'shadow_arrow' | 'arcane_bolt' | 'lightning_chain' | 'star_beam' | 'crimson_wave';
 }
 
 export interface DropState {

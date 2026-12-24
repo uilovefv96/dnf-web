@@ -28,11 +28,8 @@ import {
   type StatAllocation,
 } from '../../core/rpg';
 import {
-  clearSavedGame,
-  getBrowserStorage,
-  loadSaveDefensive,
-  SAVE_VERSION,
-  writeSaveAtomic,
+  type CharacterSaveSlot,
+  type GameSettings,
 } from '../../core/save';
 import {
   computeGrade,
@@ -45,8 +42,12 @@ import {
 import type { EnemyState, HeroClassId, InputSnapshot, SimEvent } from '../../core/types';
 import storyJson from '../../data/story.json';
 import { arcadeSound } from '../audio';
+import { charSelectOverlay } from '../charSelectOverlay';
 import { hudOverlay, type MinimapDot } from '../hudOverlay';
 import { rpgPanels } from '../rpgPanels';
+import { ensureDungeonAssetsLoaded } from '../systems/AssetLoader';
+import { AccountSaveManager } from '../systems/SaveManager';
+import { CombatVfxPools } from '../systems/VfxPools';
 
 export const VIEW_W = 1280;
 export const VIEW_H = 720;
@@ -232,13 +233,6 @@ interface Dove {
   alt: number;
 }
 
-interface Afterimage {
-  sprite: Phaser.GameObjects.Image;
-  life: number;
-  maxLife: number;
-  startAlpha: number;
-}
-
 interface HitFlare {
   x: number;
   y: number;
@@ -263,6 +257,7 @@ interface FloorLoot {
 
 const WALK_FRAMES = ['hero_walk_0', 'hero_walk_1', 'hero_walk_2', 'hero_walk_3'] as const;
 const MAGE_WALK_FRAMES = ['mage_walk_0', 'mage_walk_1', 'mage_walk_2', 'mage_walk_3'] as const;
+const BLADE_WALK_FRAMES = ['blade_walk_0', 'blade_idle', 'blade_walk_0', 'blade_idle'] as const;
 
 // Map simulation logical coords onto expansive 1920x1080 world space!
 function simXToScreen(sx: number): number {
@@ -297,6 +292,12 @@ export default class PlayScene extends Phaser.Scene {
   public bossCleared = false;
   public chestOpened = false;
 
+  private saveManager!: AccountSaveManager;
+  private vfxPools!: CombatVfxPools;
+  private activeCharacterId: string | null = null;
+  private lowVfx = false;
+  private loadingDungeon = false;
+
   public inventory!: RpgInventoryState;
   public bounties!: BountyProgressState;
   public run!: WorldRunState;
@@ -318,7 +319,6 @@ export default class PlayScene extends Phaser.Scene {
   private lastFootstepIdx = -1;
   private dustPuffs: DustPuff[] = [];
   private doves: Dove[] = [];
-  private afterimages: Afterimage[] = [];
   private hitFlares: HitFlare[] = [];
   private afterimageAcc = 0;
   private enemyWasSwinging = new Map<number, boolean>();
@@ -378,32 +378,17 @@ export default class PlayScene extends Phaser.Scene {
     this.mode = 'title';
     this.applyFreshProgressState();
 
-    // Auto-load persisted progress from versioned dual-slot localStorage!
-    const storage = getBrowserStorage();
-    if (storage) {
-      const loaded = loadSaveDefensive(storage);
-      if (loaded.snapshot) {
-        const s = loaded.snapshot;
-        this.chapter = s.chapter;
-        this.heroLevel = s.heroLevel;
-        this.heroExp = s.heroExp;
-        this.statPoints = s.statPoints;
-        this.alloc = { ...s.alloc };
-        this.townGold = s.townGold;
-        this.hpPotions = s.hpPotions;
-        this.mpPotions = s.mpPotions;
-        this.weaponPlus = s.weaponPlus;
-        this.wildsCleared = s.wildsCleared;
-        this.bossCleared = s.bossCleared;
-        this.chestOpened = s.chestOpened;
-        this.difficulty = s.difficulty;
-        this.heroClass = s.heroClass ?? 'knight';
-        this.inventory = s.inventory;
-        this.bounties = s.bounties ?? createInitialBountyState();
-        this.hasSave = true;
-        this.restoredFromBackup = loaded.restoredFromBackup;
-      }
+    // Load v5 multi-character account save (auto-migrating v1..v4 saves into Slot 1 + sharedStash!)
+    this.saveManager = new AccountSaveManager();
+    this.restoredFromBackup = this.saveManager.restoredFromBackup;
+    const activeChar = this.saveManager.getActiveCharacter();
+    if (activeChar) {
+      this.applyCharacterSlot(activeChar);
+      this.hasSave = true;
     }
+    const settings = this.saveManager.account.settings;
+    this.lowVfx = settings.lowVfx;
+    arcadeSound.applySettings(settings);
 
     this.townX = 950;
     this.townY = 768;
@@ -459,44 +444,67 @@ export default class PlayScene extends Phaser.Scene {
     this.restoredFromBackup = false;
   }
 
+  private applyCharacterSlot(slot: CharacterSaveSlot): void {
+    this.activeCharacterId = slot.id;
+    this.chapter = slot.chapter;
+    this.heroLevel = slot.heroLevel;
+    this.heroExp = slot.heroExp;
+    this.statPoints = slot.statPoints;
+    this.alloc = { ...slot.alloc };
+    this.townGold = slot.townGold;
+    this.hpPotions = slot.hpPotions;
+    this.mpPotions = slot.mpPotions;
+    this.weaponPlus = slot.weaponPlus;
+    this.wildsCleared = slot.wildsCleared;
+    this.bossCleared = slot.bossCleared;
+    this.chestOpened = slot.chestOpened;
+    this.difficulty = slot.difficulty;
+    this.heroClass = slot.heroClass;
+    // Share the 64-slot account stash across all characters!
+    slot.inventory.stash = this.saveManager.account.sharedStash;
+    this.inventory = slot.inventory;
+    syncActiveClassEquipment(this.inventory, this.heroClass);
+    this.bounties = slot.bounties ?? createInitialBountyState();
+  }
+
   public persistProgress(): void {
-    const storage = getBrowserStorage();
-    if (!storage) return;
-    const ok = writeSaveAtomic(storage, {
-      version: SAVE_VERSION,
-      savedAt: Date.now(),
-      chapter: this.chapter,
-      heroLevel: this.heroLevel,
-      heroExp: this.heroExp,
-      statPoints: this.statPoints,
-      alloc: { ...this.alloc },
-      townGold: this.townGold,
-      hpPotions: this.hpPotions,
-      mpPotions: this.mpPotions,
-      weaponPlus: this.weaponPlus,
-      wildsCleared: this.wildsCleared,
-      bossCleared: this.bossCleared,
-      chestOpened: this.chestOpened,
-      difficulty: this.difficulty,
-      heroClass: this.heroClass,
-      inventory: this.inventory,
-      bounties: this.bounties,
-    });
-    if (ok) this.hasSave = true;
+    if (!this.saveManager) return;
+    if (this.activeCharacterId) {
+      const slot = this.saveManager.account.characters.find((c) => c.id === this.activeCharacterId);
+      if (slot) {
+        slot.lastPlayedAt = Date.now();
+        slot.chapter = this.chapter;
+        slot.heroLevel = this.heroLevel;
+        slot.heroExp = this.heroExp;
+        slot.statPoints = this.statPoints;
+        slot.alloc = { ...this.alloc };
+        slot.townGold = this.townGold;
+        slot.hpPotions = this.hpPotions;
+        slot.mpPotions = this.mpPotions;
+        slot.weaponPlus = this.weaponPlus;
+        slot.wildsCleared = this.wildsCleared;
+        slot.bossCleared = this.bossCleared;
+        slot.chestOpened = this.chestOpened;
+        slot.difficulty = this.difficulty;
+        slot.heroClass = this.heroClass;
+        this.saveManager.account.sharedStash = this.inventory.stash;
+        slot.inventory = { ...this.inventory, stash: [] };
+        slot.bounties = this.bounties;
+      }
+    }
+    if (this.saveManager.persist()) {
+      this.hasSave = this.saveManager.account.characters.length > 0;
+    }
   }
 
   public resetSavedProgress(): void {
-    const storage = getBrowserStorage();
-    if (storage) clearSavedGame(storage);
+    this.saveManager.resetAll();
+    this.activeCharacterId = null;
     this.applyFreshProgressState();
     this.syncPlayerStatsToRun(true);
-    this.enterTown(true);
-    hudOverlay.showBanner('已清除旧存档，开启全新安息镇冒险！');
-    this.time.delayedCall(320, () => {
-      if (this.mode === 'town' && this.chapter === 0 && !this.isModalBlocking()) {
-        this.openAlchemistDialogue();
-      }
-    });
+    arcadeSound.setBgmMode('none');
+    charSelectOverlay.open(true);
+    hudOverlay.showBanner('已清除旧存档，请创建新角色开启冒险！');
   }
 
   public setHeroClass(cls: HeroClassId): void {
@@ -505,7 +513,7 @@ export default class PlayScene extends Phaser.Scene {
     syncActiveClassEquipment(this.inventory, cls);
     this.syncPlayerStatsToRun(true);
     if (this.heroSprite) {
-      this.heroSprite.setTexture(cls === 'mage' ? 'mage_idle' : 'hero_idle');
+      this.heroSprite.setTexture(cls === 'mage' ? 'mage_idle' : cls === 'blade' ? 'blade_idle' : 'hero_idle');
     }
     this.persistProgress();
     const meta = CLASS_META[cls];
@@ -545,11 +553,36 @@ export default class PlayScene extends Phaser.Scene {
   }
 
   private isModalBlocking(): boolean {
-    return hudOverlay.dialogueOpen || rpgPanels.activeModal !== 'none';
+    return (
+      hudOverlay.dialogueOpen ||
+      rpgPanels.activeModal !== 'none' ||
+      charSelectOverlay.isOpen ||
+      charSelectOverlay.settingsOpen ||
+      this.loadingDungeon
+    );
+  }
+
+  private applyGameSettings(s: GameSettings): void {
+    this.lowVfx = s.lowVfx;
+    this.feel.options.shakeStrength = s.shakeEnabled ? 0.85 : 0;
+    this.feel.options.muted = !s.sfxEnabled;
+    arcadeSound.applySettings(s);
+    this.pushHud();
+  }
+
+  public openCharacterHall(): void {
+    this.persistProgress();
+    hudOverlay.closeDialogue();
+    rpgPanels.close();
+    arcadeSound.setBgmMode('none');
+    charSelectOverlay.open(true);
   }
 
   create(): void {
     this.cameras.main.setBounds(0, 0, WORLD_W, WORLD_H);
+    this.vfxPools = new CombatVfxPools(this);
+    this.feel.options.shakeStrength = this.saveManager.account.settings.shakeEnabled ? 0.85 : 0;
+    this.feel.options.muted = !this.saveManager.account.settings.sfxEnabled;
 
     this.bgImage = this.add.image(WORLD_W / 2, WORLD_H / 2, 'bg_town').setDepth(-100);
     this.groundFx = this.add.graphics().setDepth(-10);
@@ -680,14 +713,17 @@ export default class PlayScene extends Phaser.Scene {
       onStartOrContinue: () => this.handlePrimaryOverlayAction(),
       onResetSave: () => this.resetSavedProgress(),
       onReturnTown: () => this.enterTown(true),
+      onOpenCharHall: () => this.openCharacterHall(),
+      onOpenSettings: () => charSelectOverlay.openSettings(),
       onToggleShake: () => {
-        this.feel.options.shakeStrength = this.feel.options.shakeStrength > 0 ? 0 : 0.85;
-        this.pushHud();
+        const next = this.feel.options.shakeStrength <= 0;
+        const updated = this.saveManager.updateSettings({ shakeEnabled: next });
+        this.applyGameSettings(updated);
       },
       onToggleMute: () => {
-        arcadeSound.muted = !arcadeSound.muted;
-        this.feel.options.muted = arcadeSound.muted;
-        this.pushHud();
+        const nextSfx = arcadeSound.muted;
+        const updated = this.saveManager.updateSettings({ sfxEnabled: nextSfx });
+        this.applyGameSettings(updated);
       },
       onTriggerSkill: (slot) => {
         if (this.mode !== 'dungeon' || this.isModalBlocking()) return;
@@ -703,6 +739,49 @@ export default class PlayScene extends Phaser.Scene {
         rpgPanels.toggle(panel);
       },
       onSelectClass: (cls) => this.setHeroClass(cls),
+    });
+
+    charSelectOverlay.bind({
+      getAccount: () => this.saveManager.account,
+      onEnterCharacter: (charId) => {
+        arcadeSound.unlock();
+        const slot = this.saveManager.selectCharacter(charId);
+        if (!slot) return;
+        this.applyCharacterSlot(slot);
+        charSelectOverlay.close();
+        this.enterTown(true);
+        hudOverlay.showBanner(
+          `欢迎回到安息镇，【${slot.name}】（${CLASS_META[slot.heroClass].nameZh} Lv.${slot.heroLevel}）！`,
+        );
+      },
+      onCreateCharacter: (name, heroClass) => {
+        arcadeSound.unlock();
+        const res = this.saveManager.createCharacter(name, heroClass);
+        if (!res.ok || !res.character) {
+          hudOverlay.showBanner(res.error ?? '创建角色失败');
+          return;
+        }
+        this.applyCharacterSlot(res.character);
+        charSelectOverlay.close();
+        this.enterTown(true);
+        hudOverlay.showBanner(`✦ 角色【${res.character.name}】创建成功！踏入安息镇开启冒险！`);
+        this.time.delayedCall(340, () => {
+          if (this.mode === 'town' && this.chapter === 0 && !this.isModalBlocking()) {
+            this.openAlchemistDialogue();
+          }
+        });
+      },
+      onDeleteCharacter: (charId) => {
+        this.saveManager.deleteCharacter(charId);
+        if (this.activeCharacterId === charId) {
+          this.activeCharacterId = null;
+        }
+        hudOverlay.showBanner('已删除角色（账号共享储藏箱已安全保留）');
+      },
+      onUpdateSettings: (patch) => {
+        const updated = this.saveManager.updateSettings(patch);
+        this.applyGameSettings(updated);
+      },
     });
 
     rpgPanels.bind({
@@ -875,19 +954,12 @@ export default class PlayScene extends Phaser.Scene {
   public handlePrimaryOverlayAction(): void {
     arcadeSound.unlock();
     if (this.mode === 'title') {
-      const resumed = this.hasSave;
-      this.enterTown(false);
-      if (this.restoredFromBackup) {
+      // Open DNF-style Character Selection & Creation Hall!
+      charSelectOverlay.open(true);
+      if (this.saveManager.migratedFromLegacy) {
+        hudOverlay.showBanner('✦ 已将旧版存档自动迁移为 1 号角色，原有储藏箱已升级为账号共享！');
+      } else if (this.restoredFromBackup) {
         hudOverlay.showBanner('主存档异常，已自动从安全备份恢复冒险进度！');
-      } else if (resumed) {
-        hudOverlay.showBanner(`欢迎回到安息镇！已读取 Lv.${this.heroLevel} 存档`);
-      } else {
-        hudOverlay.showBanner('安息镇 · 阳光与紫藤的边境之城（按 I 查看双职业独立装备栏！）');
-        this.time.delayedCall(320, () => {
-          if (this.mode === 'town' && this.chapter === 0 && !this.isModalBlocking()) {
-            this.openAlchemistDialogue();
-          }
-        });
       }
       return;
     }
@@ -902,6 +974,7 @@ export default class PlayScene extends Phaser.Scene {
     this.vacuumFloorLoots();
     this.clearFloorLoots();
     this.mode = 'town';
+    arcadeSound.setBgmMode('town');
     this.bgImage.setTexture('bg_town');
     this.clearEnemySprites();
     this.buildTownProps();
@@ -933,12 +1006,30 @@ export default class PlayScene extends Phaser.Scene {
     kind: 'wilds' | 'crypt' | 'volcano' | 'trials',
     diff: DungeonDifficulty = this.difficulty,
   ): void {
+    if (this.loadingDungeon) return;
     hudOverlay.closeDialogue();
     rpgPanels.close();
+    this.loadingDungeon = true;
+    void ensureDungeonAssetsLoaded(this, kind).then((res) => {
+      this.loadingDungeon = false;
+      if (!res.ok) {
+        hudOverlay.showBanner(`⚠ ${res.error ?? '秘境资源加载失败'}，已返回安息镇`);
+        this.enterTown(false);
+        return;
+      }
+      this.startDungeonAfterLoad(kind, diff);
+    });
+  }
+
+  private startDungeonAfterLoad(
+    kind: 'wilds' | 'crypt' | 'volcano' | 'trials',
+    diff: DungeonDifficulty,
+  ): void {
     this.clearFloorLoots();
     this.dungeonKind = kind;
     this.difficulty = diff;
     this.mode = 'dungeon';
+    arcadeSound.setBgmMode(kind === 'wilds' ? 'dungeon' : 'boss');
     this.clearTownProps();
     this.clearEnemySprites();
     this.slashes = [];
@@ -1013,7 +1104,7 @@ export default class PlayScene extends Phaser.Scene {
     };
     const portrait =
       kind === 'wilds' ? CLASS_META[this.heroClass].portraitSrc : './assets/portraits/alchemist_portrait.png';
-    const curPow = computeHeroStats(this.inventory, this.weaponPlus, this.alloc).combatPower;
+    const curPow = computeHeroStats(this.inventory, this.weaponPlus, this.alloc, this.heroClass).combatPower;
     hudOverlay.openDialogue({
       speaker: titles[kind],
       portraitSrc: portrait,
@@ -1303,7 +1394,7 @@ export default class PlayScene extends Phaser.Scene {
   private renderHeroAura(cx: number, cy: number): void {
     const a = this.auraLayer;
     a.clear();
-    const stats = computeHeroStats(this.inventory, this.weaponPlus, this.alloc);
+    const stats = computeHeroStats(this.inventory, this.weaponPlus, this.alloc, this.heroClass);
     if (stats.auraTier === 0) return;
 
     const t = this.animClock;
@@ -1480,8 +1571,14 @@ export default class PlayScene extends Phaser.Scene {
       g.strokeEllipse(this.townMoveTarget.x, this.townMoveTarget.y, 44 * rp, 15 * rp);
     }
 
-    const walkFrames = this.heroClass === 'mage' ? MAGE_WALK_FRAMES : WALK_FRAMES;
-    let texKey = this.heroClass === 'mage' ? 'mage_idle' : 'hero_idle';
+    const walkFrames =
+      this.heroClass === 'mage'
+        ? MAGE_WALK_FRAMES
+        : this.heroClass === 'blade'
+          ? BLADE_WALK_FRAMES
+          : WALK_FRAMES;
+    let texKey =
+      this.heroClass === 'mage' ? 'mage_idle' : this.heroClass === 'blade' ? 'blade_idle' : 'hero_idle';
     let strideTilt = 0;
     let shadowPulse = 1;
     let breathScaleY = 1 + Math.sin(this.animClock * 2.8) * 0.012;
@@ -1774,43 +1871,23 @@ export default class PlayScene extends Phaser.Scene {
     scaleY: number,
     tint: number,
     depth: number,
-    startAlpha = 0.52,
+    _startAlpha = 0.52,
     maxLife = 0.22,
   ): void {
-    const img = this.add
-      .image(Math.round(x), Math.round(y), tex)
-      .setOrigin(0.5, 0.94)
-      .setFlipX(flipX)
-      .setScale(scaleX, scaleY)
-      .setTint(tint)
-      .setAlpha(startAlpha)
-      .setDepth(depth);
-    this.afterimages.push({ sprite: img, life: 0, maxLife, startAlpha });
+    if (this.lowVfx) return;
+    this.vfxPools?.spawnAfterimage(tex, Math.round(x), Math.round(y), scaleX, scaleY, flipX, tint, depth, maxLife);
   }
 
   private updateAfterimages(dt: number): void {
-    const next: Afterimage[] = [];
-    for (const af of this.afterimages) {
-      af.life += dt;
-      if (af.life >= af.maxLife) {
-        af.sprite.destroy();
-        continue;
-      }
-      const ratio = 1 - af.life / af.maxLife;
-      af.sprite.setAlpha(af.startAlpha * ratio * ratio);
-      next.push(af);
-    }
-    this.afterimages = next;
+    this.vfxPools?.update(dt);
   }
 
   private clearAfterimages(): void {
-    for (const af of this.afterimages) af.sprite.destroy();
-    this.afterimages = [];
+    this.vfxPools?.clearActive();
   }
 
   private clearFloatTexts(): void {
-    for (const ft of this.floatTexts) ft.obj.destroy();
-    this.floatTexts = [];
+    this.vfxPools?.clearActive();
   }
 
   private handleDungeonEvents(events: SimEvent[]): void {
@@ -2106,12 +2183,13 @@ export default class PlayScene extends Phaser.Scene {
     // Render & auto-magnet pickup real glowing sky-beam Equipment & Material drops!
     this.updateAndRenderFloorLoots(dt, px, py, g);
 
-    // Hero HD Hand-Painted Sprite with real Dual-Class support (Knight / Starlight Mage)!
+    // Hero HD Hand-Painted Sprite with real Tri-Class support (Knight / Starlight Mage / Imperial Blade)!
     const attacking = p.state === 'attack';
     const running = p.state === 'run' && p.z <= 1;
     const isMage = this.heroClass === 'mage';
-    const walkFrames = isMage ? MAGE_WALK_FRAMES : WALK_FRAMES;
-    let heroTex = isMage ? 'mage_idle' : 'hero_idle';
+    const isBlade = this.heroClass === 'blade';
+    const walkFrames = isMage ? MAGE_WALK_FRAMES : isBlade ? BLADE_WALK_FRAMES : WALK_FRAMES;
+    let heroTex = isMage ? 'mage_idle' : isBlade ? 'blade_idle' : 'hero_idle';
     let heroTilt = 0;
     let heroScaleX = HERO_DUNGEON_SCALE;
     let heroScaleY = HERO_DUNGEON_SCALE;
@@ -2121,6 +2199,9 @@ export default class PlayScene extends Phaser.Scene {
       if (isMage) {
         heroTex = 'mage_cast';
         heroScaleX = HERO_DUNGEON_SCALE * 1.05;
+      } else if (isBlade) {
+        heroTex = 'blade_attack';
+        heroScaleX = HERO_DUNGEON_SCALE * (sk === 'dark_tempest' || sk === 'draw_sword' ? 1.1 : 1.04);
       } else if (sk === 'wave_sword') {
         heroTex = 'hero_guard';
       } else if (sk === 'atk2' || sk === 'upper' || sk === 'air_slash') {
@@ -2362,7 +2443,19 @@ export default class PlayScene extends Phaser.Scene {
       const x = simXToScreen(pr.x);
       const y = simYToScreen(pr.y) - simZToScreen(pr.z);
       const dir = pr.vx >= 0 ? 1 : -1;
-      if (pr.style === 'dark_wave') {
+      if (pr.style === 'crimson_wave') {
+        // Imperial Female Swordsman J: Radiant Rose-Crimson & Imperial Gold Crescent Wave!
+        v.fillStyle(0xf43f5e, 0.28);
+        v.fillEllipse(x - dir * 16, y, 88, 96);
+        v.lineStyle(10, 0xfb7185, 0.92);
+        v.beginPath();
+        v.arc(x - dir * 18, y, 48, dir > 0 ? -1.2 : Math.PI - 1.2, dir > 0 ? 1.2 : Math.PI + 1.2, false);
+        v.strokePath();
+        v.lineStyle(4.5, 0xfef08a, 0.98);
+        v.beginPath();
+        v.arc(x - dir * 14, y, 44, dir > 0 ? -1.05 : Math.PI - 1.05, dir > 0 ? 1.05 : Math.PI + 1.05, false);
+        v.strokePath();
+      } else if (pr.style === 'dark_wave') {
         v.fillStyle(0x38bdf8, 0.3);
         v.fillEllipse(x - dir * 14, y, 76, 86);
         v.lineStyle(8, 0x67e8f9, 0.95);
@@ -3004,6 +3097,7 @@ export default class PlayScene extends Phaser.Scene {
   private renderAmbientPetals(dt: number): void {
     const g = this.petalLayer;
     g.clear();
+    if (this.lowVfx) return;
     const isFiery = this.mode === 'dungeon' && (this.dungeonKind === 'trials' || this.dungeonKind === 'volcano');
     const isCrypt = this.mode === 'dungeon' && this.dungeonKind === 'crypt';
     for (const pt of this.petals) {
@@ -3019,22 +3113,12 @@ export default class PlayScene extends Phaser.Scene {
   }
 
   private spawnFloatText(x: number, y: number, text: string, color: string, large: boolean): void {
-    const obj = this.add
-      .text(Math.round(x), Math.round(y), text, {
-        fontFamily: '"PingFang SC", "Microsoft YaHei", sans-serif',
-        fontSize: large ? '22px' : '17px',
-        fontStyle: 'bold',
-        color,
-        stroke: '#12080d',
-        strokeThickness: 5,
-      })
-      .setOrigin(0.5)
-      .setDepth(960);
-    this.floatTexts.push({ obj, vy: large ? -76 : -54, life: 0, maxLife: large ? 0.9 : 0.62 });
+    this.vfxPools?.spawnFloatText(Math.round(x), Math.round(y), text, color, large ? 22 : 17, 960, large ? 0.9 : 0.62);
   }
 
   private spawnSparks(x: number, y: number, color: number, count: number): void {
-    for (let i = 0; i < count; i++) {
+    const actualCount = this.lowVfx ? Math.max(2, Math.floor(count / 3)) : count;
+    for (let i = 0; i < actualCount; i++) {
       const ang = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.5;
       const spd = 90 + Math.random() * 210;
       this.sparks.push({
@@ -3053,7 +3137,7 @@ export default class PlayScene extends Phaser.Scene {
   private pushHud(): void {
     const ch = CHAPTERS[Math.min(this.chapter, CHAPTERS.length - 1)];
     const p = this.run.player;
-    const stats = computeHeroStats(this.inventory, this.weaponPlus, this.alloc);
+    const stats = computeHeroStats(this.inventory, this.weaponPlus, this.alloc, this.heroClass);
     const expNeed = expForNextLevel(this.heroLevel);
     const expPct = Math.min(99, Math.floor((this.heroExp / Math.max(1, expNeed)) * 100));
     const dMeta = DIFFICULTY_META[this.difficulty];

@@ -120,6 +120,7 @@ export interface EquipItem {
   baseMp: number;
   critBonus: number; // percentage points, e.g. 6 = +6%
   affixText: string;
+  locked?: boolean;
 }
 
 export type EquippedSlots = Record<EquipSlot, EquipItem | null>;
@@ -210,6 +211,23 @@ export const CLASS_META: Record<HeroClassId, ClassMeta> = {
       upper: '升空星爆',
     },
   },
+  blade: {
+    id: 'blade',
+    nameZh: '圣银女剑士',
+    shortZh: '❖剑皇',
+    titleZh: '巨剑御姐 · 暴击连舞',
+    portraitSrc: './assets/portraits/blade_portrait.png',
+    idleSpriteSrc: './assets/sprites/blade_idle.png',
+    skillIcons: ['icon_blade_1', 'icon_blade_2', 'icon_blade_3', 'icon_blade_4'],
+    skills: {
+      s1: 'H 瞬影疾风斩',
+      s2: 'J 绯月弧光斩',
+      s3: 'K 幻影十字闪',
+      s4: 'L 觉醒·绯樱千刃舞',
+      basic: '圣银巨剑连斩',
+      upper: '绯樱升龙斩',
+    },
+  },
 };
 
 export const EQUIP_SLOT_META: Record<EquipSlot, { label: string; iconKey: string }> = {
@@ -239,6 +257,19 @@ export function getClassSlotMeta(
       cape: { label: '星披', iconKey: 'equip_mage_cape' },
     };
     return mageMap[slot];
+  }
+  if (heroClass === 'blade') {
+    const bladeMap: Record<EquipSlot, { label: string; iconKey: string }> = {
+      weapon: { label: '圣银巨剑', iconKey: 'equip_blade_weapon' },
+      helmet: { label: '帝国皇冠', iconKey: 'equip_blade_helmet' },
+      armor: { label: '白金战铠', iconKey: 'equip_blade_armor' },
+      gloves: { label: '剑皇护手', iconKey: 'equip_gloves' },
+      boots: { label: '圣银战靴', iconKey: 'equip_boots' },
+      necklace: { label: '绯晶项链', iconKey: 'equip_necklace' },
+      ring: { label: '圣辉剑戒', iconKey: 'equip_ring' },
+      cape: { label: '帝国礼披', iconKey: 'equip_blade_cape' },
+    };
+    return bladeMap[slot];
   }
   return EQUIP_SLOT_META[slot];
 }
@@ -274,6 +305,15 @@ const MAGE_AFFIX_POOL = [
   '星穹共鸣 +18% · 元素暴击伤害 +22%',
   '陨星天降增伤 +20% · 对领主伤害 +15%',
   '星光穿透 +12% · 破盾效率 +14%',
+];
+
+const BLADE_AFFIX_POOL = [
+  '巨剑暴击 +8% · 幻影十字闪增伤 +18%',
+  '绯月弧光斩穿透 +16% · 攻速手感 +10%',
+  '瞬影疾风斩冷却 -8% · 暴击伤害 +22%',
+  '圣银皇威 +18% · 破盾效率 +15%',
+  '绯樱千刃舞增伤 +22% · 对领主伤害 +16%',
+  '击杀回血 +28 · 暴击回魔 +10%',
 ];
 
 let uidSeq = 100;
@@ -351,13 +391,50 @@ export function createStarterMageEquipped(): EquippedSlots {
   };
 }
 
+export function createStarterBladeEquipped(): EquippedSlots {
+  return {
+    ...createEmptySlots(),
+    weapon: {
+      uid: `eq_${++uidSeq}`,
+      slot: 'weapon',
+      heroClass: 'blade',
+      name: '精良 · 圣银帝国巨剑',
+      rarity: 'rare',
+      enhance: 2,
+      iconKey: 'equip_blade_weapon',
+      baseAtk: 23,
+      baseHp: 16,
+      baseMp: 12,
+      critBonus: 6,
+      affixText: '巨剑暴击 +6% · 绯月弧光斩增伤 +10%',
+    },
+    armor: {
+      uid: `eq_${++uidSeq}`,
+      slot: 'armor',
+      heroClass: 'blade',
+      name: '精良 · 珍珠白金战铠',
+      rarity: 'rare',
+      enhance: 2,
+      iconKey: 'equip_blade_armor',
+      baseAtk: 6,
+      baseHp: 42,
+      baseMp: 10,
+      critBonus: 4,
+      affixText: '帝国女皇轻甲 · 暴击与机动并重',
+    },
+  };
+}
+
 export function ensureDualClassInventory(
   inv: RpgInventoryState,
   activeClass: HeroClassId = 'knight',
 ): RpgInventoryState {
+  const isValidClass = (c: unknown): c is HeroClassId =>
+    c === 'knight' || c === 'mage' || c === 'blade';
+
   const tagItem = (it: EquipItem | null, fallbackCls: HeroClassId): EquipItem | null => {
     if (!it) return null;
-    if (it.heroClass !== 'knight' && it.heroClass !== 'mage') {
+    if (!isValidClass(it.heroClass)) {
       it.heroClass = fallbackCls;
     }
     return it;
@@ -371,10 +448,16 @@ export function ensureDualClassInventory(
     inv.equippedByClass = {
       knight: knightEq,
       mage: createStarterMageEquipped(),
+      blade: createStarterBladeEquipped(),
     };
   } else {
-    for (const cls of ['knight', 'mage'] as HeroClassId[]) {
-      const slots = inv.equippedByClass[cls] ?? createEmptySlots();
+    const defaults: Record<HeroClassId, () => EquippedSlots> = {
+      knight: createEmptySlots,
+      mage: createStarterMageEquipped,
+      blade: createStarterBladeEquipped,
+    };
+    for (const cls of ['knight', 'mage', 'blade'] as HeroClassId[]) {
+      const slots = inv.equippedByClass[cls] ?? defaults[cls]();
       for (const s of Object.keys(slots) as EquipSlot[]) {
         slots[s] = tagItem(slots[s], cls);
       }
@@ -523,6 +606,7 @@ export function createStarterInventory(activeClass: HeroClassId = 'knight'): Rpg
   };
 
   const mageEquipped = createStarterMageEquipped();
+  const bladeEquipped = createStarterBladeEquipped();
 
   const backpack: EquipItem[] = [
     {
@@ -631,6 +715,7 @@ export function createStarterInventory(activeClass: HeroClassId = 'knight'): Rpg
   const equippedByClass: Record<HeroClassId, EquippedSlots> = {
     knight: knightEquipped,
     mage: mageEquipped,
+    blade: bladeEquipped,
   };
 
   return {
@@ -712,6 +797,10 @@ export function sellBackpackItems(
   let sunstoneEarned = 0;
 
   for (const item of inv.backpack) {
+    if (item.locked) {
+      kept.push(item);
+      continue;
+    }
     let shouldSell = mode === 'all';
     if (!shouldSell) {
       if (canEquipForClass(item, heroClass)) {
@@ -804,7 +893,12 @@ export function rerollEquipmentAffix(
     return { ok: false, reason: '律石不足（需要 1 颗律石）' };
   }
   inv.materials.runeStone -= 1;
-  const pool = item.heroClass === 'mage' ? MAGE_AFFIX_POOL : KNIGHT_AFFIX_POOL;
+  const pool =
+    item.heroClass === 'mage'
+      ? MAGE_AFFIX_POOL
+      : item.heroClass === 'blade'
+        ? BLADE_AFFIX_POOL
+        : KNIGHT_AFFIX_POOL;
   const candidates = pool.filter((a) => a !== item.affixText);
   item.affixText = candidates[Math.floor(Math.random() * candidates.length)] ?? pool[0];
   item.critBonus = Math.min(14, item.critBonus + 1);
@@ -845,22 +939,39 @@ export function generateDungeonLoot(
           : isBoss
             ? '星穹讨伐'
             : '星月秘境'
-      : difficulty === 'inferno'
-        ? isBoss
-          ? '炼狱暗月'
-          : '炼狱深渊'
-        : difficulty === 'abyss'
+      : heroClass === 'blade'
+        ? difficulty === 'inferno'
           ? isBoss
-            ? '深渊暗月'
-            : '深渊秘境'
-          : isBoss
-            ? '暗月讨伐'
-            : '晨风秘境';
+            ? '炼狱剑皇'
+            : '炼狱绯刃'
+          : difficulty === 'abyss'
+            ? isBoss
+              ? '深渊剑皇'
+              : '深渊圣银'
+            : isBoss
+              ? '圣银讨伐'
+              : '绯樱秘境'
+        : difficulty === 'inferno'
+          ? isBoss
+            ? '炼狱暗月'
+            : '炼狱深渊'
+          : difficulty === 'abyss'
+            ? isBoss
+              ? '深渊暗月'
+              : '深渊秘境'
+            : isBoss
+              ? '暗月讨伐'
+              : '晨风秘境';
   const meta = getClassSlotMeta(slot, heroClass);
   const enhanceBase =
     difficulty === 'inferno' ? (isBoss ? 12 : 10) : difficulty === 'abyss' ? (isBoss ? 9 : 6) : isBoss ? 5 : 2;
   const statBoost = difficulty === 'inferno' ? 1.24 : difficulty === 'abyss' ? 1.12 : 1.0;
-  const pool = heroClass === 'mage' ? MAGE_AFFIX_POOL : KNIGHT_AFFIX_POOL;
+  const pool =
+    heroClass === 'mage'
+      ? MAGE_AFFIX_POOL
+      : heroClass === 'blade'
+        ? BLADE_AFFIX_POOL
+        : KNIGHT_AFFIX_POOL;
 
   return {
     uid: `eq_${++uidSeq}_${Math.floor(rng() * 9999)}`,
@@ -870,10 +981,10 @@ export function generateDungeonLoot(
     rarity,
     enhance: enhanceBase,
     iconKey: meta.iconKey,
-    baseAtk: Math.round((slot === 'weapon' ? (heroClass === 'mage' ? 42 : 40) : 14 + Math.floor(rng() * 10)) * statBoost),
-    baseHp: Math.round((slot === 'armor' ? (heroClass === 'mage' ? 72 : 80) : 34 + Math.floor(rng() * 24)) * statBoost),
+    baseAtk: Math.round((slot === 'weapon' ? (heroClass === 'blade' ? 44 : heroClass === 'mage' ? 42 : 40) : 14 + Math.floor(rng() * 10)) * statBoost),
+    baseHp: Math.round((slot === 'armor' ? (heroClass === 'mage' ? 72 : heroClass === 'blade' ? 76 : 80) : 34 + Math.floor(rng() * 24)) * statBoost),
     baseMp: Math.round(((heroClass === 'mage' ? 16 : 10) + Math.floor(rng() * 14)) * statBoost),
-    critBonus: (heroClass === 'mage' ? 5 : 4) + Math.floor(rng() * 6),
+    critBonus: (heroClass === 'blade' ? 6 : heroClass === 'mage' ? 5 : 4) + Math.floor(rng() * 6),
     affixText: pool[Math.floor(rng() * pool.length)],
   };
 }

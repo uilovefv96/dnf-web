@@ -204,23 +204,33 @@ export class RpgPanelsController {
       compareWith?: EquipItem | null;
       selected?: boolean;
       locked?: boolean;
+      allowToggleLock?: boolean;
       onClick: () => void;
     },
   ): HTMLElement {
     const el = document.createElement('button');
     el.type = 'button';
-    const itemCls: HeroClassId = item.heroClass === 'mage' ? 'mage' : 'knight';
-    el.className = `rpg-item-cell rarity-${item.rarity}${opts.selected ? ' selected' : ''}${opts.locked ? ' class-locked' : ''}`;
+    const itemCls: HeroClassId =
+      item.heroClass === 'mage' || item.heroClass === 'blade' ? item.heroClass : 'knight';
+    el.className = `rpg-item-cell rarity-${item.rarity}${opts.selected ? ' selected' : ''}${opts.locked ? ' class-locked' : ''}${item.locked ? ' item-locked' : ''}`;
 
     const img = document.createElement('img');
     img.src = `./assets/icons/${item.iconKey}.png`;
     img.alt = item.name;
     el.appendChild(img);
 
-    // Clear class emblem badge on top-right so Knight vs. Mage items are unmistakable!
+    if (item.locked) {
+      const lk = document.createElement('span');
+      lk.className = 'item-lock-badge';
+      lk.textContent = '🔒';
+      lk.title = '已锁定（防误卖）';
+      el.appendChild(lk);
+    }
+
+    // Clear class emblem badge on top-right so Knight / Mage / Blade items are unmistakable!
     const clsBadge = document.createElement('span');
     clsBadge.className = `item-cls-tag cls-${itemCls}`;
-    clsBadge.textContent = itemCls === 'mage' ? '✦' : '⚔';
+    clsBadge.textContent = itemCls === 'mage' ? '✦' : itemCls === 'blade' ? '❖' : '⚔';
     clsBadge.title = `${CLASS_META[itemCls].nameZh}专属`;
     el.appendChild(clsBadge);
 
@@ -242,6 +252,17 @@ export class RpgPanelsController {
     }
 
     el.addEventListener('click', opts.onClick);
+    if (opts.allowToggleLock) {
+      el.addEventListener('contextmenu', (ev) => {
+        ev.preventDefault();
+        item.locked = !item.locked;
+        this.host?.playClickSound(false);
+        this.host?.onStatsChanged(
+          item.locked ? `🔒 已锁定【${item.name}】（一键售卖时自动保留）` : `🔓 已解锁【${item.name}】`,
+        );
+        this.render();
+      });
+    }
     el.addEventListener('mouseenter', (ev) =>
       this.showTooltip(item, ev.clientX, ev.clientY, opts.locked ? null : (opts.compareWith ?? null)),
     );
@@ -299,14 +320,14 @@ export class RpgPanelsController {
     if (heroImg) heroImg.src = cMeta.idleSpriteSrc;
     const clsName = document.getElementById('inv-class-name');
     if (clsName) clsName.textContent = `${cMeta.nameZh} · 独立装备栏`;
-    document.getElementById('btn-inv-cls-knight')?.classList.toggle('active', curCls === 'knight');
-    document.getElementById('btn-inv-cls-mage')?.classList.toggle('active', curCls === 'mage');
+    const banner = document.getElementById('inv-char-banner');
+    if (banner) banner.textContent = `${cMeta.shortZh} ${cMeta.nameZh} · 专属装备`;
 
     const previewWrap = document.getElementById('inv-hero-preview')!;
     previewWrap.classList.toggle('aura-tier-1', stats.auraTier === 1);
     previewWrap.classList.toggle('aura-tier-2', stats.auraTier === 2);
     document.getElementById('inv-power-val')!.textContent = String(stats.combatPower);
-    document.getElementById('inv-bag-count')!.textContent = `背包 ${inv.backpack.length} / 24（⚔圣骑 / ✦法师不可互穿）`;
+    document.getElementById('inv-bag-count')!.textContent = `背包 ${inv.backpack.length} / 24（右键装备可🔒锁定防误卖）`;
 
     const setEl = document.getElementById('inv-set-bonus');
     if (setEl) {
@@ -332,9 +353,12 @@ export class RpgPanelsController {
           this.renderItemCard(it, {
             compareWith: compatible ? activeEq[it.slot] : undefined,
             locked: !compatible,
+            allowToggleLock: true,
             onClick: () => {
               if (!compatible) {
-                const ownerName = CLASS_META[it.heroClass === 'mage' ? 'mage' : 'knight'].nameZh;
+                const ownerCls: HeroClassId =
+                  it.heroClass === 'mage' || it.heroClass === 'blade' ? it.heroClass : 'knight';
+                const ownerName = CLASS_META[ownerCls].nameZh;
                 this.host!.playClickSound(false);
                 this.host!.onStatsChanged(`【${it.name}】为 ${ownerName} 专属装备，无法跨职业穿戴！`);
                 return;
@@ -783,13 +807,14 @@ export class RpgPanelsController {
   private buildTooltipColumn(item: EquipItem, badgeText?: string, isNew = false): string {
     const eff = itemEffectiveStats(item);
     const rar = RARITY_META[item.rarity];
-    const itemCls: HeroClassId = item.heroClass === 'mage' ? 'mage' : 'knight';
+    const itemCls: HeroClassId =
+      item.heroClass === 'mage' || item.heroClass === 'blade' ? item.heroClass : 'knight';
     const curCls = this.host?.getHeroClass() ?? 'knight';
     const mismatch = itemCls !== curCls;
     const slotMeta = getClassSlotMeta(item.slot, itemCls);
     return `
       ${badgeText ? `<div class="tt-badge${isNew ? ' new' : ''}">${badgeText}</div>` : ''}
-      <div class="tt-title" style="color:${rar.color}">${item.name} <span>+${item.enhance}</span></div>
+      <div class="tt-title" style="color:${rar.color}">${item.locked ? '🔒 ' : ''}${item.name} <span>+${item.enhance}</span></div>
       <div class="tt-cls${mismatch ? ' mismatch' : ''}">${CLASS_META[itemCls].shortZh} · ${CLASS_META[itemCls].nameZh}专属${mismatch ? '（当前职业不可穿戴）' : ''}</div>
       <div class="tt-meta">${rar.label} · ${slotMeta.label} · 评分 ${itemScore(item)}</div>
       <div class="tt-stats">攻击 +${eff.atk}　生命 +${eff.hp}<br/>魔力 +${eff.mp}　暴击 +${eff.crit}%</div>

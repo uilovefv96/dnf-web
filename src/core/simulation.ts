@@ -380,14 +380,17 @@ function stepPlayer(
   } else if (p.state === 'attack' && p.activeSkill) {
     const def = SKILLS[p.activeSkill];
     const isMage = p.heroClass === 'mage';
-    p.skillTimer += dt;
+    const isBlade = p.heroClass === 'blade';
+    p.skillTimer += dt * (isBlade ? 1.15 : 1.0);
 
-    // Movement during active skill (Mage hops gracefully back on H Frost Nova!)
+    // Movement during active skill (Mage hops gracefully back on H Frost Nova; Blade lunges swiftly!)
     if (p.skillTimer >= def.activeStart * 0.5 && p.skillTimer <= def.activeEnd) {
       if (isMage && p.activeSkill === 'dash_slash') {
         p.vx = -p.facing * 170;
       } else if (isMage && (p.activeSkill === 'atk1' || p.activeSkill === 'atk2' || p.activeSkill === 'atk3')) {
         p.vx = p.facing * 15;
+      } else if (isBlade && p.activeSkill === 'dash_slash') {
+        p.vx = p.facing * def.moveSpeedX * 1.32;
       } else {
         p.vx = p.facing * def.moveSpeedX;
       }
@@ -396,7 +399,7 @@ function stepPlayer(
     }
     p.vy = 0;
 
-    // Ranged projectile skills (Knight wave_sword OR Mage Arcane Bolt / Lightning Chain / Flame Star Beam!)
+    // Ranged projectile skills (Knight wave_sword, Blade twin crimson_wave, OR Mage spells!)
     const mageShoots =
       isMage &&
       (p.activeSkill === 'atk1' ||
@@ -408,20 +411,68 @@ function stepPlayer(
 
     if ((def.spawnsProjectile || mageShoots) && !p.projectileSpawned && p.skillTimer >= def.activeStart) {
       p.projectileSpawned = true;
-      const style: ProjectileState['style'] = !isMage
-        ? 'dark_wave'
-        : p.activeSkill === 'wave_sword'
-          ? 'lightning_chain'
-          : p.activeSkill === 'draw_sword'
-            ? 'star_beam'
-            : 'arcane_bolt';
+      const style: ProjectileState['style'] = isBlade
+        ? 'crimson_wave'
+        : !isMage
+          ? 'dark_wave'
+          : p.activeSkill === 'wave_sword'
+            ? 'lightning_chain'
+            : p.activeSkill === 'draw_sword'
+              ? 'star_beam'
+              : 'arcane_bolt';
       const speed =
-        style === 'star_beam' ? 680 : style === 'lightning_chain' ? 580 : style === 'arcane_bolt' ? 540 : 430;
-      const radX = style === 'star_beam' ? 78 : style === 'lightning_chain' ? 52 : style === 'arcane_bolt' ? 28 : 30;
-      const radY = style === 'star_beam' ? 52 : style === 'lightning_chain' ? 44 : 28;
+        style === 'star_beam'
+          ? 680
+          : style === 'lightning_chain'
+            ? 580
+            : style === 'crimson_wave'
+              ? 560
+              : style === 'arcane_bolt'
+                ? 540
+                : 430;
+      const radX =
+        style === 'star_beam'
+          ? 78
+          : style === 'lightning_chain'
+            ? 52
+            : style === 'crimson_wave'
+              ? 46
+              : style === 'arcane_bolt'
+                ? 28
+                : 30;
+      const radY =
+        style === 'star_beam' ? 52 : style === 'lightning_chain' || style === 'crimson_wave' ? 44 : 28;
       const dmgMult = isMage && p.activeSkill === 'draw_sword' ? 1.25 : 1.0;
 
-      if (isMage && p.activeSkill === 'atk3') {
+      if (isBlade && p.activeSkill === 'wave_sword') {
+        // Blade J: Twin staggered radiant crimson-gold crescent waves!
+        const twins = [
+          { dy: -12, spd: speed * 1.06, dmg: 0.65 },
+          { dy: 12, spd: speed * 0.94, dmg: 0.65 },
+        ];
+        for (const t of twins) {
+          run.projectiles.push({
+            uid: run.nextUid++,
+            owner: 'player',
+            x: p.x + p.facing * 32,
+            y: clamp(p.y + t.dy, STAGE.corridor.minY, STAGE.corridor.maxY),
+            z: p.z + 18,
+            vx: p.facing * t.spd,
+            damage: Math.max(1, Math.round(def.damage * t.dmg)),
+            critChance: def.critChance + 0.06,
+            knockbackX: def.knockbackX,
+            launchVz: def.launchVz,
+            armorBreak: def.armorBreak,
+            radiusX: radX,
+            radiusY: radY,
+            life: 0,
+            maxLife: 0.92,
+            piercing: true,
+            hitIds: [],
+            style: 'crimson_wave',
+          });
+        }
+      } else if (isMage && p.activeSkill === 'atk3') {
         // Mage 3rd combo hit: 3-bolt spread Starlight Arcane Salvo!
         // NOTE: Store base skill damage ONLY — applyHitToEnemy multiplies by p.atkPower once!
         const offsets = [
@@ -476,24 +527,34 @@ function stepPlayer(
       }
     }
 
-    // Active hitbox evaluation (Knight melee OR Mage AoE Nova / Star Pillar / Meteor Starfall!)
+    // Active hitbox evaluation (Knight melee, Blade oversized greatsword, OR Mage AoE!)
     if (!def.spawnsProjectile && !mageShoots && p.skillTimer >= def.activeStart && p.skillTimer <= def.activeEnd) {
       const effOffsetX =
         isMage && p.activeSkill === 'upper'
           ? 135
           : isMage && p.activeSkill === 'dash_slash'
             ? 24
-            : def.offsetX;
+            : isBlade
+              ? Math.round(def.offsetX * 1.12)
+              : def.offsetX;
       const effRangeX =
         isMage && p.activeSkill === 'dash_slash'
           ? 240
           : isMage && p.activeSkill === 'dark_tempest'
             ? 340
-            : def.rangeX;
+            : isBlade && p.activeSkill === 'dark_tempest'
+              ? 320
+              : isBlade && p.activeSkill === 'draw_sword'
+                ? Math.round(def.rangeX * 1.28)
+                : isBlade
+                  ? Math.round(def.rangeX * 1.18)
+                  : def.rangeX;
       const effRangeY =
         isMage && (p.activeSkill === 'dash_slash' || p.activeSkill === 'dark_tempest')
           ? Math.max(def.rangeY, 72)
-          : def.rangeY;
+          : isBlade && (p.activeSkill === 'draw_sword' || p.activeSkill === 'dark_tempest')
+            ? Math.max(def.rangeY, 68)
+            : def.rangeY;
       const boxCenterX = p.x + p.facing * effOffsetX;
       for (const enemy of run.enemies) {
         if (enemy.state === 'dead') continue;
@@ -509,7 +570,7 @@ function stepPlayer(
         const dz = Math.abs(enemy.z - p.z);
         if (dx <= effRangeX * 0.5 + 16 * enemy.scale && dy <= effRangeY && dz <= 72) {
           p.hitTargets[enemy.uid] = p.skillTimer;
-          applyHitToEnemy(run, enemy, def, rng);
+          applyHitToEnemy(run, enemy, isBlade ? { ...def, critChance: def.critChance + 0.06 } : def, rng);
         }
       }
     }

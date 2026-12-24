@@ -44,12 +44,10 @@
             </div>
             <div id="location-plate">安息镇</div>
             <div class="quick-toggles">
-              <div id="hud-class-tabs" class="class-tabs">
-                <button id="btn-cls-knight" class="class-tab active" data-set-class="knight">⚔圣骑</button>
-                <button id="btn-cls-mage" class="class-tab" data-set-class="mage">✦法师</button>
-              </div>
+              <button id="btn-char-hall" class="mini-btn hidden">换角色</button>
               <button id="btn-bounty" class="mini-btn bounty-mini">悬赏<span id="bounty-mini-dot" class="bounty-dot hidden">0</span></button>
               <button id="btn-town" class="mini-btn hidden">回安息镇</button>
+              <button id="btn-settings" class="mini-btn">设置</button>
               <button id="btn-mute" class="mini-btn">音效:开</button>
               <button id="btn-shake" class="mini-btn">震动:开</button>
             </div>
@@ -164,10 +162,7 @@
             <!-- Modal 1: 装备与背包 (C / I) -->
             <div id="modal-inventory" class="rpg-modal hidden">
               <div class="rpg-modal-header">
-                <div class="smith-gold-top class-tabs modal-class-tabs">
-                  <button id="btn-inv-cls-knight" class="class-tab active" data-set-class="knight">⚔ 银锋圣骑</button>
-                  <button id="btn-inv-cls-mage" class="class-tab" data-set-class="mage">✦ 星穹法师</button>
-                </div>
+                <span id="inv-char-banner" class="smith-gold-top">⚔ 银锋圣骑 · 专属装备</span>
                 <span class="rpg-modal-title">装备与背包</span>
                 <button class="rpg-close-btn" data-close-rpg>✕</button>
               </div>
@@ -200,7 +195,7 @@
               </div>
               <div class="rpg-modal-footer">
                 <span>品质 <em class="c-star">✦ 星辉</em> &gt; <em class="c-leg">传说</em> &gt; <em class="c-epic">卓越</em> &gt; <em class="c-rare">精良</em> &gt; <em class="c-com">普通</em></span>
-                <span>▲ 绿色=比身上好　▼ 红色=比身上差　左键点击穿戴 / 卸下</span>
+                <span>▲ 绿色=比身上好　▼ 红色=比身上差　左键穿戴/卸下 · 右键🔒锁定防误卖</span>
               </div>
             </div>
 
@@ -272,6 +267,109 @@
               <div class="rpg-modal-footer">
                 <span>✦ 完成紫藤古墓、炽焰矿坑与深渊讨伐可赢取大量金币、混元核与高阶星辉装备！</span>
                 <span>按 V / Esc 关闭</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- DNF-Style Character Selection & Creation Hall -->
+          <div id="char-select-overlay" class="hidden">
+            <div id="char-hall-panel" class="char-hall-box">
+              <div class="char-hall-header">
+                <div>
+                  <div class="char-hall-title">安息镇 · 冒险者大厅（角色选择）</div>
+                  <div id="hall-stash-hint" class="char-hall-sub">账号共享储藏箱：0 / 64 · 角色槽位 0 / 4</div>
+                </div>
+                <button id="btn-open-create" class="gold-cta">＋ 创建新角色</button>
+              </div>
+              <div id="char-slots-grid"></div>
+            </div>
+
+            <div id="char-create-panel" class="char-hall-box hidden">
+              <div class="char-hall-header">
+                <div>
+                  <div class="char-hall-title">创建新冒险者 · 选择职业</div>
+                  <div class="char-hall-sub">每个角色拥有独立等级、装备、背包与主线，64 格储藏箱全账号共享</div>
+                </div>
+                <button id="btn-cancel-create" class="ghost-cta">返回角色列表</button>
+              </div>
+              <div class="char-create-grid">
+                <div class="create-class-list">
+                  <button type="button" class="create-class-btn active" data-pick-class="blade">
+                    <img src="./assets/portraits/blade_portrait.png" alt="圣银女剑士" />
+                    <div>
+                      <div class="create-class-name">❖ 圣银女剑士 · 剑皇</div>
+                      <div class="create-class-tag">NEW · 巨剑御姐 · 高暴击双段剑气</div>
+                    </div>
+                  </button>
+                  <button type="button" class="create-class-btn" data-pick-class="knight">
+                    <img src="./assets/portraits/hero_portrait.png" alt="银锋圣骑" />
+                    <div>
+                      <div class="create-class-name">⚔ 银锋圣骑</div>
+                      <div class="create-class-tag">近战重剑 · 霸体破盾 · 稳健开荒</div>
+                    </div>
+                  </button>
+                  <button type="button" class="create-class-btn" data-pick-class="mage">
+                    <img src="./assets/portraits/mage_portrait.png" alt="星穹元素法师" />
+                    <div>
+                      <div class="create-class-name">✦ 星穹元素法师</div>
+                      <div class="create-class-tag">远程法术 · 冰雷控场 · 陨星天降</div>
+                    </div>
+                  </button>
+                </div>
+                <div class="create-preview-pane">
+                  <div class="create-stage-box">
+                    <img id="create-preview-sprite" src="./assets/sprites/blade_idle.png" alt="角色预览" />
+                  </div>
+                  <div>
+                    <div class="create-info-head">
+                      <img id="create-preview-portrait" src="./assets/portraits/blade_portrait.png" alt="头像" />
+                      <div>
+                        <div id="create-preview-title">圣银女剑士</div>
+                        <div id="create-preview-sub">巨剑御姐 · 暴击连舞</div>
+                      </div>
+                    </div>
+                    <div id="create-preview-desc"></div>
+                    <div id="create-preview-skills"></div>
+                    <div class="create-name-row">
+                      <input id="char-name-input" type="text" maxlength="12" placeholder="输入角色昵称（默认：圣银女剑士）" />
+                      <button id="btn-confirm-create" class="gold-cta">创建并踏入安息镇</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Settings Modal -->
+          <div id="settings-modal-backdrop" class="hidden">
+            <div class="settings-card">
+              <div class="rpg-modal-header" style="margin-bottom: 8px">
+                <span class="rpg-modal-title">游戏设置</span>
+                <button id="btn-close-settings" class="rpg-close-btn">✕</button>
+              </div>
+              <div class="settings-row">
+                <span>战斗音效 (SFX)</span>
+                <input id="set-sfx-on" type="checkbox" checked />
+              </div>
+              <div class="settings-row">
+                <span>音效音量 (<span id="set-sfx-vol-val">75%</span>)</span>
+                <input id="set-sfx-vol" type="range" min="0" max="100" value="75" />
+              </div>
+              <div class="settings-row">
+                <span>背景音乐 (BGM)</span>
+                <input id="set-bgm-on" type="checkbox" checked />
+              </div>
+              <div class="settings-row">
+                <span>音乐音量 (<span id="set-bgm-vol-val">45%</span>)</span>
+                <input id="set-bgm-vol" type="range" min="0" max="100" value="45" />
+              </div>
+              <div class="settings-row">
+                <span>打击震屏</span>
+                <input id="set-shake-on" type="checkbox" checked />
+              </div>
+              <div class="settings-row" style="border-bottom: none">
+                <span>精简特效模式（低配优化）</span>
+                <input id="set-low-vfx" type="checkbox" />
               </div>
             </div>
           </div>
