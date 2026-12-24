@@ -54,11 +54,33 @@ import {
 import {
   computeGrade,
   createRunState,
+  enterCustomRoom,
   enterRoom,
   STAGE,
   stepSimulation,
   type WorldRunState,
 } from '../../core/simulation';
+import {
+  buildGridRoomDef,
+  detectGridPortalHit,
+  generateDungeonGrid,
+  getCurrentGridCell,
+  getGridMinimapSnapshot,
+  getNeighborCell,
+  getSpawnForEntryDirection,
+  markCurrentGridCellCleared,
+  moveGridCell,
+  type DungeonGridMap,
+  type GridCell,
+  type GridDir,
+} from '../../core/dungeonMap';
+import {
+  getTownActorsForZone,
+  TOWN_ZONES,
+  type TownActorDef,
+  type TownActorId,
+  type TownZoneId,
+} from '../../core/townZones';
 import type {
   EnemyState,
   HeroClassId,
@@ -77,7 +99,7 @@ import { hudOverlay, type MinimapDot } from '../hudOverlay';
 import { roguelikeOverlay } from '../roguelikeOverlay';
 import { rpgPanels } from '../rpgPanels';
 import { DnfVfxEngine } from '../vfxEngine';
-import { ensureDungeonAssetsLoaded } from '../systems/AssetLoader';
+import { ensureDungeonAssetsLoaded, ensureTownZoneLoaded } from '../systems/AssetLoader';
 import { DpsTracker } from '../systems/DpsTracker';
 import { GamepadInputManager } from '../systems/GamepadInput';
 import { PetWingRenderer } from '../systems/PetWingRenderer';
@@ -101,115 +123,7 @@ interface ChapterDef {
 
 const CHAPTERS = storyJson.chapters as ChapterDef[];
 
-interface TownActor {
-  id: 'bounty' | 'blacksmith' | 'alchemist' | 'merchant' | 'teleport' | 'portal_trials' | 'portal_wilds' | 'chest';
-  label: string;
-  sublabel: string;
-  chatter?: string;
-  bubbleBg?: string;
-  x: number;
-  y: number;
-  spriteKey?: string;
-  scale?: number;
-  dotColor: string;
-  ringColor: number;
-  labelOffsetY: number;
-}
-
-const TOWN_ACTORS: TownActor[] = [
-  {
-    id: 'bounty',
-    label: '◆ 悬赏委托板',
-    sublabel: '领取赏金 · 直达新秘境',
-    x: 310,
-    y: 695,
-    dotColor: '#fde047',
-    ringColor: 0xfde047,
-    labelOffsetY: -64,
-  },
-  {
-    id: 'blacksmith',
-    label: '◆ 铁匠 · 铁砧',
-    sublabel: '装备强化与重随',
-    chatter: '火候正好，把你的星辉圣剑拿来淬一淬！',
-    bubbleBg: '#2b1812ee',
-    x: 545,
-    y: 632,
-    spriteKey: 'npc_blacksmith',
-    scale: 0.56,
-    dotColor: '#f59e0b',
-    ringColor: 0xf59e0b,
-    labelOffsetY: -124,
-  },
-  {
-    id: 'chest',
-    label: '◆ 储藏箱',
-    sublabel: '存放装备',
-    x: 816,
-    y: 646,
-    dotColor: '#fde047',
-    ringColor: 0xfde047,
-    labelOffsetY: -32,
-  },
-  {
-    id: 'alchemist',
-    label: '◆ 炼金师 · 澄月',
-    sublabel: '星象与主线剧情',
-    chatter: '嘘……听，你丢的那半条命，还在跳呢。',
-    bubbleBg: '#2e163fee',
-    x: 924,
-    y: 626,
-    spriteKey: 'npc_alchemist',
-    scale: 0.56,
-    dotColor: '#c084fc',
-    ringColor: 0xc084fc,
-    labelOffsetY: -116,
-  },
-  {
-    id: 'teleport',
-    label: '◆ 传送石',
-    sublabel: '回复状态 · 快速传送',
-    x: 1185,
-    y: 642,
-    dotColor: '#38bdf8',
-    ringColor: 0x38bdf8,
-    labelOffsetY: -98,
-  },
-  {
-    id: 'portal_trials',
-    label: '◆ 试炼回廊',
-    sublabel: '讨伐暗月领主',
-    x: 1338,
-    y: 598,
-    dotColor: '#a855f7',
-    ringColor: 0xc084fc,
-    labelOffsetY: -102,
-  },
-  {
-    id: 'merchant',
-    label: '◆ 杂货商 · 阿栗',
-    sublabel: '购买与出售',
-    chatter: '又来赊账啊？哈哈，拿去，拿去吧。',
-    bubbleBg: '#1c1816ee',
-    x: 1532,
-    y: 688,
-    spriteKey: 'npc_merchant',
-    scale: 0.56,
-    dotColor: '#4ade80',
-    ringColor: 0x4ade80,
-    labelOffsetY: -116,
-  },
-  {
-    id: 'portal_wilds',
-    label: '◆ 晨风原野 →',
-    sublabel: '前往野外清剿',
-    x: 1756,
-    y: 774,
-    dotColor: '#38bdf8',
-    ringColor: 0x4ade80,
-    labelOffsetY: -36,
-  },
-];
+type TownActor = TownActorDef;
 
 interface SlashEffect {
   x: number;
@@ -361,14 +275,18 @@ export default class PlayScene extends Phaser.Scene {
   private floorLootSeq = 1;
 
   // Town player coords in expansive 1920x1080 panoramic world!
+  private townZone: TownZoneId = 'plaza';
+  private loadingTownZone = false;
+  private gridMap: DungeonGridMap | null = null;
+  private gridPortalLockSec = 0;
   private townX = 950;
   private townY = 768;
   private townVx = 0;
   private townVy = 0;
   private townFacing: 1 | -1 = 1;
   private townMoveTarget: { x: number; y: number } | null = null;
-  private townClickAction: TownActor['id'] | null = null;
-  private hoveredActorId: TownActor['id'] | null = null;
+  private townClickAction: TownActorId | null = null;
+  private hoveredActorId: TownActorId | null = null;
   private walkCyclePhase = 0;
   private lastFootstepIdx = -1;
   private dustPuffs: DustPuff[] = [];
@@ -952,6 +870,10 @@ export default class PlayScene extends Phaser.Scene {
         hudOverlay.showBanner('🎯 已重置 20 秒打桩 DPS 计时器，开始攻击即可重测！');
         this.pushHud();
       },
+      onTravelTownZone: (zone) => {
+        if (this.mode !== 'town' || this.isModalBlocking()) return;
+        this.travelToTownZone(zone);
+      },
       onSelectClass: (cls) => this.setHeroClass(cls),
     });
 
@@ -1125,7 +1047,7 @@ export default class PlayScene extends Phaser.Scene {
   private buildTownProps(): void {
     this.clearTownProps();
 
-    for (const actor of TOWN_ACTORS) {
+    for (const actor of getTownActorsForZone(this.townZone)) {
       const bindHover = (obj: Phaser.GameObjects.GameObject) => {
         obj.on('pointerover', () => {
           this.hoveredActorId = actor.id;
@@ -1234,17 +1156,51 @@ export default class PlayScene extends Phaser.Scene {
     }
   }
 
+  public travelToTownZone(zone: TownZoneId, spawnX?: number, spawnY?: number): void {
+    if (this.loadingTownZone || (this.mode === 'town' && this.townZone === zone && spawnX === undefined)) {
+      return;
+    }
+    this.loadingTownZone = true;
+    void ensureTownZoneLoaded(this, zone).then((res) => {
+      this.loadingTownZone = false;
+      if (!res.ok) {
+        hudOverlay.showBanner(`⚠ ${res.error ?? '区域加载失败'}`);
+        return;
+      }
+      const def = TOWN_ZONES[zone];
+      this.townZone = zone;
+      this.bgImage.setTexture(def.bgKey).setDisplaySize(WORLD_W, WORLD_H);
+      this.buildTownProps();
+      this.townMoveTarget = null;
+      this.townClickAction = null;
+      this.hoveredActorId = null;
+      this.townX = spawnX ?? def.defaultSpawnX;
+      this.townY = spawnY ?? def.defaultSpawnY;
+      this.townVx = 0;
+      this.townVy = 0;
+      this.cameras.main.scrollX = Phaser.Math.Clamp(this.townX - VIEW_W / 2, 0, WORLD_W - VIEW_W);
+      this.cameras.main.scrollY = Phaser.Math.Clamp(this.townY - VIEW_H * 0.62, 0, WORLD_H - VIEW_H);
+      arcadeSound.playPickup(false);
+      hudOverlay.showBanner(`✦ ${def.nameZh} · ${def.subtitleZh}`);
+      this.pushHud();
+    });
+  }
+
   public enterTown(healFull: boolean): void {
     hudOverlay.closeDialogue();
     rpgPanels.close();
     roguelikeOverlay.closePicker();
     roguelikeOverlay.renderHudStrip(false, 0, []);
     this.riftRun = null;
+    this.gridMap = null;
     this.vacuumFloorLoots();
     this.clearFloorLoots();
     this.mode = 'town';
     arcadeSound.setBgmMode('town');
-    this.bgImage.setTexture('bg_town').setDisplaySize(WORLD_W, WORLD_H);
+    const zoneDef = TOWN_ZONES[this.townZone];
+    const texKey = this.textures.exists(zoneDef.bgKey) ? zoneDef.bgKey : 'bg_town';
+    if (texKey === 'bg_town') this.townZone = 'plaza';
+    this.bgImage.setTexture(texKey).setDisplaySize(WORLD_W, WORLD_H);
     this.clearEnemySprites();
     this.buildTownProps();
     this.slashes = [];
@@ -1259,8 +1215,8 @@ export default class PlayScene extends Phaser.Scene {
     this.townMoveTarget = null;
     this.townClickAction = null;
     this.hoveredActorId = null;
-    this.townX = 950;
-    this.townY = 768;
+    this.townX = TOWN_ZONES[this.townZone].defaultSpawnX;
+    this.townY = TOWN_ZONES[this.townZone].defaultSpawnY;
     this.townVx = 0;
     this.townVy = 0;
     this.townFacing = 1;
@@ -1325,28 +1281,34 @@ export default class PlayScene extends Phaser.Scene {
     this.syncPlayerStatsToRun(true);
 
     if (kind === 'wilds') {
-      enterRoom(this.run, 0);
-      this.bgImage.setTexture('bg_wilds').setDisplaySize(WORLD_W, WORLD_H);
-      hudOverlay.showBanner(`晨风原野【${dMeta.labelZh}】 · 击杀魔物爆星辉光柱！`);
+      this.gridMap = generateDungeonGrid();
+      const startCell = getCurrentGridCell(this.gridMap);
+      this.launchGridCell(startCell, { x: 130, y: 266, facing: 1 });
+      hudOverlay.showBanner(`晨风原野【${dMeta.labelZh}】 · 3×3 DNF 格子地下城！清房开启四向传送门`);
     } else if (kind === 'crypt') {
+      this.gridMap = null;
       enterRoom(this.run, 3);
       this.bgImage.setTexture('bg_crypt').setDisplaySize(WORLD_W, WORLD_H);
       hudOverlay.showBanner(`紫藤古墓【${dMeta.labelZh}】 · 亡灵圣骑·瓦尔哈拉现身！`);
     } else if (kind === 'volcano') {
+      this.gridMap = null;
       enterRoom(this.run, 4);
       this.bgImage.setTexture('bg_volcano').setDisplaySize(WORLD_W, WORLD_H);
       hudOverlay.showBanner(`炽焰矿坑【${dMeta.labelZh}】 · 熔岩巨像·伊格尼斯苏醒！`);
     } else if (kind === 'training') {
+      this.gridMap = null;
       enterRoom(this.run, 6);
       this.bgImage.setTexture('bg_sanctum').setDisplaySize(WORLD_W, WORLD_H);
       arcadeSound.setBgmMode('dungeon');
       hudOverlay.showBanner('🎯 修炼场已就绪！攻击泰坦打桩沙袋开始 20 秒秒伤（DPS）爆发测试（按 Tab 可放宠物技）');
     } else if (kind === 'raid') {
+      this.gridMap = null;
       enterRoom(this.run, 5);
       this.bgImage.setTexture('bg_raid').setDisplaySize(WORLD_W, WORLD_H);
       arcadeSound.setBgmMode('boss');
       hudOverlay.showBanner(`♛ 使徒团本【${dMeta.labelZh}】 · 先击碎深渊恶魔柱，迎战虚空炽天使！`);
     } else {
+      this.gridMap = null;
       enterRoom(this.run, 2);
       this.bgImage.setTexture('bg_sanctum').setDisplaySize(WORLD_W, WORLD_H);
       hudOverlay.showBanner(`暗月试炼殿【${dMeta.labelZh}】 · 领主马拉科尔降临！`);
@@ -1670,8 +1632,62 @@ export default class PlayScene extends Phaser.Scene {
     }
   }
 
-  private interactWithTownActor(id: TownActor['id']): void {
+  private launchGridCell(cell: GridCell, spawn: { x: number; y: number; facing: 1 | -1 }): void {
+    this.clearEnemySprites();
+    this.clearFloorLoots();
+    this.slashes = [];
+    this.sparks = [];
+    this.hitFlares = [];
+    this.enemyWasSwinging.clear();
+    this.gridPortalLockSec = 0.55;
+
+    const roomDef = buildGridRoomDef(cell);
+    enterCustomRoom(this.run, roomDef, spawn, cell.cleared);
+    if (cell.kind === 'boss') {
+      this.bgImage.setTexture(this.textures.exists('bg_sanctum') ? 'bg_sanctum' : 'bg_wilds').setDisplaySize(WORLD_W, WORLD_H);
+      arcadeSound.setBgmMode('boss');
+    } else {
+      this.bgImage.setTexture('bg_wilds').setDisplaySize(WORLD_W, WORLD_H);
+      arcadeSound.setBgmMode('dungeon');
+    }
+
+    // Peaceful Fountain room automatically heals hero & grants a short ATK buff on first visit!
+    if (cell.kind === 'fountain') {
+      cell.cleared = true;
+      if (!cell.rewardClaimed) {
+        cell.rewardClaimed = true;
+        this.run.player.hp = this.run.player.maxHp;
+        this.run.player.mp = this.run.player.maxMp;
+        this.run.player.petBuffTimer = Math.max(this.run.player.petBuffTimer, 10);
+        arcadeSound.playPickup(true);
+        hudOverlay.showBanner('💚 翡翠圣泉回廊 · 生命与魔力全满，获得 10 秒 +18% 攻击加持！');
+      } else {
+        hudOverlay.showBanner('💚 翡翠圣泉回廊（已祈福） · 可沿光门继续探索');
+      }
+    } else if (cell.cleared) {
+      hudOverlay.showBanner(`✓ ${cell.nameZh}（已清空） · 可沿四向光门自由前往其他房间`);
+    } else if (cell.kind === 'treasure') {
+      hudOverlay.showBanner('🪙 黄金宝箱密室 · 击碎宝箱柱必爆星辉/传说光柱与大量金币！');
+    } else if (cell.kind === 'abyss') {
+      hudOverlay.showBanner('🟣 隐藏深渊祭坛 · 击败深渊守卫与恶魔柱，神话装备爆率飙升！');
+    } else if (cell.kind === 'boss') {
+      hudOverlay.showBanner('👑 领主王座 · 暗月领主·马拉科尔降临！');
+    }
+
+    const px = simXToScreen(this.run.player.x);
+    const py = simYToScreen(this.run.player.y);
+    this.cameras.main.scrollX = Phaser.Math.Clamp(px - VIEW_W / 2, 0, WORLD_W - VIEW_W);
+    this.cameras.main.scrollY = Phaser.Math.Clamp(py - VIEW_H * 0.62, 0, WORLD_H - VIEW_H);
+    this.pushHud();
+  }
+
+  private interactWithTownActor(id: TownActorId): void {
     arcadeSound.unlock();
+    const actorDef = getTownActorsForZone(this.townZone).find((a) => a.id === id);
+    if (actorDef?.targetZone) {
+      this.travelToTownZone(actorDef.targetZone, actorDef.spawnX, actorDef.spawnY);
+      return;
+    }
     if (id === 'bounty') {
       rpgPanels.open('bounty');
     } else if (id === 'alchemist') {
@@ -1694,6 +1710,36 @@ export default class PlayScene extends Phaser.Scene {
         this.pushHud();
       }
       rpgPanels.open('stash');
+    } else if (id === 'mirror_style' || id === 'codex_wall' || id === 'dojo_mentor') {
+      rpgPanels.open('inventory');
+    } else if (id === 'portal_training') {
+      this.enterDungeon('training', 'normal');
+    } else if (id === 'portal_tower') {
+      this.openTowerModal();
+    } else if (id === 'harbor_rift') {
+      this.openRiftModal();
+    } else if (id === 'harbor_crypt') {
+      hudOverlay.openDialogue({
+        speaker: '远征港口 · 秘境传送门',
+        portraitSrc: './assets/portraits/alchemist_portrait.png',
+        text: '请选择要讨伐的秘境领主：',
+        choices: [
+          { label: '✦ 紫藤古墓（亡灵圣骑 · 瓦尔哈拉）', primary: true, onSelect: () => this.openDifficultyModal('crypt') },
+          { label: '✦ 炽焰矿坑（熔岩巨像 · 伊格尼斯）', primary: true, onSelect: () => this.openDifficultyModal('volcano') },
+          { label: '取消', onSelect: () => hudOverlay.closeDialogue() },
+        ],
+      });
+    } else if (id === 'harbor_raid') {
+      hudOverlay.openDialogue({
+        speaker: '远征港口 · 使徒飞空艇',
+        portraitSrc: CLASS_META[this.heroClass].portraitSrc,
+        text: '飞空艇已就绪！直飞虚空使徒圣殿或暗月试炼殿：',
+        choices: [
+          { label: '♛ 使徒团本 · 虚空使徒圣殿（8管血·安全区机制）', primary: true, onSelect: () => this.openDifficultyModal('raid') },
+          { label: '暗月试炼殿（暗月领主 · 马拉科尔）', onSelect: () => this.openDifficultyModal('trials') },
+          { label: '取消', onSelect: () => hudOverlay.closeDialogue() },
+        ],
+      });
     } else if (id === 'teleport') {
       this.syncPlayerStatsToRun(true);
       arcadeSound.playSkill(false);
@@ -2012,11 +2058,26 @@ export default class PlayScene extends Phaser.Scene {
     const actualSpeed = Math.hypot(this.townX - prevX, this.townY - prevY) / Math.max(0.001, dt);
     const moving = actualSpeed > 24;
 
+    // Seamless edge walk-through between connected town zones!
+    const curZoneDef = TOWN_ZONES[this.townZone];
+    if (!this.loadingTownZone) {
+      if (curZoneDef.leftZone && this.townX <= 184 && this.townVx < -40) {
+        this.travelToTownZone(curZoneDef.leftZone.target, curZoneDef.leftZone.spawnX, curZoneDef.leftZone.spawnY);
+        return;
+      }
+      if (curZoneDef.rightZone && this.townX >= WORLD_W - 118 && this.townVx > 40) {
+        this.travelToTownZone(curZoneDef.rightZone.target, curZoneDef.rightZone.spawnX, curZoneDef.rightZone.spawnY);
+        return;
+      }
+    }
+
+    const activeActors = getTownActorsForZone(this.townZone);
+
     if (this.pending.interact) {
       this.pending.interact = false;
       let nearest: TownActor | null = null;
       let best = 145;
-      for (const a of TOWN_ACTORS) {
+      for (const a of activeActors) {
         const d = Math.hypot(this.townX - a.x, this.townY - Math.min(915, a.y + 38));
         if (d < best) {
           best = d;
@@ -2037,7 +2098,7 @@ export default class PlayScene extends Phaser.Scene {
     // Ground shadows, hover target rings & move waypoint ring
     const g = this.groundFx;
     g.clear();
-    for (const a of TOWN_ACTORS) {
+    for (const a of activeActors) {
       if (a.spriteKey) {
         g.fillStyle(0x000000, 0.36);
         g.fillEllipse(a.x, a.y + 2, 54, 16);
@@ -2238,28 +2299,67 @@ export default class PlayScene extends Phaser.Scene {
       }
     }
 
-    if (this.dungeonKind === 'wilds' && this.run.roomIndex === 0 && this.run.portalOpen) {
-      this.vacuumFloorLoots();
-      enterRoom(this.run, 1);
-      hudOverlay.showBanner('晨风原野深处 · 堕落铁卫现身！');
-    } else if (this.dungeonKind === 'wilds' && this.run.roomIndex === 1 && this.run.portalOpen) {
-      this.vacuumFloorLoots();
-      this.wildsCleared = true;
-      if (this.chapter < 3) this.chapter = 3;
-      const dMeta = DIFFICULTY_META[this.difficulty];
-      const rewardGold = Math.round(220 * dMeta.rewardMult);
-      this.townGold += rewardGold;
-      this.inventory.materials.sunstone += Math.round(5 * dMeta.rewardMult);
-      this.inventory.materials.soulCrystal += Math.round(3 * dMeta.rewardMult);
-      const drop = generateDungeonLoot(false, this.difficulty, Math.random, this.heroClass);
-      if (this.inventory.backpack.length < 24) this.inventory.backpack.push(drop);
-      else if (this.inventory.stash.length < 64) this.inventory.stash.push(drop);
-      arcadeSound.playPickup(true);
-      this.persistProgress();
-      this.enterTown(true);
-      hudOverlay.showBanner(`晨风原野【${dMeta.labelZh}】凯旋！+${rewardGold} G 与【${drop.name}】`);
-      this.time.delayedCall(300, () => this.openAlchemistDialogue());
-      return;
+    if (this.gridPortalLockSec > 0) {
+      this.gridPortalLockSec = Math.max(0, this.gridPortalLockSec - unscaledDt);
+    }
+
+    if (this.dungeonKind === 'wilds' && this.gridMap) {
+      const curCell = getCurrentGridCell(this.gridMap);
+      if (this.run.portalOpen && !curCell.cleared) {
+        markCurrentGridCellCleared(this.gridMap);
+        if (curCell.kind === 'treasure' && !curCell.rewardClaimed) {
+          curCell.rewardClaimed = true;
+          const bonusGold = Math.round(180 * DIFFICULTY_META[this.difficulty].rewardMult);
+          this.townGold += bonusGold;
+          const chestDrop = generateDungeonLoot(true, this.difficulty, Math.random, this.heroClass, 1);
+          if (this.inventory.backpack.length < 24) this.inventory.backpack.push(chestDrop);
+          else if (this.inventory.stash.length < 64) this.inventory.stash.push(chestDrop);
+          arcadeSound.playPickup(true);
+          hudOverlay.showBanner(`🪙 黄金宝箱开启！+${bonusGold} G · 获得【${chestDrop.name}】！四向光门已开启`);
+        } else if (curCell.kind === 'abyss' && !curCell.rewardClaimed) {
+          curCell.rewardClaimed = true;
+          const abyssDrop = generateDungeonLoot(true, 'abyss', Math.random, this.heroClass, 2);
+          if (this.inventory.backpack.length < 24) this.inventory.backpack.push(abyssDrop);
+          else if (this.inventory.stash.length < 64) this.inventory.stash.push(abyssDrop);
+          arcadeSound.playPickup(true);
+          hudOverlay.showBanner(`🟣 隐藏深渊净化！爆出【${abyssDrop.name}】！四向光门已开启`);
+        } else if (curCell.kind === 'boss') {
+          this.vacuumFloorLoots();
+          this.wildsCleared = true;
+          if (this.chapter < 3) this.chapter = 3;
+          const dMeta = DIFFICULTY_META[this.difficulty];
+          const rewardGold = Math.round(320 * dMeta.rewardMult);
+          this.townGold += rewardGold;
+          this.inventory.materials.sunstone += Math.round(6 * dMeta.rewardMult);
+          this.inventory.materials.soulCrystal += Math.round(4 * dMeta.rewardMult);
+          const drop = generateDungeonLoot(true, this.difficulty, Math.random, this.heroClass, 1);
+          if (this.inventory.backpack.length < 24) this.inventory.backpack.push(drop);
+          else if (this.inventory.stash.length < 64) this.inventory.stash.push(drop);
+          this.gridMap = null;
+          arcadeSound.playPickup(true);
+          this.persistProgress();
+          this.enterTown(true);
+          hudOverlay.showBanner(`👑 晨风原野格子地下城【${dMeta.labelZh}】通关！+${rewardGold} G 与【${drop.name}】`);
+          this.time.delayedCall(300, () => this.openAlchemistDialogue());
+          return;
+        } else {
+          hudOverlay.showBanner(`✓ ${curCell.nameZh}已清空！走入发光传送门前往下一格`);
+        }
+        this.pushHud();
+      }
+
+      if (this.run.portalOpen && this.gridPortalLockSec <= 0) {
+        const hitDir = detectGridPortalHit(this.gridMap, this.run.player.x, this.run.player.y);
+        if (hitDir) {
+          this.vacuumFloorLoots();
+          const nextCell = moveGridCell(this.gridMap, hitDir);
+          if (nextCell) {
+            arcadeSound.playPickup(false);
+            this.launchGridCell(nextCell, getSpawnForEntryDirection(hitDir));
+            return;
+          }
+        }
+      }
     } else if (
       (this.dungeonKind === 'trials' ||
         this.dungeonKind === 'crypt' ||
@@ -3227,6 +3327,39 @@ export default class PlayScene extends Phaser.Scene {
       g.fillEllipse(hx, hy, rx * 2 * prog, ry * 2 * prog);
       g.lineStyle(2, 0xffffff, 0.8);
       g.strokeEllipse(hx, hy, rx * 2 * prog, ry * 2 * prog);
+    }
+
+    // DNF 3x3 Grid Dungeon 4-way glowing doorways (open once current cell is cleared!)
+    if (this.gridMap && this.run.portalOpen) {
+      const curCell = getCurrentGridCell(this.gridMap);
+      const pulse = 1 + Math.sin(this.animClock * 7) * 0.1;
+      const doorPos: Record<GridDir, { sx: number; sy: number; rx: number; ry: number }> = {
+        E: { sx: simXToScreen(975), sy: simYToScreen(266), rx: 44, ry: 88 },
+        W: { sx: simXToScreen(45), sy: simYToScreen(266), rx: 44, ry: 88 },
+        N: { sx: simXToScreen(510), sy: simYToScreen(208), rx: 92, ry: 30 },
+        S: { sx: simXToScreen(510), sy: simYToScreen(322), rx: 92, ry: 30 },
+      };
+      for (const dir of ['N', 'S', 'W', 'E'] as GridDir[]) {
+        if (!curCell.exits[dir]) continue;
+        const nb = getNeighborCell(this.gridMap, curCell.col, curCell.row, dir);
+        const col =
+          nb?.kind === 'boss'
+            ? 0xef4444
+            : nb?.kind === 'treasure'
+              ? 0xfacc15
+              : nb?.kind === 'fountain'
+                ? 0x22c55e
+                : nb?.kind === 'abyss'
+                  ? 0xa855f7
+                  : 0x38bdf8;
+        const dp = doorPos[dir];
+        g.fillStyle(col, 0.24);
+        g.fillEllipse(dp.sx, dp.sy, dp.rx * 2 * pulse, dp.ry * 2 * pulse);
+        g.lineStyle(4, col, 0.95);
+        g.strokeEllipse(dp.sx, dp.sy, dp.rx * 2 * pulse, dp.ry * 2 * pulse);
+        g.lineStyle(2, 0xffffff, 0.78);
+        g.strokeEllipse(dp.sx, dp.sy, dp.rx * 1.25 * pulse, dp.ry * 1.25 * pulse);
+      }
     }
 
     // Player shadow & super-armor ring
@@ -4547,7 +4680,7 @@ export default class PlayScene extends Phaser.Scene {
 
     const minimapDots: MinimapDot[] = [];
     if (this.mode === 'town') {
-      for (const a of TOWN_ACTORS) {
+      for (const a of getTownActorsForZone(this.townZone)) {
         minimapDots.push({ nx: a.x / WORLD_W, ny: a.y / WORLD_H, color: a.dotColor, radius: 4 });
       }
       minimapDots.push({ nx: this.townX / WORLD_W, ny: this.townY / WORLD_H, color: '#ffffff', radius: 5 });
@@ -4574,7 +4707,7 @@ export default class PlayScene extends Phaser.Scene {
       heroClass: this.heroClass,
       locationZh:
         this.mode === 'town'
-          ? '安息镇'
+          ? TOWN_ZONES[this.townZone].nameZh
           : this.activeTowerFloor > 0
             ? `无尽塔·第${this.activeTowerFloor}层`
             : this.dungeonKind === 'training'
@@ -4587,7 +4720,9 @@ export default class PlayScene extends Phaser.Scene {
                 ? `紫藤古墓·${dMeta.labelZh}`
                 : this.dungeonKind === 'volcano'
                   ? `炽焰矿坑·${dMeta.labelZh}`
-                  : `晨风原野·${dMeta.labelZh}`,
+                  : this.gridMap
+                    ? `${getCurrentGridCell(this.gridMap).nameZh}·${dMeta.labelZh}`
+                    : `晨风原野·${dMeta.labelZh}`,
       chapterTitle: ch.title,
       chapterObj: ch.objective,
       chapterHint: ch.hint,
@@ -4625,6 +4760,8 @@ export default class PlayScene extends Phaser.Scene {
       dpsSummary: this.dpsTracker.getSummary(this.heroClass),
       showLiveDps: this.dungeonKind === 'training',
       minimapDots,
+      townZone: this.townZone,
+      gridCells: this.mode === 'dungeon' && this.gridMap ? getGridMinimapSnapshot(this.gridMap) : null,
       boss: boss
         ? {
             nameZh: `${boss.nameZh}  [战力 ${computeEnemyCombatPower(

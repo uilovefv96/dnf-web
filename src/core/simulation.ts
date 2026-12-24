@@ -35,6 +35,10 @@ export interface WorldRunState {
   roomIndex: number;
   waveIndex: number;
   portalOpen: boolean;
+  /** Optional custom room override used by 3x3 DNF grid dungeons */
+  customRoom?: RoomDef | null;
+  /** When true, directional room transitions are driven by DungeonGridMap */
+  gridManaged?: boolean;
   elapsedSec: number;
   damageTaken: number;
   kills: number;
@@ -147,6 +151,7 @@ export function createRunState(startInPlaying = false): WorldRunState {
 }
 
 export function getCurrentRoom(run: WorldRunState): RoomDef {
+  if (run.customRoom) return run.customRoom;
   return STAGE.rooms[Math.min(run.roomIndex, STAGE.rooms.length - 1)];
 }
 
@@ -164,6 +169,7 @@ export function computeGrade(run: WorldRunState): 'SSS' | 'SS' | 'S' | 'A' | 'B'
 }
 
 export function enterRoom(run: WorldRunState, roomIndex: number): void {
+  run.customRoom = null;
   run.roomIndex = roomIndex;
   run.waveIndex = 0;
   run.portalOpen = false;
@@ -230,6 +236,47 @@ export function enterRoom(run: WorldRunState, roomIndex: number): void {
   run.events.push({
     type: 'room_enter',
     roomIndex,
+    roomNameZh: room.nameZh,
+    isBossRoom: Boolean(room.isBossRoom),
+  });
+}
+
+export function enterCustomRoom(
+  run: WorldRunState,
+  room: RoomDef,
+  spawn: { x: number; y: number; facing: 1 | -1 },
+  alreadyCleared = false,
+): void {
+  run.customRoom = room;
+  run.gridManaged = true;
+  run.waveIndex = 0;
+  run.enemies = [];
+  run.projectiles = [];
+  run.hazards = [];
+  run.safeZones = [];
+  run.drops = [];
+  run.player.x = spawn.x;
+  run.player.y = clamp(spawn.y, STAGE.corridor.minY, STAGE.corridor.maxY);
+  run.player.z = 0;
+  run.player.vx = 0;
+  run.player.vy = 0;
+  run.player.vz = 0;
+  run.player.facing = spawn.facing;
+  if (run.player.state === 'attack' || run.player.state === 'hurt') {
+    run.player.state = 'idle';
+    run.player.activeSkill = null;
+  }
+
+  if (alreadyCleared || room.waves.length === 0) {
+    run.portalOpen = true;
+  } else {
+    run.portalOpen = false;
+    spawnWave(run, room, 0);
+  }
+
+  run.events.push({
+    type: 'room_enter',
+    roomIndex: run.roomIndex,
     roomNameZh: room.nameZh,
     isBossRoom: Boolean(room.isBossRoom),
   });
@@ -1898,7 +1945,7 @@ function checkRoomProgression(run: WorldRunState): void {
 
   if (!run.portalOpen) {
     run.portalOpen = true;
-    const isFinal = Boolean(room.isBossRoom) || run.roomIndex >= STAGE.rooms.length - 1;
+    const isFinal = Boolean(room.isBossRoom) || (!run.gridManaged && run.roomIndex >= STAGE.rooms.length - 1);
     run.events.push({ type: 'room_clear', roomIndex: run.roomIndex, isFinal });
     if (isFinal) {
       run.phase = 'victory';
@@ -1906,8 +1953,9 @@ function checkRoomProgression(run: WorldRunState): void {
     return;
   }
 
-  // Player enters right-side glowing dungeon portal to proceed to next room
+  // Player enters right-side glowing dungeon portal to proceed to next room (linear mode only)
   if (
+    !run.gridManaged &&
     run.roomIndex < STAGE.rooms.length - 1 &&
     run.player.x >= STAGE.corridor.roomWidth - 62 &&
     Math.abs(run.player.y - 266) <= 44

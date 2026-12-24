@@ -1,4 +1,6 @@
 import { CLASS_META } from '../core/rpg';
+import type { GridMinimapCellView } from '../core/dungeonMap';
+import type { TownZoneId } from '../core/townZones';
 import type { HeroClassId } from '../core/types';
 import type { DpsSummary } from './systems/DpsTracker';
 
@@ -58,6 +60,8 @@ export interface HudViewModel {
   dpsSummary?: DpsSummary | null;
   showLiveDps?: boolean;
   minimapDots: MinimapDot[];
+  townZone?: TownZoneId;
+  gridCells?: GridMinimapCellView[] | null;
   boss: {
     nameZh: string;
     hp: number;
@@ -84,6 +88,7 @@ export interface HudCallbacks {
   onOpenTower: () => void;
   onOpenRift: () => void;
   onResetTrainingDps?: () => void;
+  onTravelTownZone?: (zone: TownZoneId) => void;
   onSelectClass: (cls: HeroClassId) => void;
 }
 
@@ -106,6 +111,7 @@ export class HudOverlayController {
   private minimapCanvas = document.getElementById('minimap-canvas') as HTMLCanvasElement;
   private minimapCtx = this.minimapCanvas.getContext('2d')!;
   private locationPlate = document.getElementById('location-plate')!;
+  private townZoneBar = document.getElementById('town-zone-bar');
   private btnTown = document.getElementById('btn-town')!;
   private btnCharHall = document.getElementById('btn-char-hall')!;
   private btnSettings = document.getElementById('btn-settings')!;
@@ -213,6 +219,13 @@ export class HudOverlayController {
       });
     });
 
+    document.querySelectorAll<HTMLButtonElement>('[data-town-zone]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const z = btn.dataset.townZone as TownZoneId;
+        if (z) cb.onTravelTownZone?.(z);
+      });
+    });
+
     document.getElementById('btn-open-char')?.addEventListener('click', () => cb.onOpenPanel('inventory'));
     document.getElementById('btn-open-bag')?.addEventListener('click', () => cb.onOpenPanel('inventory'));
     document.getElementById('btn-open-smith')?.addEventListener('click', () => cb.onOpenPanel('blacksmith'));
@@ -278,6 +291,14 @@ export class HudOverlayController {
     this.btnCharHall.classList.toggle('hidden', vm.screen !== 'town');
     this.btnRift.classList.toggle('hidden', vm.screen !== 'town');
     this.btnTower.classList.toggle('hidden', vm.screen !== 'town');
+    if (this.townZoneBar) {
+      this.townZoneBar.classList.toggle('hidden', vm.screen !== 'town');
+      if (vm.screen === 'town' && vm.townZone) {
+        this.townZoneBar.querySelectorAll<HTMLButtonElement>('[data-town-zone]').forEach((btn) => {
+          btn.classList.toggle('active', btn.dataset.townZone === vm.townZone);
+        });
+      }
+    }
 
     const cMeta = CLASS_META[vm.heroClass];
     if (!this.heroPortraitImg.src.endsWith(cMeta.portraitSrc.replace('./', ''))) {
@@ -414,9 +435,13 @@ export class HudOverlayController {
       this.comboBox.classList.add('hidden');
     }
 
-    // Compass Minimap
+    // Compass Minimap (switches to DNF 3x3 grid minimap inside branching dungeons!)
     if (vm.screen === 'town' || vm.screen === 'dungeon') {
-      this.drawMinimap(vm.screen, vm.minimapDots);
+      if (vm.screen === 'dungeon' && vm.gridCells && vm.gridCells.length > 0) {
+        this.drawGridMinimap(vm.gridCells);
+      } else {
+        this.drawMinimap(vm.screen, vm.minimapDots);
+      }
     }
 
     // Full-screen overlay (Title / Victory / Defeat) — stay hidden while Character Select Hall is open!
@@ -490,6 +515,104 @@ export class HudOverlayController {
       ctx.strokeStyle = '#120a08';
       ctx.lineWidth = 1;
       ctx.stroke();
+    }
+  }
+
+  private drawGridMinimap(cells: GridMinimapCellView[]): void {
+    const ctx = this.minimapCtx;
+    const w = this.minimapCanvas.width;
+    const h = this.minimapCanvas.height;
+    ctx.clearRect(0, 0, w, h);
+
+    // Deep slate DNF minimap backdrop
+    ctx.fillStyle = '#14111d';
+    ctx.fillRect(0, 0, w, h);
+
+    const pad = 16;
+    const step = (w - pad * 2) / 3;
+    const box = step - 7;
+
+    const cellCenter = (c: number, r: number) => ({
+      cx: pad + c * step + step / 2,
+      cy: pad + r * step + step / 2,
+    });
+
+    // 1. Draw connecting corridors between discovered cells
+    ctx.strokeStyle = 'rgba(226, 198, 134, 0.55)';
+    ctx.lineWidth = 3;
+    for (const cell of cells) {
+      if (!cell.discovered) continue;
+      const { cx, cy } = cellCenter(cell.col, cell.row);
+      if (cell.exits.E) {
+        const nb = cells.find((x) => x.col === cell.col + 1 && x.row === cell.row);
+        if (nb && nb.discovered) {
+          const { cx: nx, cy: ny } = cellCenter(nb.col, nb.row);
+          ctx.beginPath();
+          ctx.moveTo(cx, cy);
+          ctx.lineTo(nx, ny);
+          ctx.stroke();
+        }
+      }
+      if (cell.exits.S) {
+        const nb = cells.find((x) => x.col === cell.col && x.row === cell.row + 1);
+        if (nb && nb.discovered) {
+          const { cx: nx, cy: ny } = cellCenter(nb.col, nb.row);
+          ctx.beginPath();
+          ctx.moveTo(cx, cy);
+          ctx.lineTo(nx, ny);
+          ctx.stroke();
+        }
+      }
+    }
+
+    // 2. Draw each 3x3 room cell
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = 'bold 11px sans-serif';
+    for (const cell of cells) {
+      const { cx, cy } = cellCenter(cell.col, cell.row);
+      const x = cx - box / 2;
+      const y = cy - box / 2;
+
+      if (!cell.discovered) {
+        ctx.fillStyle = 'rgba(255,255,255,0.05)';
+        ctx.fillRect(x, y, box, box);
+        continue;
+      }
+
+      if (cell.isCurrent) {
+        ctx.fillStyle = '#22c55e';
+      } else if (cell.cleared) {
+        ctx.fillStyle = '#475569';
+      } else if (cell.kind === 'boss') {
+        ctx.fillStyle = '#7f1d1d';
+      } else if (cell.kind === 'treasure') {
+        ctx.fillStyle = '#713f12';
+      } else if (cell.kind === 'fountain') {
+        ctx.fillStyle = '#14532d';
+      } else if (cell.kind === 'abyss') {
+        ctx.fillStyle = '#4c1d95';
+      } else {
+        ctx.fillStyle = '#1e293b';
+      }
+      ctx.fillRect(x, y, box, box);
+
+      ctx.strokeStyle = cell.isCurrent ? '#fef08a' : cell.cleared ? '#94a3b8' : '#d9b56c';
+      ctx.lineWidth = cell.isCurrent ? 2 : 1;
+      ctx.strokeRect(x, y, box, box);
+
+      // Room emblem
+      let icon = '';
+      if (cell.kind === 'boss') icon = '👑';
+      else if (cell.kind === 'treasure') icon = cell.cleared ? '✓' : '★';
+      else if (cell.kind === 'fountain') icon = '✚';
+      else if (cell.kind === 'abyss') icon = cell.cleared ? '✓' : '◆';
+      else if (cell.isCurrent) icon = '●';
+
+      if (icon) {
+        ctx.fillStyle = cell.isCurrent ? '#0f172a' : '#fef3c7';
+        ctx.fillText(icon, cx, cy + 0.5);
+      }
     }
   }
 }

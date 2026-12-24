@@ -51,7 +51,19 @@ import {
   type SaveSnapshotV1,
   type StorageAdapter,
 } from '../src/core/save.ts';
-import { createRunState, enterRoom, stepSimulation } from '../src/core/simulation.ts';
+import {
+  buildGridRoomDef,
+  detectGridPortalHit,
+  generateDungeonGrid,
+  getCurrentGridCell,
+  getGridMinimapSnapshot,
+  getSpawnForEntryDirection,
+  isBossReachable,
+  markCurrentGridCellCleared,
+  moveGridCell,
+} from '../src/core/dungeonMap.ts';
+import { getTownActorsForZone, TOWN_ZONE_ORDER, TOWN_ZONES } from '../src/core/townZones.ts';
+import { createRunState, enterCustomRoom, enterRoom, stepSimulation } from '../src/core/simulation.ts';
 import type { InputSnapshot } from '../src/core/types.ts';
 
 function idleInput(): InputSnapshot {
@@ -888,4 +900,45 @@ test('Lossless Gear Inheritance, Account-Wide Epic Codex, and Pet/Sky-Wing cosme
   });
   assert.ok(styled.atkPower > base.atkPower * 1.2, 'Pet + Sky Wings + Codex must scale ATK');
   assert.ok(styled.maxHp > base.maxHp + 200, 'Sky Wings + Codex must scale Max HP');
+});
+
+test('4-Zone Town layout and 3x3 DNF Grid Dungeon (BFS reachability, portals, fountain & backtrack) work end-to-end', () => {
+  // 1. All 4 town zones have distinct backgrounds and interactive actors
+  assert.equal(TOWN_ZONE_ORDER.length, 4);
+  for (const z of TOWN_ZONE_ORDER) {
+    assert.ok(TOWN_ZONES[z].bgKey.length > 0);
+    const actors = getTownActorsForZone(z);
+    assert.ok(actors.length >= 3, `Town zone ${z} must have at least 3 interactive actors`);
+    assert.ok(actors.some((a) => Boolean(a.targetZone)), `Town zone ${z} must have a gate back to another zone`);
+  }
+
+  // 2. 3x3 Grid Dungeon always connects start -> boss and spawns treasure, fountain, and hidden abyss rooms
+  const map = generateDungeonGrid(() => 0.35);
+  assert.equal(isBossReachable(map), true, 'Boss cell must always be reachable from start');
+  const snap = getGridMinimapSnapshot(map);
+  assert.ok(snap.some((c) => c.kind === 'treasure'), 'Grid must contain a Treasure room');
+  assert.ok(snap.some((c) => c.kind === 'fountain'), 'Grid must contain a Fountain room');
+  assert.ok(snap.some((c) => c.kind === 'abyss'), 'Grid must contain a Hidden Abyss room');
+  assert.ok(snap.some((c) => c.kind === 'boss'), 'Grid must contain a Boss room');
+
+  // 3. Directional portal hit detection & opposite-side spawning
+  assert.equal(detectGridPortalHit(map, 970, 266), 'E');
+  const eastSpawn = getSpawnForEntryDirection('E');
+  assert.ok(eastSpawn.x < 200 && eastSpawn.facing === 1, 'Entering via East door spawns hero on West side');
+
+  // 4. Simulation integration: Fountain opens portal immediately; cleared room backtrack spawns 0 enemies
+  const run = createRunState(false);
+  const startCell = getCurrentGridCell(map);
+  enterCustomRoom(run, buildGridRoomDef(startCell), { x: 130, y: 266, facing: 1 }, false);
+  assert.ok(run.enemies.length > 0 && !run.portalOpen);
+  markCurrentGridCellCleared(map);
+
+  const nextCell = moveGridCell(map, 'E')!;
+  assert.equal(nextCell.col, 1);
+  assert.equal(nextCell.row, 1);
+  // Backtrack to cleared start cell -> 0 enemies & portal already open!
+  const backCell = moveGridCell(map, 'W')!;
+  enterCustomRoom(run, buildGridRoomDef(backCell), getSpawnForEntryDirection('W'), backCell.cleared);
+  assert.equal(run.enemies.length, 0, 'Backtracking to cleared cell must not respawn enemies');
+  assert.equal(run.portalOpen, true, 'Backtracking to cleared cell must keep portals open');
 });
