@@ -70,6 +70,15 @@ export class GameFeelController {
     this.triggerFlash(0.38);
   }
 
+  /** Crisp Bayonetta/DNF-style bullet-time slow-mo on Perfect Dodge! */
+  triggerPerfectDodge(): void {
+    this.addTrauma(0.26);
+    this.slowMoRemaining = Math.max(this.slowMoRemaining, 0.36);
+    this.slowMoScale = Math.min(this.slowMoScale, 0.28);
+    this.zoomBoost = Math.max(this.zoomBoost, 0.055);
+    this.triggerFlash(0.24);
+  }
+
   addTrauma(amount: number): void {
     this.trauma = Math.min(1, this.trauma + Math.max(0, amount));
   }

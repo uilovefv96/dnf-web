@@ -6,6 +6,8 @@ import type {
   EnemyDef,
   EnemyState,
   EnemyTypeId,
+  HazardKind,
+  HazardZone,
   InputSnapshot,
   PlayerState,
   ProjectileState,
@@ -39,6 +41,7 @@ export interface WorldRunState {
   player: PlayerState;
   enemies: EnemyState[];
   projectiles: ProjectileState[];
+  hazards: HazardZone[];
   drops: DropState[];
   nextUid: number;
   events: SimEvent[];
@@ -99,6 +102,10 @@ export function createRunState(startInPlaying = false): WorldRunState {
       hitTargets: {},
       projectileSpawned: false,
       cooldowns: emptyCooldowns(),
+      dodgeTimer: 0,
+      dodgeCooldown: 0,
+      perfectDodgeWindow: 0,
+      perfectDodgeBuffTimer: 0,
       invulnTimer: 0,
       hurtTimer: 0,
       flashTimer: 0,
@@ -111,6 +118,7 @@ export function createRunState(startInPlaying = false): WorldRunState {
     },
     enemies: [],
     projectiles: [],
+    hazards: [],
     drops: [],
     nextUid: 1,
     events: [],
@@ -145,6 +153,7 @@ export function enterRoom(run: WorldRunState, roomIndex: number): void {
   run.portalOpen = false;
   run.enemies = [];
   run.projectiles = [];
+  run.hazards = [];
   run.drops = [];
   run.player.x = 120;
   run.player.y = 266;
@@ -215,8 +224,9 @@ function spawnWave(run: WorldRunState, room: RoomDef, waveIdx: number): void {
 export function bufferInputs(run: WorldRunState, input: InputSnapshot): void {
   if (run.phase !== 'playing') return;
   const p = run.player;
-  let desired: SkillId | 'jump' | null = null;
-  if (input.rPressed) desired = 'dark_tempest';
+  let desired: SkillId | 'jump' | 'dodge' | null = null;
+  if (input.dodgePressed) desired = 'dodge';
+  else if (input.rPressed) desired = 'dark_tempest';
   else if (input.ePressed) desired = 'draw_sword';
   else if (input.wPressed) desired = 'wave_sword';
   else if (input.qPressed) desired = 'dash_slash';
@@ -245,14 +255,18 @@ export function stepSimulation(
   stepPlayer(run, input, dt, rng);
   stepProjectiles(run, dt, rng);
   stepEnemies(run, dt, rng);
+  stepHazards(run, dt);
   stepDrops(run, dt);
   checkRoomProgression(run);
 
   return run.events;
 }
 
-function canExecuteAction(p: PlayerState, action: SkillId | 'jump'): boolean {
-  if (p.state === 'dead' || p.state === 'hurt') return false;
+function canExecuteAction(p: PlayerState, action: SkillId | 'jump' | 'dodge'): boolean {
+  if (p.state === 'dead' || p.state === 'hurt' || p.state === 'dodge') return false;
+  if (action === 'dodge') {
+    return p.dodgeCooldown <= 0;
+  }
   if (action === 'jump') {
     return p.z <= 0 && (p.state === 'idle' || p.state === 'run');
   }
@@ -335,6 +349,9 @@ function stepPlayer(
   for (const key of Object.keys(p.cooldowns) as SkillId[]) {
     if (p.cooldowns[key] > 0) p.cooldowns[key] = Math.max(0, p.cooldowns[key] - dt);
   }
+  if (p.dodgeCooldown > 0) p.dodgeCooldown = Math.max(0, p.dodgeCooldown - dt);
+  if (p.perfectDodgeWindow > 0) p.perfectDodgeWindow = Math.max(0, p.perfectDodgeWindow - dt);
+  if (p.perfectDodgeBuffTimer > 0) p.perfectDodgeBuffTimer = Math.max(0, p.perfectDodgeBuffTimer - dt);
   if (p.invulnTimer > 0) p.invulnTimer = Math.max(0, p.invulnTimer - dt);
   if (p.flashTimer > 0) p.flashTimer = Math.max(0, p.flashTimer - dt);
   if (p.comboResetTimer > 0) {
@@ -350,12 +367,33 @@ function stepPlayer(
     if (p.bufferTimer === 0) p.bufferedAction = null;
   }
 
+  const moveX = (input.right ? 1 : 0) - (input.left ? 1 : 0);
+  const moveY = (input.down ? 1 : 0) - (input.up ? 1 : 0);
+
   // Consume buffered action when legal
   if (p.bufferedAction && canExecuteAction(p, p.bufferedAction)) {
     const act = p.bufferedAction;
     p.bufferedAction = null;
     p.bufferTimer = 0;
-    if (act === 'jump') {
+    if (act === 'dodge') {
+      const cdr = Math.min(0.4, Math.max(0, p.cooldownReduction));
+      p.state = 'dodge';
+      p.activeSkill = null;
+      p.superArmor = false;
+      p.dodgeTimer = 0.25;
+      p.invulnTimer = Math.max(p.invulnTimer, 0.26);
+      p.perfectDodgeWindow = 0.22;
+      p.dodgeCooldown = Number((1.15 * (1 - cdr)).toFixed(2));
+      let dx = moveX;
+      let dy = moveY;
+      if (dx === 0 && dy === 0) dx = p.facing;
+      const len = Math.hypot(dx, dy) || 1;
+      const spd = p.heroClass === 'mage' ? 620 : 540;
+      p.vx = (dx / len) * spd;
+      p.vy = (dy / len) * (spd * 0.65);
+      if (dx !== 0) p.facing = dx > 0 ? 1 : -1;
+      run.events.push({ type: 'dodge', x: p.x, y: p.y, facing: p.facing, heroClass: p.heroClass });
+    } else if (act === 'jump') {
       p.state = 'jump';
       p.vz = PLAYER_JUMP_VZ;
       run.events.push({ type: 'jump', x: p.x, y: p.y });
@@ -367,10 +405,14 @@ function stepPlayer(
     }
   }
 
-  const moveX = (input.right ? 1 : 0) - (input.left ? 1 : 0);
-  const moveY = (input.down ? 1 : 0) - (input.up ? 1 : 0);
-
-  if (p.state === 'hurt') {
+  if (p.state === 'dodge') {
+    p.dodgeTimer -= dt;
+    if (p.dodgeTimer <= 0) {
+      p.vx *= 0.25;
+      p.vy = 0;
+      p.state = p.z > 0 ? 'jump' : 'idle';
+    }
+  } else if (p.state === 'hurt') {
     p.hurtTimer -= dt;
     p.vx *= Math.pow(0.08, dt);
     p.vy = 0;
@@ -562,10 +604,13 @@ function applyHitToEnemy(
   rng: () => number
 ): void {
   const p = run.player;
+  const hasCounter = p.perfectDodgeBuffTimer > 0;
+  if (hasCounter) p.perfectDodgeBuffTimer = 0;
   const effCrit = Math.min(0.95, def.critChance + p.critRateBonus);
-  const crit = rng() < effCrit;
+  const crit = hasCounter || rng() < effCrit;
   const variance = 0.92 + rng() * 0.16;
-  const rawDamage = def.damage * p.atkPower * (crit ? 1.55 : 1.0) * variance;
+  const counterMult = hasCounter ? 1.35 : 1.0;
+  const rawDamage = def.damage * p.atkPower * (crit ? 1.55 : 1.0) * counterMult * variance;
   const finalDamage = Math.max(1, Math.round(rawDamage));
 
   enemy.hp = Math.max(0, enemy.hp - finalDamage);
@@ -770,7 +815,21 @@ function stepProjectiles(run: WorldRunState, dt: number, rng: () => number): voi
 
 function applyHitToPlayer(run: WorldRunState, rawDamage: number, pushDir: 1 | -1): void {
   const p = run.player;
-  if (p.invulnTimer > 0 || p.state === 'dead') return;
+  if (p.state === 'dead') return;
+  if (p.perfectDodgeWindow > 0) {
+    // PERFECT DODGE!! Negate damage, restore MP, slash cooldowns, empower next counterattack!
+    p.perfectDodgeWindow = 0;
+    p.invulnTimer = Math.max(p.invulnTimer, 0.45);
+    p.mp = Math.min(p.maxMp, p.mp + 25);
+    p.perfectDodgeBuffTimer = 4.0;
+    p.score += 150;
+    for (const sk of ['dash_slash', 'wave_sword', 'draw_sword', 'dark_tempest'] as SkillId[]) {
+      p.cooldowns[sk] = Math.max(0, Number((p.cooldowns[sk] - 1.5).toFixed(2)));
+    }
+    run.events.push({ type: 'perfect_dodge', x: p.x, y: p.y });
+    return;
+  }
+  if (p.invulnTimer > 0) return;
   const damage = Math.max(1, Math.round(rawDamage * run.difficultyAtkMult));
   p.hp = Math.max(0, p.hp - damage);
   run.damageTaken += damage;
@@ -877,7 +936,47 @@ function stepEnemies(run: WorldRunState, dt: number, rng: () => number): void {
 
       const enrageDmgMult = e.enraged ? 1.25 : 1.0;
 
-      if (e.attackPattern === 'boss_charge') {
+      if (e.attackPattern === 'boss_phase2_ult') {
+        // Boss Phase-2 Signature Ultimate: channel then unleash multi-zone hazard barrage!
+        e.vx = 0;
+        e.vy = 0;
+        if (!e.hasHitCurrentSwing && e.windupTimer >= e.windupDuration) {
+          e.hasHitCurrentSwing = true;
+          const kind: HazardKind =
+            e.type === 'boss_golem'
+              ? 'magma_eruption'
+              : e.type === 'boss_wraith'
+                ? 'phantom_flame'
+                : 'eclipse_pillar';
+          const count = kind === 'magma_eruption' ? 5 : 4;
+          const baseRadius = kind === 'magma_eruption' ? 68 : kind === 'phantom_flame' ? 64 : 62;
+          const dmgMult = kind === 'magma_eruption' ? 1.6 : 1.48;
+          const hazardDmg = Math.round(def.damage * dmgMult * enrageDmgMult);
+
+          for (let i = 0; i < count; i++) {
+            // Zone 0 locks onto player's current spot; remaining zones form a tactical pattern with safe lanes!
+            const angle = (Math.PI * 2 * i) / Math.max(1, count - 1) + (rng() - 0.5) * 0.4;
+            const spreadX = i === 0 ? 0 : Math.cos(angle) * (125 + rng() * 55);
+            const spreadY = i === 0 ? 0 : Math.sin(angle) * 34;
+            run.hazards.push({
+              uid: run.nextUid++,
+              kind,
+              x: clamp(p.x + spreadX, 60, STAGE.corridor.roomWidth - 60),
+              y: clamp(p.y + spreadY, STAGE.corridor.minY + 6, STAGE.corridor.maxY - 6),
+              radius: baseRadius,
+              delay: (kind === 'magma_eruption' ? 0.72 : 0.82) + i * 0.08,
+              elapsed: 0,
+              damage: hazardDmg,
+              detonated: false,
+            });
+          }
+        }
+        if (e.windupTimer >= e.windupDuration + 0.45) {
+          e.state = 'idle';
+          e.telegraph = null;
+          e.attackCooldown = 1.65;
+        }
+      } else if (e.attackPattern === 'boss_charge') {
         if (e.windupTimer >= e.windupDuration && e.windupTimer <= e.windupDuration + 0.34) {
           e.vx = e.facing * 420;
           if (
@@ -988,8 +1087,21 @@ function stepEnemies(run: WorldRunState, dt: number, rng: () => number): void {
         e.vy = 0;
 
         if (e.kind === 'boss') {
+          const usePhase2Ult = e.enraged && run.hazards.length === 0 && rng() < 0.45;
           const useNova = Math.abs(dxToPlayer) < 105 && rng() < 0.55;
-          if (useNova) {
+          if (usePhase2Ult) {
+            e.attackPattern = 'boss_phase2_ult';
+            e.windupDuration = 0.55;
+            e.telegraph = {
+              kind: 'circle',
+              x: e.x,
+              y: e.y,
+              radius: 78,
+              length: 0,
+              facing: e.facing,
+              progress: 0,
+            };
+          } else if (useNova) {
             e.attackPattern = 'boss_nova';
             e.windupDuration = e.enraged ? 0.68 : 0.85;
             e.telegraph = {
@@ -1065,6 +1177,34 @@ function stepEnemies(run: WorldRunState, dt: number, rng: () => number): void {
   }
 
   run.enemies = remaining;
+}
+
+function stepHazards(run: WorldRunState, dt: number): void {
+  const p = run.player;
+  const active: HazardZone[] = [];
+
+  for (const h of run.hazards) {
+    h.elapsed += dt;
+    if (!h.detonated && h.elapsed >= h.delay) {
+      h.detonated = true;
+      run.events.push({
+        type: 'hazard_detonate',
+        kind: h.kind,
+        x: h.x,
+        y: h.y,
+        radius: h.radius,
+      });
+      const dist = Math.hypot(p.x - h.x, (p.y - h.y) * 1.55);
+      if (dist <= h.radius && p.z < 52) {
+        applyHitToPlayer(run, h.damage, p.x >= h.x ? 1 : -1);
+      }
+      continue;
+    }
+    if (!h.detonated) {
+      active.push(h);
+    }
+  }
+  run.hazards = active;
 }
 
 function stepDrops(run: WorldRunState, dt: number): void {

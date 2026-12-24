@@ -360,6 +360,7 @@ export default class PlayScene extends Phaser.Scene {
 
   private pending = {
     jump: false,
+    dodge: false,
     attack: false,
     upper: false,
     s1: false,
@@ -646,6 +647,7 @@ export default class PlayScene extends Phaser.Scene {
       }
       if (this.mode === 'dungeon') {
         if (c === 'Space') this.pending.jump = true;
+        else if (c === 'ShiftLeft' || c === 'ShiftRight') this.pending.dodge = true;
         else if (c === 'KeyU' || c === 'KeyX') this.pending.attack = true;
         else if (c === 'KeyI' || c === 'KeyZ') this.pending.upper = true;
         else if (c === 'KeyH' || c === 'Digit1') this.pending.s1 = true;
@@ -658,7 +660,10 @@ export default class PlayScene extends Phaser.Scene {
     };
     kb.on('keydown', onKeyDown);
 
-    // Mouse click-to-move in Town (world coordinates!) OR left-click slash in Dungeon!
+    // Prevent browser context menu on canvas so Right-Click performs instant Dodge/Blink in Dungeon!
+    this.input.mouse?.disableContextMenu();
+
+    // Mouse click-to-move in Town (world coordinates!) OR left-click slash / right-click dodge in Dungeon!
     this.input.on('pointerdown', (pointer: Phaser.Input.Pointer) => {
       arcadeSound.unlock();
       if (this.isModalBlocking() || this.mode === 'title' || this.mode === 'victory' || this.mode === 'defeat') {
@@ -672,7 +677,11 @@ export default class PlayScene extends Phaser.Scene {
         this.townMoveTarget = { x: tx, y: ty };
         this.townClickAction = null;
       } else if (this.mode === 'dungeon') {
-        this.pending.attack = true;
+        if (pointer.rightButtonDown()) {
+          this.pending.dodge = true;
+        } else {
+          this.pending.attack = true;
+        }
       }
     });
 
@@ -1556,6 +1565,7 @@ export default class PlayScene extends Phaser.Scene {
       up: this.keys.up.isDown || this.keys.w.isDown,
       down: this.keys.down.isDown || this.keys.s.isDown,
       jumpPressed: this.pending.jump,
+      dodgePressed: this.pending.dodge,
       attackPressed: this.pending.attack,
       upperPressed: this.pending.upper,
       qPressed: this.pending.s1,
@@ -1564,6 +1574,7 @@ export default class PlayScene extends Phaser.Scene {
       rPressed: this.pending.s4,
     };
     this.pending.jump = false;
+    this.pending.dodge = false;
     this.pending.attack = false;
     this.pending.upper = false;
     this.pending.s1 = false;
@@ -1815,7 +1826,52 @@ export default class PlayScene extends Phaser.Scene {
 
   private handleDungeonEvents(events: SimEvent[]): void {
     for (const ev of events) {
-      if (ev.type === 'skill_cast') {
+      if (ev.type === 'dodge') {
+        const dx = simXToScreen(ev.x);
+        const dy = simYToScreen(ev.y);
+        arcadeSound.playSlash(false);
+        this.spawnSparks(dx, dy - 34, ev.heroClass === 'mage' ? 0x38bdf8 : 0xfde047, 10);
+        this.slashes.push({
+          x: dx,
+          y: dy - 38,
+          facing: ev.facing,
+          vfx: ev.heroClass === 'mage' ? 'mage_blink_ring' : 'knight_dodge_ring',
+          life: 0,
+          maxLife: 0.28,
+        });
+      } else if (ev.type === 'perfect_dodge') {
+        const dx = simXToScreen(ev.x);
+        const dy = simYToScreen(ev.y);
+        arcadeSound.playSkill(true);
+        this.feel.triggerPerfectDodge();
+        this.spawnSparks(dx, dy - 48, 0xfef08a, 18);
+        this.spawnSparks(dx, dy - 48, 0xe879f9, 14);
+        this.spawnFloatText(dx, dy - 102, '✦ 完美闪避!! 必爆反击 +25MP', '#fde047', true);
+        this.slashes.push({
+          x: dx,
+          y: dy - 46,
+          facing: this.run.player.facing,
+          vfx: 'perfect_dodge_ring',
+          life: 0,
+          maxLife: 0.48,
+        });
+      } else if (ev.type === 'hazard_detonate') {
+        const hx = simXToScreen(ev.x);
+        const hy = simYToScreen(ev.y);
+        this.feel.addTrauma(0.32);
+        this.feel.triggerFlash(0.18);
+        const spColor =
+          ev.kind === 'magma_eruption' ? 0xf97316 : ev.kind === 'phantom_flame' ? 0x38bdf8 : 0xd946ef;
+        this.spawnSparks(hx, hy - 32, spColor, 16);
+        this.slashes.push({
+          x: hx,
+          y: hy - 36,
+          facing: 1,
+          vfx: `hazard_${ev.kind}`,
+          life: 0,
+          maxLife: 0.56,
+        });
+      } else if (ev.type === 'skill_cast') {
         const isMage = this.heroClass === 'mage';
         const px = simXToScreen(this.run.player.x);
         const py = simYToScreen(this.run.player.y);
@@ -2071,6 +2127,28 @@ export default class PlayScene extends Phaser.Scene {
       }
     }
 
+    // Boss Phase-2 Signature Ultimate Hazard Warning Zones (Eclipse / Phantom / Magma)!
+    for (const h of this.run.hazards) {
+      const hx = simXToScreen(h.x);
+      const hy = simYToScreen(h.y);
+      const prog = Math.min(1, h.elapsed / Math.max(0.05, h.delay));
+      const rx = Math.max(54, h.radius * 1.55);
+      const ry = Math.max(22, h.radius * 0.58);
+      const outerCol =
+        h.kind === 'magma_eruption' ? 0xf97316 : h.kind === 'phantom_flame' ? 0x38bdf8 : 0xd946ef;
+      const innerCol =
+        h.kind === 'magma_eruption' ? 0xef4444 : h.kind === 'phantom_flame' ? 0x67e8f9 : 0xf43f5e;
+      g.fillStyle(outerCol, 0.16 + prog * 0.28);
+      g.fillEllipse(hx, hy, rx * 2, ry * 2);
+      g.lineStyle(3.5, outerCol, 0.95);
+      g.strokeEllipse(hx, hy, rx * 2, ry * 2);
+      // Expanding detonation progress fill (when inner reaches outer rim, BOOM!)
+      g.fillStyle(innerCol, 0.36);
+      g.fillEllipse(hx, hy, rx * 2 * prog, ry * 2 * prog);
+      g.lineStyle(2, 0xffffff, 0.8);
+      g.strokeEllipse(hx, hy, rx * 2 * prog, ry * 2 * prog);
+    }
+
     // Player shadow & super-armor ring
     const shScale = Math.max(0.45, 1 - p.z / 280);
     g.fillStyle(0x000000, 0.48);
@@ -2107,6 +2185,7 @@ export default class PlayScene extends Phaser.Scene {
     this.updateAndRenderFloorLoots(dt, px, py, g);
 
     // Hero HD Hand-Painted Sprite with real Dual-Class support (Knight / Starlight Mage)!
+    const dodging = p.state === 'dodge';
     const attacking = p.state === 'attack';
     const running = p.state === 'run' && p.z <= 1;
     const isMage = this.heroClass === 'mage';
@@ -2116,7 +2195,28 @@ export default class PlayScene extends Phaser.Scene {
     let heroScaleX = HERO_DUNGEON_SCALE;
     let heroScaleY = HERO_DUNGEON_SCALE;
 
-    if (attacking) {
+    if (dodging) {
+      heroTex = isMage ? 'mage_cast' : 'hero_guard';
+      heroTilt = p.facing * 14;
+      heroScaleX = HERO_DUNGEON_SCALE * 1.08;
+      heroScaleY = HERO_DUNGEON_SCALE * 0.92;
+      this.afterimageAcc += dt;
+      if (this.afterimageAcc >= 0.025) {
+        this.afterimageAcc = 0;
+        this.spawnAfterimage(
+          px,
+          py - pz,
+          heroTex,
+          p.facing < 0,
+          heroScaleX,
+          heroScaleY,
+          isMage ? 0x38bdf8 : 0xfde047,
+          Math.round(py) - 2,
+          0.62,
+          0.26,
+        );
+      }
+    } else if (attacking) {
       const sk = p.activeSkill;
       if (isMage) {
         heroTex = 'mage_cast';
@@ -2184,6 +2284,8 @@ export default class PlayScene extends Phaser.Scene {
       .setDepth(Math.round(py));
     if (p.flashTimer > 0) {
       this.heroSprite.setTint(0xff4d6d).setTintMode(Phaser.TintModes.FILL);
+    } else if (p.perfectDodgeBuffTimer > 0) {
+      this.heroSprite.setTint(0xfef08a);
     } else if (p.superArmor) {
       this.heroSprite.setTint(0xdbeafe);
     } else {
@@ -2853,6 +2955,51 @@ export default class PlayScene extends Phaser.Scene {
             }
           }
         }
+      } else if (s.vfx === 'perfect_dodge_ring') {
+        // Bullet-time Perfect Dodge prismatic shockwave!
+        const r = 64 + t * 185;
+        v.fillStyle(0xe879f9, a * 0.16);
+        v.fillCircle(s.x, s.y, r);
+        v.lineStyle(6, 0xfde047, a);
+        v.strokeCircle(s.x, s.y, r);
+        v.lineStyle(3, 0x38bdf8, a * 0.95);
+        v.strokeCircle(s.x, s.y, r * 0.72);
+        v.lineStyle(2.5, 0xffffff, a);
+        v.strokeCircle(s.x, s.y, r * 1.15);
+      } else if (s.vfx === 'mage_blink_ring' || s.vfx === 'knight_dodge_ring') {
+        const isBlink = s.vfx === 'mage_blink_ring';
+        const r = 34 + t * 76;
+        v.lineStyle(4, isBlink ? 0x38bdf8 : 0xfde047, a * 0.95);
+        v.strokeEllipse(s.x, s.y + 24, r * 2.1, r * 0.72);
+        v.lineStyle(2.5, 0xffffff, a);
+        v.strokeCircle(s.x, s.y, r * 0.65);
+      } else if (
+        s.vfx === 'hazard_eclipse_pillar' ||
+        s.vfx === 'hazard_phantom_flame' ||
+        s.vfx === 'hazard_magma_eruption'
+      ) {
+        // Boss Phase-2 Signature Ultimate Detonation Columns!
+        const gy = s.y + 36;
+        const isMagma = s.vfx === 'hazard_magma_eruption';
+        const isPhantom = s.vfx === 'hazard_phantom_flame';
+        const cOuter = isMagma ? 0xef4444 : isPhantom ? 0x0284c7 : 0x9333ea;
+        const cMid = isMagma ? 0xf97316 : isPhantom ? 0x38bdf8 : 0xe879f9;
+        const cCore = isMagma ? 0xfef08a : 0xffffff;
+        const colW = (isMagma ? 54 : 44) * (1 - t * 0.42);
+        const colH = 380 * (0.6 + Math.min(1, t * 3) * 0.4);
+        const ringR = 96 + t * 88;
+        v.fillStyle(cOuter, a * 0.34);
+        v.fillRect(s.x - colW, gy - colH, colW * 2, colH);
+        v.fillStyle(cMid, a * 0.62);
+        v.fillRect(s.x - colW * 0.56, gy - colH, colW * 1.12, colH);
+        v.fillStyle(cCore, a * 0.96);
+        v.fillRect(s.x - colW * 0.22, gy - colH, colW * 0.44, colH);
+        v.fillStyle(cMid, a * 0.32);
+        v.fillEllipse(s.x, gy, ringR * 2, ringR * 0.72);
+        v.lineStyle(6, cMid, a);
+        v.strokeEllipse(s.x, gy, ringR * 2, ringR * 0.72);
+        v.lineStyle(3, cCore, a);
+        v.strokeEllipse(s.x, gy, ringR * 1.35, ringR * 0.48);
       } else if (s.vfx === 'starfall_bolt') {
         // 8pc Starlight Set Bonus Proc: sky-piercing sapphire-gold starlight blade!
         v.fillStyle(0x38bdf8, a * 0.42);

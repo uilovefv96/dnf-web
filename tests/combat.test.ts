@@ -409,3 +409,48 @@ test('Projectile damage scales linearly with atkPower (no atkPower^2 bug) and In
     `Inferno boss must survive sustained combat (dmg4=${dmg4}, infernoGolemHp=${infernoGolemHp})`,
   );
 });
+
+test('Dodge i-frames trigger Perfect Dodge bullet-time counter & Enraged Bosses unleash Phase-2 hazard ultimates', () => {
+  const feel = new GameFeelController();
+  feel.triggerPerfectDodge();
+  assert.ok(feel.timeScale > 0 && feel.timeScale < 0.5, 'Perfect dodge must enter crisp bullet-time slow-mo');
+
+  const run = createRunState(true);
+  enterRoom(run, 4); // Boss Golem room
+  // Clear wave 1 so boss_golem spawns
+  run.enemies = [];
+  stepSimulation(run, idleInput(), 0.016);
+  const boss = run.enemies.find((e) => e.type === 'boss_golem')!;
+  assert.ok(boss, 'Magma Colossus boss must spawn in Room 4');
+
+  // Drop boss below 50% HP to trigger Phase-2 enrage, then let it cast Phase-2 hazard ultimate!
+  boss.hp = Math.round(boss.maxHp * 0.4);
+  boss.attackCooldown = 0;
+  boss.x = run.player.x + 120;
+  boss.y = run.player.y;
+  for (let i = 0; i < 60; i++) {
+    stepSimulation(run, idleInput(), 0.016, () => 0.1);
+    if (run.hazards.length > 0) break;
+  }
+  assert.ok(run.hazards.length >= 4, `Enraged boss must spawn Phase-2 hazard zones, got ${run.hazards.length}`);
+  assert.equal(run.hazards[0].kind, 'magma_eruption');
+
+  // Test Perfect Dodge: put player on hazard 0 right as it detonates while dodging!
+  run.player.hp = 800;
+  run.player.maxHp = 1000;
+  run.player.mp = 40;
+  run.player.maxMp = 200;
+  run.player.cooldowns.draw_sword = 5.0;
+  const h0 = run.hazards[0];
+  run.player.x = h0.x;
+  run.player.y = h0.y;
+  h0.elapsed = h0.delay - 0.01;
+
+  const evs = stepSimulation(run, { ...idleInput(), dodgePressed: true }, 0.02, () => 0.5);
+  assert.ok(evs.some((e) => e.type === 'dodge'), 'Dodge input must emit dodge event');
+  assert.ok(evs.some((e) => e.type === 'perfect_dodge'), 'Dodging into detonation must trigger Perfect Dodge!');
+  assert.equal(run.player.hp, 800, 'Perfect Dodge must negate all incoming hazard damage');
+  assert.ok(run.player.mp >= 65, 'Perfect Dodge must restore +25 MP');
+  assert.ok(run.player.cooldowns.draw_sword <= 3.6, 'Perfect Dodge must reduce skill cooldowns by 1.5s');
+  assert.ok(run.player.perfectDodgeBuffTimer > 0, 'Perfect Dodge must grant guaranteed crit counter buff');
+});

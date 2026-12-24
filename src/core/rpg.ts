@@ -232,10 +232,10 @@ export function getClassSlotMeta(
       weapon: { label: '法杖', iconKey: 'equip_mage_weapon' },
       helmet: { label: '法冠', iconKey: 'equip_mage_helmet' },
       armor: { label: '法袍', iconKey: 'equip_mage_armor' },
-      gloves: { label: '法环', iconKey: 'equip_gloves' },
-      boots: { label: '法靴', iconKey: 'equip_boots' },
-      necklace: { label: '秘坠', iconKey: 'equip_necklace' },
-      ring: { label: '魔戒', iconKey: 'equip_ring' },
+      gloves: { label: '法环', iconKey: 'equip_mage_gloves' },
+      boots: { label: '法靴', iconKey: 'equip_mage_boots' },
+      necklace: { label: '秘坠', iconKey: 'equip_mage_necklace' },
+      ring: { label: '魔戒', iconKey: 'equip_mage_ring' },
       cape: { label: '星披', iconKey: 'equip_mage_cape' },
     };
     return mageMap[slot];
@@ -588,7 +588,7 @@ export function createStarterInventory(activeClass: HeroClassId = 'knight'): Rpg
       name: '卓越 · 星穹魔戒',
       rarity: 'epic',
       enhance: 3,
-      iconKey: 'equip_ring',
+      iconKey: 'equip_mage_ring',
       baseAtk: 12,
       baseHp: 20,
       baseMp: 18,

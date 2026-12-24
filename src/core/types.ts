@@ -88,7 +88,7 @@ export interface StageConfig {
   rooms: RoomDef[];
 }
 
-export type ActorState = 'idle' | 'run' | 'jump' | 'attack' | 'hurt' | 'down' | 'dead';
+export type ActorState = 'idle' | 'run' | 'jump' | 'dodge' | 'attack' | 'hurt' | 'down' | 'dead';
 
 export interface PlayerState {
   heroClass: HeroClassId;
@@ -120,6 +120,10 @@ export interface PlayerState {
   hitTargets: Record<number, number>;
   projectileSpawned: boolean;
   cooldowns: Record<SkillId, number>;
+  dodgeTimer: number;
+  dodgeCooldown: number;
+  perfectDodgeWindow: number;
+  perfectDodgeBuffTimer: number;
   invulnTimer: number;
   hurtTimer: number;
   flashTimer: number;
@@ -127,7 +131,7 @@ export interface PlayerState {
   hitCount: number;
   maxCombo: number;
   comboTimer: number;
-  bufferedAction: SkillId | 'jump' | null;
+  bufferedAction: SkillId | 'jump' | 'dodge' | null;
   bufferTimer: number;
 }
 
@@ -165,7 +169,7 @@ export interface EnemyState {
   attackCooldown: number;
   windupTimer: number;
   windupDuration: number;
-  attackPattern: 'melee' | 'ranged' | 'boss_charge' | 'boss_nova';
+  attackPattern: 'melee' | 'ranged' | 'boss_charge' | 'boss_nova' | 'boss_phase2_ult';
   hasHitCurrentSwing: boolean;
   hurtTimer: number;
   flashTimer: number;
@@ -196,6 +200,20 @@ export interface ProjectileState {
   piercing: boolean;
   hitIds: number[];
   style: 'dark_wave' | 'shadow_arrow' | 'arcane_bolt' | 'lightning_chain' | 'star_beam';
+}
+
+export type HazardKind = 'eclipse_pillar' | 'phantom_flame' | 'magma_eruption';
+
+export interface HazardZone {
+  uid: number;
+  kind: HazardKind;
+  x: number;
+  y: number;
+  radius: number;
+  delay: number;
+  elapsed: number;
+  damage: number;
+  detonated: boolean;
 }
 
 export interface DropState {
@@ -273,6 +291,25 @@ export type SimEvent =
       amount: number;
     }
   | {
+      type: 'dodge';
+      x: number;
+      y: number;
+      facing: 1 | -1;
+      heroClass: HeroClassId;
+    }
+  | {
+      type: 'perfect_dodge';
+      x: number;
+      y: number;
+    }
+  | {
+      type: 'hazard_detonate';
+      kind: HazardKind;
+      x: number;
+      y: number;
+      radius: number;
+    }
+  | {
       type: 'jump' | 'land';
       x: number;
       y: number;
@@ -284,6 +321,7 @@ export interface InputSnapshot {
   up: boolean;
   down: boolean;
   jumpPressed: boolean;
+  dodgePressed?: boolean;
   attackPressed: boolean;
   upperPressed: boolean;
   qPressed: boolean;
