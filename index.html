@@ -47,7 +47,9 @@
               <div id="hud-class-tabs" class="class-tabs">
                 <button id="btn-cls-knight" class="class-tab active" data-set-class="knight">⚔圣骑</button>
                 <button id="btn-cls-mage" class="class-tab" data-set-class="mage">✦法师</button>
+                <button id="btn-cls-assassin" class="class-tab" data-set-class="assassin">🗡刺客</button>
               </div>
+              <button id="btn-tower" class="mini-btn tower-mini">无尽塔</button>
               <button id="btn-bounty" class="mini-btn bounty-mini">悬赏<span id="bounty-mini-dot" class="bounty-dot hidden">0</span></button>
               <button id="btn-town" class="mini-btn hidden">回安息镇</button>
               <button id="btn-mute" class="mini-btn">音效:开</button>
@@ -165,8 +167,9 @@
             <div id="modal-inventory" class="rpg-modal hidden">
               <div class="rpg-modal-header">
                 <div class="smith-gold-top class-tabs modal-class-tabs">
-                  <button id="btn-inv-cls-knight" class="class-tab active" data-set-class="knight">⚔ 银锋圣骑</button>
-                  <button id="btn-inv-cls-mage" class="class-tab" data-set-class="mage">✦ 星穹法师</button>
+                  <button id="btn-inv-cls-knight" class="class-tab active" data-set-class="knight">⚔ 圣骑</button>
+                  <button id="btn-inv-cls-mage" class="class-tab" data-set-class="mage">✦ 法师</button>
+                  <button id="btn-inv-cls-assassin" class="class-tab" data-set-class="assassin">🗡 刺客</button>
                 </div>
                 <span class="rpg-modal-title">装备与背包</span>
                 <button class="rpg-close-btn" data-close-rpg>✕</button>
@@ -183,6 +186,7 @@
                     <div id="inv-right-slots" class="slot-col"></div>
                   </div>
                   <div id="inv-set-bonus" class="set-bonus-strip"></div>
+                  <div id="inv-rune-bar" class="inv-rune-strip"></div>
                   <div class="inv-bag-bar">
                     <span id="inv-bag-count">背包 8 / 24</span>
                     <div class="inv-bag-actions">
@@ -199,8 +203,8 @@
                 </div>
               </div>
               <div class="rpg-modal-footer">
-                <span>品质 <em class="c-star">✦ 星辉</em> &gt; <em class="c-leg">传说</em> &gt; <em class="c-epic">卓越</em> &gt; <em class="c-rare">精良</em> &gt; <em class="c-com">普通</em></span>
-                <span>▲ 绿色=比身上好　▼ 红色=比身上差　左键点击穿戴 / 卸下</span>
+                <span>品质 <em class="c-myth">❖ 神话</em> &gt; <em class="c-star">✦ 星辉</em> &gt; <em class="c-leg">传说</em> &gt; <em class="c-epic">卓越</em> &gt; <em class="c-rare">精良</em></span>
+                <span>左键穿戴/卸下　·　<strong>右键装备加锁 🔒 防误卖</strong></span>
               </div>
             </div>
 

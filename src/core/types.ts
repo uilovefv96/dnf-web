@@ -1,5 +1,14 @@
 export type FeedbackTier = 'small' | 'medium' | 'large';
-export type HeroClassId = 'knight' | 'mage';
+export type HeroClassId = 'knight' | 'mage' | 'assassin';
+export type RuneChoice = 'A' | 'B';
+export type TowerAffixId = 'fury' | 'fortified' | 'haste' | 'treasure';
+
+export interface SkillRuneLoadout {
+  s1: RuneChoice;
+  s2: RuneChoice;
+  s3: RuneChoice;
+  s4: RuneChoice;
+}
 
 export type SkillId =
   | 'atk1'
@@ -92,6 +101,7 @@ export type ActorState = 'idle' | 'run' | 'jump' | 'dodge' | 'attack' | 'hurt' |
 
 export interface PlayerState {
   heroClass: HeroClassId;
+  runes: SkillRuneLoadout;
   x: number;
   y: number;
   z: number;
@@ -199,7 +209,7 @@ export interface ProjectileState {
   maxLife: number;
   piercing: boolean;
   hitIds: number[];
-  style: 'dark_wave' | 'shadow_arrow' | 'arcane_bolt' | 'lightning_chain' | 'star_beam';
+  style: 'dark_wave' | 'shadow_arrow' | 'arcane_bolt' | 'lightning_chain' | 'star_beam' | 'venom_dart' | 'crimson_wave';
 }
 
 export type HazardKind = 'eclipse_pillar' | 'phantom_flame' | 'magma_eruption';

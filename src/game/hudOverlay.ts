@@ -74,6 +74,7 @@ export interface HudCallbacks {
   onTriggerSkill: (slot: 1 | 2 | 3 | 4) => void;
   onUsePotion: (kind: 'hp' | 'mp') => void;
   onOpenPanel: (panel: 'inventory' | 'blacksmith' | 'bounty') => void;
+  onOpenTower: () => void;
   onSelectClass: (cls: HeroClassId) => void;
 }
 
@@ -100,6 +101,8 @@ export class HudOverlayController {
   private hudClassTabs = document.getElementById('hud-class-tabs')!;
   private btnClsKnight = document.getElementById('btn-cls-knight')!;
   private btnClsMage = document.getElementById('btn-cls-mage')!;
+  private btnClsAssassin = document.getElementById('btn-cls-assassin')!;
+  private btnTower = document.getElementById('btn-tower')!;
   private btnBounty = document.getElementById('btn-bounty')!;
   private bountyMiniDot = document.getElementById('bounty-mini-dot')!;
   private btnMute = document.getElementById('btn-mute')!;
@@ -169,6 +172,8 @@ export class HudOverlayController {
     this.btnTown.addEventListener('click', () => cb.onReturnTown());
     this.btnClsKnight.addEventListener('click', () => cb.onSelectClass('knight'));
     this.btnClsMage.addEventListener('click', () => cb.onSelectClass('mage'));
+    this.btnClsAssassin.addEventListener('click', () => cb.onSelectClass('assassin'));
+    this.btnTower.addEventListener('click', () => cb.onOpenTower());
     this.btnBounty.addEventListener('click', () => cb.onOpenPanel('bounty'));
     this.btnMute.addEventListener('click', () => cb.onToggleMute());
     this.btnShake.addEventListener('click', () => cb.onToggleShake());
@@ -231,8 +236,10 @@ export class HudOverlayController {
     this.bottomBar.classList.toggle('hidden', !inWorld);
     this.btnTown.classList.toggle('hidden', vm.screen !== 'dungeon');
     this.hudClassTabs.classList.toggle('hidden', vm.screen !== 'town');
+    this.btnTower.classList.toggle('hidden', vm.screen !== 'town');
     this.btnClsKnight.classList.toggle('active', vm.heroClass === 'knight');
     this.btnClsMage.classList.toggle('active', vm.heroClass === 'mage');
+    this.btnClsAssassin.classList.toggle('active', vm.heroClass === 'assassin');
 
     const cMeta = CLASS_META[vm.heroClass];
     if (!this.heroPortraitImg.src.endsWith(cMeta.portraitSrc.replace('./', ''))) {
@@ -253,7 +260,7 @@ export class HudOverlayController {
       }
     });
 
-    // Also swap C / I / B bottom shortcut icons (helmet/armor/weapon -> mage hat/robe/staff!)
+    // Also swap C / I / B bottom shortcut icons for all 3 classes (Knight / Mage / Assassin!)
     const menuIconMap: [string, string][] =
       vm.heroClass === 'mage'
         ? [
@@ -261,11 +268,17 @@ export class HudOverlayController {
             ['btn-open-bag', 'equip_mage_armor'],
             ['btn-open-smith', 'equip_mage_weapon'],
           ]
-        : [
-            ['btn-open-char', 'equip_helmet'],
-            ['btn-open-bag', 'equip_armor'],
-            ['btn-open-smith', 'equip_weapon'],
-          ];
+        : vm.heroClass === 'assassin'
+          ? [
+              ['btn-open-char', 'equip_assassin_helmet'],
+              ['btn-open-bag', 'equip_assassin_armor'],
+              ['btn-open-smith', 'equip_assassin_weapon'],
+            ]
+          : [
+              ['btn-open-char', 'equip_helmet'],
+              ['btn-open-bag', 'equip_armor'],
+              ['btn-open-smith', 'equip_weapon'],
+            ];
     for (const [btnId, iconKey] of menuIconMap) {
       const img = document.querySelector<HTMLImageElement>(`#${btnId} img`);
       if (img && !img.src.endsWith(`assets/icons/${iconKey}.png`)) {

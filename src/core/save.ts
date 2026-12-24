@@ -1,8 +1,14 @@
 import { createInitialBountyState, type BountyProgressState } from './bounty.ts';
-import { ensureDualClassInventory, type RpgInventoryState, type StatAllocation } from './rpg.ts';
-import type { HeroClassId } from './types';
+import {
+  createDefaultRunes,
+  createDefaultRunesByClass,
+  ensureDualClassInventory,
+  type RpgInventoryState,
+  type StatAllocation,
+} from './rpg.ts';
+import type { HeroClassId, SkillRuneLoadout } from './types';
 
-export const SAVE_VERSION = 4;
+export const SAVE_VERSION = 5;
 export const SAVE_PRIMARY_KEY = 'anxizhen_arpg_save_v1';
 export const SAVE_BACKUP_KEY = 'anxizhen_arpg_save_v1_bak';
 
@@ -25,6 +31,8 @@ export interface SaveSnapshotV1 {
   chestOpened: boolean;
   difficulty: DungeonDifficulty;
   heroClass?: HeroClassId;
+  highestTowerFloor?: number;
+  runesByClass?: Record<HeroClassId, SkillRuneLoadout>;
   inventory: RpgInventoryState;
   bounties?: BountyProgressState;
 }
@@ -88,7 +96,27 @@ export function validateAndMigrateSave(raw: unknown): {
         }
       : createInitialBountyState();
 
-  const heroClass: HeroClassId = raw.heroClass === 'mage' ? 'mage' : 'knight';
+  const heroClass: HeroClassId =
+    raw.heroClass === 'mage' ? 'mage' : raw.heroClass === 'assassin' ? 'assassin' : 'knight';
+
+  const rawRunes = isPlainObject(raw.runesByClass) ? raw.runesByClass : null;
+  const parseRuneSet = (obj: unknown): SkillRuneLoadout => {
+    if (!isPlainObject(obj)) return createDefaultRunes();
+    return {
+      s1: obj.s1 === 'B' ? 'B' : 'A',
+      s2: obj.s2 === 'B' ? 'B' : 'A',
+      s3: obj.s3 === 'B' ? 'B' : 'A',
+      s4: obj.s4 === 'B' ? 'B' : 'A',
+    };
+  };
+  const runesByClass: Record<HeroClassId, SkillRuneLoadout> = {
+    knight: parseRuneSet(rawRunes?.knight),
+    mage: parseRuneSet(rawRunes?.mage),
+    assassin: parseRuneSet(rawRunes?.assassin),
+  };
+
+  const highestTowerFloor =
+    typeof raw.highestTowerFloor === 'number' ? Math.max(0, Math.trunc(raw.highestTowerFloor)) : 0;
 
   const snapshot: SaveSnapshotV1 = {
     version: SAVE_VERSION,
@@ -111,6 +139,8 @@ export function validateAndMigrateSave(raw: unknown): {
     chestOpened: Boolean(raw.chestOpened),
     difficulty,
     heroClass,
+    highestTowerFloor,
+    runesByClass: rawRunes ? runesByClass : createDefaultRunesByClass(),
     inventory: ensureDualClassInventory(raw.inventory as unknown as RpgInventoryState, heroClass),
     bounties,
   };

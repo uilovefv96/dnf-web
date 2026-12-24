@@ -30,6 +30,13 @@ export default class BootScene extends Phaser.Scene {
     this.load.image('mage_walk_3', './assets/sprites/mage_walk_3.png');
     this.load.image('mage_cast', './assets/sprites/mage_cast.png');
 
+    this.load.image('assassin_idle', './assets/sprites/assassin_idle.png');
+    this.load.image('assassin_walk_0', './assets/sprites/assassin_walk_0.png');
+    this.load.image('assassin_walk_1', './assets/sprites/assassin_walk_1.png');
+    this.load.image('assassin_walk_2', './assets/sprites/assassin_walk_2.png');
+    this.load.image('assassin_walk_3', './assets/sprites/assassin_walk_3.png');
+    this.load.image('assassin_atk', './assets/sprites/assassin_atk.png');
+
     this.load.image('npc_alchemist', './assets/sprites/npc_alchemist.png');
     this.load.image('npc_blacksmith', './assets/sprites/npc_blacksmith.png');
     this.load.image('npc_merchant', './assets/sprites/npc_merchant.png');
