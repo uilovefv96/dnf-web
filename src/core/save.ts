@@ -20,6 +20,8 @@ export const MAX_CHARACTER_SLOTS = 4;
 
 export type DungeonDifficulty = 'normal' | 'abyss' | 'inferno';
 
+export type ControlScheme = 'wasd' | 'dnf';
+
 export interface GameSettings {
   sfxEnabled: boolean;
   bgmEnabled: boolean;
@@ -27,6 +29,7 @@ export interface GameSettings {
   bgmVolume: number; // 0..1
   shakeEnabled: boolean;
   lowVfx: boolean;
+  controlScheme: ControlScheme;
 }
 
 export function createDefaultSettings(): GameSettings {
@@ -37,6 +40,7 @@ export function createDefaultSettings(): GameSettings {
     bgmVolume: 0.45,
     shakeEnabled: true,
     lowVfx: false,
+    controlScheme: 'wasd',
   };
 }
 
@@ -96,12 +100,20 @@ export interface CharacterSaveSlot {
   bounties: BountyProgressState;
 }
 
+export interface HallOfFameRecord {
+  bestTowerFloor: number;
+  bestTowerHeroName: string;
+  bestTraining20s: number;
+  bestTrainingHeroName: string;
+}
+
 export interface AccountSaveV5 {
   version: number;
   savedAt: number;
   activeCharacterId: string | null;
   sharedStash: EquipItem[];
   epicCodex?: string[];
+  hallOfFame?: HallOfFameRecord;
   settings: GameSettings;
   characters: CharacterSaveSlot[];
 }
@@ -130,7 +142,7 @@ function isPlainObject(v: unknown): v is Record<string, unknown> {
 }
 
 function parseHeroClass(raw: unknown): HeroClassId {
-  if (raw === 'mage' || raw === 'blade' || raw === 'assassin' || raw === 'knight') return raw;
+  if (raw === 'mage' || raw === 'blade' || raw === 'assassin' || raw === 'gunner' || raw === 'knight') return raw;
   return 'knight';
 }
 
@@ -146,6 +158,7 @@ function parseSettings(raw: unknown): GameSettings {
     bgmVolume: clamp01(raw.bgmVolume, def.bgmVolume),
     shakeEnabled: typeof raw.shakeEnabled === 'boolean' ? raw.shakeEnabled : def.shakeEnabled,
     lowVfx: typeof raw.lowVfx === 'boolean' ? raw.lowVfx : def.lowVfx,
+    controlScheme: raw.controlScheme === 'dnf' ? 'dnf' : 'wasd',
   };
 }
 
@@ -245,6 +258,7 @@ function parseSingleCharacterFields(raw: Record<string, unknown>): SaveSnapshotV
     mage: parseRuneSet(rawRunes?.mage),
     assassin: parseRuneSet(rawRunes?.assassin),
     blade: parseRuneSet(rawRunes?.blade),
+    gunner: parseRuneSet(rawRunes?.gunner),
   };
 
   const highestTowerFloor =
@@ -401,6 +415,13 @@ export function validateAndMigrateAccountSave(raw: unknown): {
     const epicCodex: string[] = Array.isArray(raw.epicCodex)
       ? Array.from(new Set(raw.epicCodex.filter((k): k is string => typeof k === 'string')))
       : [];
+    const rawHof = isPlainObject(raw.hallOfFame) ? raw.hallOfFame : null;
+    const hallOfFame: HallOfFameRecord = {
+      bestTowerFloor: typeof rawHof?.bestTowerFloor === 'number' ? Math.max(0, Math.trunc(rawHof.bestTowerFloor)) : 0,
+      bestTowerHeroName: typeof rawHof?.bestTowerHeroName === 'string' ? rawHof.bestTowerHeroName : '',
+      bestTraining20s: typeof rawHof?.bestTraining20s === 'number' ? Math.max(0, Math.trunc(rawHof.bestTraining20s)) : 0,
+      bestTrainingHeroName: typeof rawHof?.bestTrainingHeroName === 'string' ? rawHof.bestTrainingHeroName : '',
+    };
 
     return {
       account: {
@@ -409,6 +430,7 @@ export function validateAndMigrateAccountSave(raw: unknown): {
         activeCharacterId: activeId,
         sharedStash,
         epicCodex,
+        hallOfFame,
         settings: parseSettings(raw.settings),
         characters,
       },
@@ -622,4 +644,36 @@ export function getBrowserStorage(): StorageAdapter | null {
     // ignore
   }
   return null;
+}
+
+const SAVE_CODE_PREFIX = 'ANXIZHEN_V5:';
+
+/** Export full multi-character AccountSaveV5 into a portable UTF-8-safe Base64 backup code. */
+export function exportAccountSaveCode(account: AccountSaveV5): string {
+  const json = JSON.stringify({ ...account, version: SAVE_VERSION, savedAt: Date.now() });
+  const bytes = new TextEncoder().encode(json);
+  let bin = '';
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  return SAVE_CODE_PREFIX + btoa(bin);
+}
+
+/** Validate & import a portable account save code cleanly without risking corrupt state. */
+export function importAccountSaveCode(code: string): { account: AccountSaveV5 | null; error?: string } {
+  const trimmed = code.trim();
+  if (!trimmed.startsWith(SAVE_CODE_PREFIX)) {
+    return { account: null, error: '存档码格式无效（必须以 ANXIZHEN_V5: 开头）' };
+  }
+  try {
+    const b64 = trimmed.slice(SAVE_CODE_PREFIX.length);
+    const bin = atob(b64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const json = new TextDecoder().decode(bytes);
+    const parsed = JSON.parse(json) as unknown;
+    const res = validateAndMigrateAccountSave(parsed);
+    if (!res.account) return { account: null, error: res.error ?? '存档码解析失败' };
+    return { account: res.account };
+  } catch {
+    return { account: null, error: '存档码已损坏或被截断，请检查复制完整性' };
+  }
 }

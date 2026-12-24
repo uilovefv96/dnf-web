@@ -217,5 +217,30 @@
     "vfx": "tempest_domain",
     "moveSpeedX": 0,
     "multiHitInterval": 0.14
+  },
+  "neo_awakening": {
+    "id": "neo_awakening",
+    "nameZh": "二觉·终焉真觉醒",
+    "key": "O",
+    "mpCost": 50,
+    "cooldown": 24.0,
+    "duration": 1.25,
+    "activeStart": 0.14,
+    "activeEnd": 1.1,
+    "cancelStart": 1.15,
+    "damage": 74,
+    "critChance": 0.65,
+    "rangeX": 460,
+    "rangeY": 120,
+    "offsetX": 40,
+    "knockbackX": 90,
+    "launchVz": 260,
+    "hitstun": 0.72,
+    "superArmor": true,
+    "armorBreak": 120,
+    "tier": "large",
+    "vfx": "neo_awakening",
+    "moveSpeedX": 0,
+    "multiHitInterval": 0.16
   }
 }

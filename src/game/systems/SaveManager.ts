@@ -91,6 +91,11 @@ export class AccountSaveManager {
     return this.account.settings;
   }
 
+  importAccount(acc: AccountSaveV5): void {
+    this.account = acc;
+    this.persist();
+  }
+
   resetAll(): void {
     const storage = getBrowserStorage();
     if (storage) clearSavedGame(storage);

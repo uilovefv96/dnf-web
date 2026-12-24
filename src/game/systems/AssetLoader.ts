@@ -43,6 +43,7 @@ const DUNGEON_BUNDLES: Record<DungeonAssetKind, Array<[string, string]>> = {
   raid: [
     ['bg_raid', './assets/bg/raid_bg.webp'],
     ['abyss_pillar', './assets/sprites/abyss_pillar.png'],
+    ['void_orb', './assets/sprites/void_orb.png'],
     ['boss_apostle_hover', './assets/sprites/boss_apostle_hover.png'],
     ['boss_apostle_cast', './assets/sprites/boss_apostle_cast.png'],
   ],

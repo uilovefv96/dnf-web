@@ -8,6 +8,7 @@ import {
 } from '../../core/bounty';
 import { GameFeelController } from '../../core/feel';
 import {
+  buyRaidShopItem,
   CLASS_META,
   collectCodexFromItems,
   computeEnemyCombatPower,
@@ -23,7 +24,9 @@ import {
   grantExperience,
   MATERIAL_META,
   MAX_SKILL_LEVEL,
+  NEO_AWAKENING_META,
   PET_META,
+  RAID_SHOP_OFFERS,
   RARITY_META,
   rollMonsterLootDrop,
   sellBackpackItems,
@@ -208,6 +211,7 @@ const WALK_FRAMES = ['hero_walk_0', 'hero_walk_1', 'hero_walk_2', 'hero_walk_3']
 const MAGE_WALK_FRAMES = ['mage_walk_0', 'mage_walk_1', 'mage_walk_2', 'mage_walk_3'] as const;
 const ASSASSIN_WALK_FRAMES = ['assassin_walk_0', 'assassin_walk_1', 'assassin_walk_2', 'assassin_walk_3'] as const;
 const BLADE_WALK_FRAMES = ['blade_walk_0', 'blade_walk_1', 'blade_walk_2', 'blade_walk_3'] as const;
+const GUNNER_WALK_FRAMES = ['gunner_walk_0', 'gunner_walk_1', 'gunner_walk_2', 'gunner_walk_3'] as const;
 
 // Map simulation logical coords onto expansive 1920x1080 world space!
 function simXToScreen(sx: number): number {
@@ -323,8 +327,13 @@ export default class PlayScene extends Phaser.Scene {
     right: Phaser.Input.Keyboard.Key;
     up: Phaser.Input.Keyboard.Key;
     down: Phaser.Input.Keyboard.Key;
+    w: Phaser.Input.Keyboard.Key;
+    a: Phaser.Input.Keyboard.Key;
+    s: Phaser.Input.Keyboard.Key;
+    d: Phaser.Input.Keyboard.Key;
     shift: Phaser.Input.Keyboard.Key;
   };
+  private controlScheme: 'wasd' | 'dnf' = 'wasd';
 
   private pending = {
     jump: false,
@@ -336,6 +345,7 @@ export default class PlayScene extends Phaser.Scene {
     s2: false,
     s3: false,
     s4: false,
+    neo: false,
     interact: false,
     start: false,
   };
@@ -549,7 +559,9 @@ export default class PlayScene extends Phaser.Scene {
             ? 'assassin_idle'
             : cls === 'blade'
               ? 'blade_idle'
-              : 'hero_idle',
+              : cls === 'gunner'
+                ? 'gunner_idle'
+                : 'hero_idle',
       );
     }
     this.persistProgress();
@@ -626,9 +638,11 @@ export default class PlayScene extends Phaser.Scene {
 
   private applyGameSettings(s: GameSettings): void {
     this.lowVfx = s.lowVfx;
+    this.controlScheme = s.controlScheme ?? 'wasd';
     this.feel.options.shakeStrength = s.shakeEnabled ? 0.85 : 0;
     this.feel.options.muted = !s.sfxEnabled;
     arcadeSound.applySettings(s);
+    hudOverlay.applyControlScheme(this.controlScheme);
     this.pushHud();
   }
 
@@ -702,17 +716,22 @@ export default class PlayScene extends Phaser.Scene {
       right: kb.addKey(Phaser.Input.Keyboard.KeyCodes.RIGHT),
       up: kb.addKey(Phaser.Input.Keyboard.KeyCodes.UP),
       down: kb.addKey(Phaser.Input.Keyboard.KeyCodes.DOWN),
+      w: kb.addKey(Phaser.Input.Keyboard.KeyCodes.W),
+      a: kb.addKey(Phaser.Input.Keyboard.KeyCodes.A),
+      s: kb.addKey(Phaser.Input.Keyboard.KeyCodes.S),
+      d: kb.addKey(Phaser.Input.Keyboard.KeyCodes.D),
       shift: kb.addKey(Phaser.Input.Keyboard.KeyCodes.SHIFT),
     };
 
     const onKeyDown = (ev: KeyboardEvent) => {
       const activeTag = (document.activeElement as HTMLElement | null)?.tagName;
-      if (activeTag === 'INPUT' || activeTag === 'TEXTAREA') return;
+      if (activeTag === 'INPUT' || activeTag === 'TEXTAREA' || activeTag === 'SELECT') return;
 
       const c = ev.code;
-      // Allow holding X in dungeon for smooth DNF-style auto-combo basic attacks!
+      const isWasd = this.controlScheme !== 'dnf';
+      // Allow holding X (or U in WASD mode) in dungeon for smooth auto-combo basic attacks!
       if (ev.repeat) {
-        if (this.mode === 'dungeon' && !this.isModalBlocking() && c === 'KeyX') {
+        if (this.mode === 'dungeon' && !this.isModalBlocking() && (c === 'KeyX' || (isWasd && c === 'KeyU'))) {
           this.pending.attack = true;
         }
         return;
@@ -770,28 +789,36 @@ export default class PlayScene extends Phaser.Scene {
         this.pending.start = true;
       }
       if (this.mode === 'town') {
-        if (c === 'Space' || c === 'Enter' || c === 'KeyX') {
+        if (c === 'Space' || c === 'Enter' || c === 'KeyX' || (isWasd && c === 'KeyF')) {
           this.pending.interact = true;
         }
         return;
       }
       if (this.mode === 'dungeon') {
-        // Pure DNF classic layout:
-        // Arrows = Move, X = Basic Attack, Z = Uppercut, C/Space = Jump, Shift = Dodge, Tab = Pet Skill
-        // A/S/D/F = Skills 1/2/3/4(Awakening), 1/Q = HP Potion, 2/W = MP Potion
         if (c === 'Tab') {
           ev.preventDefault();
           this.pending.petSkill = true;
-        } else if (c === 'KeyC' || c === 'Space') this.pending.jump = true;
+        } else if (c === 'Space' || (!isWasd && c === 'KeyC')) this.pending.jump = true;
         else if (c === 'ShiftLeft' || c === 'ShiftRight') this.pending.dodge = true;
-        else if (c === 'KeyX') this.pending.attack = true;
+        else if (c === 'KeyX' || (isWasd && c === 'KeyU')) this.pending.attack = true;
         else if (c === 'KeyZ') this.pending.upper = true;
-        else if (c === 'KeyA') this.pending.s1 = true;
-        else if (c === 'KeyS') this.pending.s2 = true;
-        else if (c === 'KeyD') this.pending.s3 = true;
-        else if (c === 'KeyF') this.pending.s4 = true;
-        else if (c === 'Digit1' || c === 'KeyQ') this.usePotion('hp');
-        else if (c === 'Digit2' || c === 'KeyW') this.usePotion('mp');
+        else if (isWasd) {
+          if (c === 'KeyH' || c === 'Digit1') this.pending.s1 = true;
+          else if (c === 'KeyJ' || c === 'Digit2') this.pending.s2 = true;
+          else if (c === 'KeyK' || c === 'Digit3') this.pending.s3 = true;
+          else if (c === 'KeyL' || c === 'Digit4') this.pending.s4 = true;
+          else if (c === 'KeyO' || c === 'Digit5') this.pending.neo = true;
+          else if (c === 'KeyQ') this.usePotion('hp');
+          else if (c === 'KeyE') this.usePotion('mp');
+        } else {
+          if (c === 'KeyA') this.pending.s1 = true;
+          else if (c === 'KeyS') this.pending.s2 = true;
+          else if (c === 'KeyD') this.pending.s3 = true;
+          else if (c === 'KeyF') this.pending.s4 = true;
+          else if (c === 'KeyG' || c === 'KeyO' || c === 'Digit5') this.pending.neo = true;
+          else if (c === 'Digit1' || c === 'KeyQ') this.usePotion('hp');
+          else if (c === 'Digit2' || c === 'KeyW') this.usePotion('mp');
+        }
       }
     };
     kb.on('keydown', onKeyDown);
@@ -847,6 +874,7 @@ export default class PlayScene extends Phaser.Scene {
         else if (slot === 2) this.pending.s2 = true;
         else if (slot === 3) this.pending.s3 = true;
         else if (slot === 4) this.pending.s4 = true;
+        else if (slot === 5) this.pending.neo = true;
       },
       onUsePotion: (kind) => this.usePotion(kind),
       onOpenPanel: (panel) => {
@@ -918,7 +946,22 @@ export default class PlayScene extends Phaser.Scene {
         const updated = this.saveManager.updateSettings(patch);
         this.applyGameSettings(updated);
       },
+      onImportAccount: (acc) => {
+        this.saveManager.importAccount(acc);
+        const active = this.saveManager.getActiveCharacter();
+        charSelectOverlay.closeSettings();
+        if (active) {
+          this.applyCharacterSlot(active);
+          charSelectOverlay.close();
+          this.enterTown(true);
+          hudOverlay.showBanner(`📦 存档导入成功！已加载【${active.name}】（Lv.${active.heroLevel}）`);
+        } else {
+          charSelectOverlay.open(true);
+        }
+      },
     });
+
+    this.applyGameSettings(this.saveManager.account.settings);
 
     rpgPanels.bind({
       getInventory: () => this.inventory,
@@ -1749,9 +1792,10 @@ export default class PlayScene extends Phaser.Scene {
         text: '湛蓝晶石洒下柔和的星辉，你的生命与魔力已完全恢复！请选择要前往的冒险秘境（全部支持 普通/深渊/炼狱）：',
         choices: [
           { label: '🎲 异界肉鸽秘境 · 星渊轮回（5关祝福三选一 + 双流派共鸣！）', primary: true, onSelect: () => this.openRiftModal() },
-          { label: '♛ 使徒团本 · 虚空使徒圣殿（安全区机制·爆使徒称号！）', primary: true, onSelect: () => this.openDifficultyModal('raid') },
-          { label: '❖ 无尽深渊爬塔（2层起含深渊柱·刷终极神话装！）', primary: true, onSelect: () => this.openTowerModal() },
-          { label: '🎯 修炼场 · 20 秒打桩测秒伤（实时技能伤害占比）', primary: true, onSelect: () => this.enterDungeon('training', 'normal') },
+          { label: '♛ 使徒团本 · 三阶段虚空攻坚战（破防能量球+安全区·掉使徒印记！）', primary: true, onSelect: () => this.openDifficultyModal('raid') },
+          { label: `🛒 团本商店（当前持有使徒印记：${this.inventory.apostleMarks ?? 0} · 换自选神话武器！）`, primary: true, onSelect: () => this.openRaidShopModal() },
+          { label: '❖ 无尽深渊爬塔（2层起含深渊柱·刷终极神话装！）', onSelect: () => this.openTowerModal() },
+          { label: '🎯 修炼场 · 20 秒打桩测秒伤（免费试放二觉 + 实时 DPS）', onSelect: () => this.enterDungeon('training', 'normal') },
           { label: '晨风原野（野外清剿 → 深渊恶魔柱）', onSelect: () => this.openDifficultyModal('wilds') },
           { label: '✦ 新秘境 · 紫藤古墓（亡灵圣骑）', onSelect: () => this.openDifficultyModal('crypt') },
           { label: '✦ 新秘境 · 炽焰矿坑（熔岩巨像）', onSelect: () => this.openDifficultyModal('volcano') },
@@ -1763,6 +1807,58 @@ export default class PlayScene extends Phaser.Scene {
       this.openDifficultyModal('wilds');
     } else if (id === 'portal_trials') {
       this.openDifficultyModal('trials');
+    }
+  }
+
+  private openRaidShopModal(): void {
+    const marks = this.inventory.apostleMarks ?? 0;
+    const choices = RAID_SHOP_OFFERS.map((offer) => ({
+      label: `${offer.nameZh}（消耗 ${offer.costMarks} 印记）`,
+      primary: marks >= offer.costMarks,
+      onSelect: () => {
+        const res = buyRaidShopItem(this.inventory, this.heroClass, offer.id);
+        if (!res.ok) {
+          hudOverlay.showBanner(`⚠ ${res.reason ?? '兑换失败'}`);
+          this.openRaidShopModal();
+          return;
+        }
+        arcadeSound.playEpicShine();
+        this.syncCodexFromInventory(true);
+        this.persistProgress();
+        this.pushHud();
+        hudOverlay.showBanner(`🎉 ${res.summaryZh ?? '团本商店兑换成功！'}`);
+        this.openRaidShopModal();
+      },
+    }));
+    choices.push({ label: '关闭团本商店', primary: false, onSelect: () => hudOverlay.closeDialogue() });
+    hudOverlay.openDialogue({
+      speaker: `🛒 使徒团本保底商店 · 使徒印记：${marks}`,
+      portraitSrc: './assets/portraits/alchemist_portrait.png',
+      text: `通关「使徒团本 · 三阶段虚空攻坚战」可稳定获取【使徒印记】（普通+4 / 深渊+6 / 炼狱+9），攒够印记可直接保底兑换当前职业（${CLASS_META[this.heroClass].nameZh}）毕业神话武器！`,
+      choices,
+    });
+  }
+
+  private recordHallOfFame(kind: 'tower' | 'training', value: number): void {
+    if (!this.saveManager) return;
+    if (!this.saveManager.account.hallOfFame) {
+      this.saveManager.account.hallOfFame = {
+        bestTowerFloor: 0,
+        bestTowerHeroName: '',
+        bestTraining20s: 0,
+        bestTrainingHeroName: '',
+      };
+    }
+    const hof = this.saveManager.account.hallOfFame;
+    const heroName = `${CLASS_META[this.heroClass].shortZh} Lv.${this.heroLevel}`;
+    if (kind === 'tower' && value > hof.bestTowerFloor) {
+      hof.bestTowerFloor = value;
+      hof.bestTowerHeroName = heroName;
+      this.persistProgress();
+    } else if (kind === 'training' && value > hof.bestTraining20s) {
+      hof.bestTraining20s = value;
+      hof.bestTrainingHeroName = heroName;
+      this.persistProgress();
     }
   }
 
@@ -2012,8 +2108,13 @@ export default class PlayScene extends Phaser.Scene {
   }
 
   private updateTown(dt: number): void {
-    const mx = (this.keys.right.isDown ? 1 : 0) - (this.keys.left.isDown ? 1 : 0);
-    const my = (this.keys.down.isDown ? 1 : 0) - (this.keys.up.isDown ? 1 : 0);
+    const useWasd = this.controlScheme !== 'dnf';
+    const mx =
+      (this.keys.right.isDown || (useWasd && this.keys.d.isDown) ? 1 : 0) -
+      (this.keys.left.isDown || (useWasd && this.keys.a.isDown) ? 1 : 0);
+    const my =
+      (this.keys.down.isDown || (useWasd && this.keys.s.isDown) ? 1 : 0) -
+      (this.keys.up.isDown || (useWasd && this.keys.w.isDown) ? 1 : 0);
 
     const sprint = this.keys.shift.isDown ? 1.35 : 1.0;
     let targetVx = 0;
@@ -2135,7 +2236,9 @@ export default class PlayScene extends Phaser.Scene {
           ? ASSASSIN_WALK_FRAMES
           : this.heroClass === 'blade'
             ? BLADE_WALK_FRAMES
-            : WALK_FRAMES;
+            : this.heroClass === 'gunner'
+              ? GUNNER_WALK_FRAMES
+              : WALK_FRAMES;
     let texKey =
       this.heroClass === 'mage'
         ? 'mage_idle'
@@ -2143,7 +2246,9 @@ export default class PlayScene extends Phaser.Scene {
           ? 'assassin_idle'
           : this.heroClass === 'blade'
             ? 'blade_idle'
-            : 'hero_idle';
+            : this.heroClass === 'gunner'
+              ? 'gunner_idle'
+              : 'hero_idle';
     let strideTilt = 0;
     let shadowPulse = 1;
     let breathScaleY = 1 + Math.sin(this.animClock * 2.8) * 0.012;
@@ -2214,11 +2319,12 @@ export default class PlayScene extends Phaser.Scene {
   private updateDungeon(unscaledDt: number): void {
     const gp = this.gamepad.poll();
     this.lastGamepadConnected = gp.connected;
+    const useWasd = this.controlScheme !== 'dnf';
     const input: InputSnapshot = {
-      left: this.keys.left.isDown || Boolean(gp.snapshot.left),
-      right: this.keys.right.isDown || Boolean(gp.snapshot.right),
-      up: this.keys.up.isDown || Boolean(gp.snapshot.up),
-      down: this.keys.down.isDown || Boolean(gp.snapshot.down),
+      left: this.keys.left.isDown || (useWasd && this.keys.a.isDown) || Boolean(gp.snapshot.left),
+      right: this.keys.right.isDown || (useWasd && this.keys.d.isDown) || Boolean(gp.snapshot.right),
+      up: this.keys.up.isDown || (useWasd && this.keys.w.isDown) || Boolean(gp.snapshot.up),
+      down: this.keys.down.isDown || (useWasd && this.keys.s.isDown) || Boolean(gp.snapshot.down),
       jumpPressed: this.pending.jump || Boolean(gp.snapshot.jumpPressed),
       dodgePressed: this.pending.dodge || Boolean(gp.snapshot.dodgePressed),
       petSkillPressed: this.pending.petSkill || Boolean(gp.snapshot.petSkillPressed),
@@ -2228,6 +2334,7 @@ export default class PlayScene extends Phaser.Scene {
       wPressed: this.pending.s2 || Boolean(gp.snapshot.wPressed),
       ePressed: this.pending.s3 || Boolean(gp.snapshot.ePressed),
       rPressed: this.pending.s4 || Boolean(gp.snapshot.rPressed),
+      neoPressed: this.pending.neo,
     };
     this.pending.jump = false;
     this.pending.dodge = false;
@@ -2238,10 +2345,20 @@ export default class PlayScene extends Phaser.Scene {
     this.pending.s2 = false;
     this.pending.s3 = false;
     this.pending.s4 = false;
+    this.pending.neo = false;
 
     const simDt = this.feel.step(unscaledDt);
     if (simDt > 0) {
+      const wasFin = this.dpsTracker.getSummary(this.heroClass).trainingFinished;
       this.dpsTracker.tick(simDt);
+      const afterSum = this.dpsTracker.getSummary(this.heroClass);
+      if (!wasFin && afterSum.trainingFinished) {
+        this.recordHallOfFame('training', afterSum.totalDamage);
+        arcadeSound.playEpicShine();
+        hudOverlay.showBanner(
+          `🏆 20秒打桩结算！总伤害 ${afterSum.totalDamage.toLocaleString()} · 秒伤 ${afterSum.dps.toLocaleString()}/s`,
+        );
+      }
       const events = stepSimulation(this.run, input, simDt);
       this.handleDungeonEvents(events);
     }
@@ -2371,6 +2488,7 @@ export default class PlayScene extends Phaser.Scene {
       if (this.activeTowerFloor > 0) {
         const clearedFloor = this.activeTowerFloor;
         this.highestTowerFloor = Math.max(this.highestTowerFloor, clearedFloor);
+        this.recordHallOfFame('tower', clearedFloor);
         if (clearedFloor >= 3) this.unlockTitle('tower_conqueror');
         const cfg = getTowerFloorConfig(clearedFloor);
         const rewardGold = Math.round(680 * cfg.rewardMult);
@@ -2428,8 +2546,11 @@ export default class PlayScene extends Phaser.Scene {
       if (this.inventory.backpack.length < 24) this.inventory.backpack.push(bossDrop);
       else if (this.inventory.stash.length < 64) this.inventory.stash.push(bossDrop);
       if (this.dungeonKind === 'raid') {
+        const marks = this.difficulty === 'inferno' ? 9 : this.difficulty === 'abyss' ? 6 : 4;
+        this.inventory.apostleMarks = (this.inventory.apostleMarks ?? 0) + marks;
         this.apostleCleared = true;
         this.unlockTitle('apostle_slayer');
+        hudOverlay.showBanner(`♛ 使徒团本凯旋！获得【使徒印记 ×${marks}】（可去团本商店保底换神话武器！）`);
       }
       this.persistProgress();
       this.mode = 'victory';
@@ -2679,48 +2800,102 @@ export default class PlayScene extends Phaser.Scene {
         const isMage = this.heroClass === 'mage';
         const isAssassin = this.heroClass === 'assassin';
         const isBlade = this.heroClass === 'blade';
+        const isGunner = this.heroClass === 'gunner';
         const px = simXToScreen(this.run.player.x);
         const py = simYToScreen(this.run.player.y);
         const facing = this.run.player.facing;
-        const heavy = ev.skillId === 'atk3' || ev.skillId === 'draw_sword' || ev.skillId === 'dark_tempest';
+        const heavy =
+          ev.skillId === 'atk3' ||
+          ev.skillId === 'draw_sword' ||
+          ev.skillId === 'dark_tempest' ||
+          ev.skillId === 'neo_awakening';
         const runes = this.run.player.runes;
         if (ev.muscleShift) {
           this.vfxEngine.spawnImpactBurst(px, py - 52, 0x38bdf8, 1.15, 0.24);
           this.spawnFloatText(px, py - 118, '✦ 柔化连携 +12%!', '#67e8f9', true);
         }
 
-        if (ev.skillId === 'dark_tempest') {
+        if (ev.skillId === 'neo_awakening') {
+          // Lv.20 SECOND AWAKENING (二觉终焉真觉醒) — Golden-Crimson Colossal Cut-In + 10 Sky Judgment Beams!
+          arcadeSound.playEpicShine();
+          arcadeSound.playSkill(true);
+          this.feel.triggerFlash(0.6);
+          this.feel.addTrauma(0.95);
+          this.feel.zoomBoost = Math.max(this.feel.zoomBoost, 0.11);
+          const neoMeta = NEO_AWAKENING_META[this.heroClass];
+          hudOverlay.triggerAwakeningCutIn(this.heroClass, neoMeta.titleZh, neoMeta.subtitleZh, true);
+          const cx = px + facing * 130;
+          this.vfxEngine.spawnGroundMagicCircle({ x: cx, y: py + 4, color: 0xfde047, scale: 3.4, maxLife: 2.0, rotSpeed: 64 });
+          this.vfxEngine.spawnGroundMagicCircle({ x: cx, y: py + 4, color: 0xf43f5e, scale: 2.5, maxLife: 1.9, rotSpeed: -88 });
+          this.vfxEngine.spawnGroundCrack(cx, py + 6, 0xfde047, 2.2, 2.5);
+          for (let k = 0; k < 10; k++) {
+            this.time.delayedCall(70 + k * 95, () => {
+              if (this.mode !== 'dungeon') return;
+              const bx = cx + (k - 4.5) * 68;
+              const by = py + (k % 2 === 0 ? -24 : 26);
+              const col = k % 2 === 0 ? 0xfde047 : 0xf43f5e;
+              this.feel.addTrauma(0.24);
+              this.vfxEngine.spawnAdditiveBeam({ x: bx, y: by, angleDeg: -90, length: 620, thickness: 88, color: col, maxLife: 0.48 });
+              this.vfxEngine.spawnSlashCrescent({ x: bx, y: by - 48, facing: (k % 2 === 0 ? facing : -facing) as 1 | -1, color: col, scale: 1.7, angleDeg: k % 2 === 0 ? -30 : 30, maxLife: 0.34 });
+              this.vfxEngine.spawnImpactBurst(bx, by - 24, 0xfef08a, 1.9, 0.36);
+              this.vfxEngine.emitParticles({ x: bx, y: by - 24, count: 16, colors: [0xfde047, 0xf43f5e, 0x38bdf8, 0xffffff], biasVy: -200, speedMax: 360, texture: 'vfx_star_burst' });
+            });
+          }
+          this.slashes.push({ x: px, y: py - 62, facing, vfx: 'tempest_domain', life: 0, maxLife: 1.55 });
+        } else if (ev.skillId === 'dark_tempest') {
           arcadeSound.playSkill(true);
           this.feel.triggerFlash(0.42);
           this.feel.addTrauma(0.76);
           this.feel.zoomBoost = Math.max(this.feel.zoomBoost, 0.085);
           // DNF Full-Screen Awakening Character Portrait Cut-In!!
-          const cutInTitle = isAssassin
+          const cutInTitle = isGunner
             ? runes.s4 === 'B'
-              ? '觉醒 · 血月终焉'
-              : '觉醒 · 千影绝杀'
-            : isBlade
+              ? '觉醒 · 绝对零度枪舞'
+              : '觉醒 · 疯狂屠戮'
+            : isAssassin
               ? runes.s4 === 'B'
-                ? '觉醒 · 帝国剑皇降临'
-                : '觉醒 · 绯樱千刃舞'
-              : isMage
+                ? '觉醒 · 血月终焉'
+                : '觉醒 · 千影绝杀'
+              : isBlade
                 ? runes.s4 === 'B'
-                  ? '觉醒 · 灭世星河'
-                  : '觉醒 · 陨星天降'
-                : runes.s4 === 'B'
-                  ? '觉醒 · 终焉圣裁'
-                  : '觉醒 · 暗月圣剑阵';
-          const cutInSub = isAssassin
-            ? 'SHADOW AWAKENING · 暗影真觉醒'
-            : isBlade
-              ? 'SWORD EMPRESS · 圣银剑皇真觉醒'
-              : isMage
-                ? 'ASTRAL AWAKENING · 星穹真觉醒'
-                : 'PALADIN AWAKENING · 圣光真觉醒';
+                  ? '觉醒 · 帝国剑皇降临'
+                  : '觉醒 · 绯樱千刃舞'
+                : isMage
+                  ? runes.s4 === 'B'
+                    ? '觉醒 · 灭世星河'
+                    : '觉醒 · 陨星天降'
+                  : runes.s4 === 'B'
+                    ? '觉醒 · 终焉圣裁'
+                    : '觉醒 · 暗月圣剑阵';
+          const cutInSub = isGunner
+            ? 'RANGER AWAKENING · 银翼枪神真觉醒'
+            : isAssassin
+              ? 'SHADOW AWAKENING · 暗影真觉醒'
+              : isBlade
+                ? 'SWORD EMPRESS · 圣银剑皇真觉醒'
+                : isMage
+                  ? 'ASTRAL AWAKENING · 星穹真觉醒'
+                  : 'PALADIN AWAKENING · 圣光真觉醒';
           hudOverlay.triggerAwakeningCutIn(this.heroClass, cutInTitle, cutInSub);
 
           const cx = px + facing * 120;
-          if (isMage) {
+          if (isGunner) {
+            this.vfxEngine.spawnGroundMagicCircle({ x: cx, y: py + 4, color: 0x38bdf8, scale: 3.0, maxLife: 1.55, rotSpeed: 85 });
+            this.vfxEngine.spawnGroundCrack(cx, py + 6, 0x38bdf8, 1.8, 2.0);
+            for (let k = 0; k < 12; k++) {
+              this.time.delayedCall(55 + k * 72, () => {
+                if (this.mode !== 'dungeon') return;
+                const sx2 = cx + (Math.random() - 0.5) * 380;
+                const sy2 = py - 52 + (Math.random() - 0.5) * 120;
+                const ang = -40 + (k * 37) % 80;
+                const col = k % 2 === 0 ? 0x38bdf8 : 0xfde047;
+                this.feel.addTrauma(0.16);
+                this.vfxEngine.spawnAdditiveBeam({ x: sx2, y: sy2, angleDeg: ang, length: 540, thickness: 28, color: col, maxLife: 0.26, originX: 0.5 });
+                this.vfxEngine.spawnImpactBurst(sx2, sy2, col, 1.35, 0.24);
+                this.vfxEngine.emitParticles({ x: sx2, y: sy2, count: 10, colors: [0x38bdf8, 0xfde047, 0xffffff], speedMax: 320, texture: 'vfx_star_burst' });
+              });
+            }
+          } else if (isMage) {
             this.vfxEngine.spawnGroundMagicCircle({ x: cx, y: py + 4, color: 0xe879f9, scale: 3.0, maxLife: 1.75, rotSpeed: 42 });
             this.vfxEngine.spawnGroundMagicCircle({ x: cx, y: py + 4, color: 0xfde047, scale: 2.2, maxLife: 1.65, rotSpeed: -65 });
             for (let m = 0; m < 6; m++) {
@@ -2813,20 +2988,43 @@ export default class PlayScene extends Phaser.Scene {
             }
           }
 
-          this.slashes.push({
-            x: px,
-            y: py - 62,
-            facing,
-            vfx: isAssassin ? 'assassin_thousand_blades' : isMage ? 'meteor_starfall' : 'tempest_domain',
-            life: 0,
-            maxLife: isAssassin ? 1.45 : isMage ? 1.65 : isBlade ? 1.35 : 1.05,
-          });
+          if (!isGunner) {
+            this.slashes.push({
+              x: px,
+              y: py - 62,
+              facing,
+              vfx: isAssassin ? 'assassin_thousand_blades' : isMage ? 'meteor_starfall' : 'tempest_domain',
+              life: 0,
+              maxLife: isAssassin ? 1.45 : isMage ? 1.65 : isBlade ? 1.35 : 1.05,
+            });
+          }
         } else if (ev.skillId === 'draw_sword') {
           arcadeSound.playSkill(true);
           this.feel.addTrauma(0.45);
           this.feel.zoomBoost = Math.max(this.feel.zoomBoost, 0.055);
           this.feel.triggerFlash(0.24);
-          if (isMage) {
+          if (isGunner) {
+            // Gunner K/D 移动乱射旋风: 360° High-Speed Dual Revolver Bullet Storm (PURE RANGED — ZERO SWORD ARC!)
+            this.vfxEngine.spawnGroundMagicCircle({ x: px, y: py + 4, color: 0x38bdf8, scale: 2.15, maxLife: 0.72, rotSpeed: 140 });
+            for (let b = 0; b < 8; b++) {
+              this.time.delayedCall(b * 42, () => {
+                if (this.mode !== 'dungeon') return;
+                const dirAngle = b % 2 === 0 ? (facing > 0 ? 0 : 180) + (b - 3.5) * 6 : (facing > 0 ? 180 : 0) + (b - 3.5) * 6;
+                const col = b % 2 === 0 ? 0x38bdf8 : 0xfde047;
+                this.vfxEngine.spawnAdditiveBeam({
+                  x: px,
+                  y: py - 56 + ((b % 3) - 1) * 16,
+                  angleDeg: dirAngle,
+                  length: 560,
+                  thickness: 22,
+                  color: col,
+                  maxLife: 0.2,
+                });
+                this.vfxEngine.spawnImpactBurst(px + (b % 2 === 0 ? facing : -facing) * 44, py - 56, col, 1.15, 0.18);
+              });
+            }
+            this.vfxEngine.emitParticles({ x: px, y: py - 54, count: 42, spreadX: 160, colors: [0x38bdf8, 0xfde047, 0xffffff], speedMax: 340, texture: 'vfx_star_burst' });
+          } else if (isMage) {
             // Colossal Additive Solar Laser Beam(s) + Ground Scorch Cracks + 42 Blazing Embers!
             const beamOffsets = runes.s3 === 'B' ? [-44, 0, 44] : [0];
             for (const dy of beamOffsets) {
@@ -2882,19 +3080,40 @@ export default class PlayScene extends Phaser.Scene {
             this.vfxEngine.spawnGroundCrack(px + facing * 155, py + 4, 0xfbbf24, 1.45, 1.6);
             this.vfxEngine.emitParticles({ x: px + facing * 140, y: py - 56, count: 34, spreadX: 220, colors: [0xfde047, 0xf97316, 0xffffff], speedMax: 310, texture: 'vfx_star_burst' });
           }
-          this.slashes.push({
-            x: px,
-            y: py - 54,
-            facing,
-            vfx: isAssassin ? 'assassin_shadow_clones' : isMage ? 'solar_cannon_beam' : 'draw_flash',
-            life: 0,
-            maxLife: isAssassin ? 0.56 : isMage ? 0.72 : 0.32,
-          });
+          if (!isGunner) {
+            this.slashes.push({
+              x: px,
+              y: py - 54,
+              facing,
+              vfx: isAssassin ? 'assassin_shadow_clones' : isMage ? 'solar_cannon_beam' : 'draw_flash',
+              life: 0,
+              maxLife: isAssassin ? 0.56 : isMage ? 0.72 : 0.32,
+            });
+          }
         } else if (ev.skillId === 'wave_sword') {
           arcadeSound.playSkill(false);
           this.feel.addTrauma(0.3);
           this.feel.triggerFlash(0.16);
-          if (isMage) {
+          if (isGunner) {
+            // Gunner J/S 爆头散弹风暴: Wide 5-Beam High-Caliber Revolver Fan Blast (PURE RANGED!)
+            const muzzleX = px + facing * 50;
+            const muzzleY = py - 56;
+            const baseAng = facing > 0 ? 0 : 180;
+            this.vfxEngine.spawnGroundMagicCircle({ x: px, y: py + 4, color: 0xfde047, scale: 1.55, maxLife: 0.52, rotSpeed: 90 });
+            for (const spread of [-18, -9, 0, 9, 18]) {
+              this.vfxEngine.spawnAdditiveBeam({
+                x: muzzleX,
+                y: muzzleY,
+                angleDeg: baseAng + spread,
+                length: 460,
+                thickness: spread === 0 ? 28 : 18,
+                color: spread === 0 ? 0xfde047 : 0x38bdf8,
+                maxLife: 0.22,
+              });
+            }
+            this.vfxEngine.spawnImpactBurst(muzzleX, muzzleY, 0xfde047, 1.55, 0.24);
+            this.vfxEngine.emitParticles({ x: muzzleX, y: muzzleY, count: 30, spreadX: 90, colors: [0xfde047, 0x38bdf8, 0xffffff], speedMax: 320, texture: 'vfx_star_burst' });
+          } else if (isMage) {
             this.vfxEngine.spawnGroundMagicCircle({ x: px, y: py + 4, color: 0x38bdf8, scale: 1.8, maxLife: 0.75, rotSpeed: 65 });
             for (const bx of [px - 88, px, px + 88]) {
               this.vfxEngine.spawnAdditiveBeam({ x: bx, y: py + 4, angleDeg: -90, length: 400, thickness: 48, color: 0x38bdf8, maxLife: 0.36 });
@@ -2916,19 +3135,39 @@ export default class PlayScene extends Phaser.Scene {
             this.vfxEngine.spawnSlashCrescent({ x: px + facing * 46, y: py - 52, facing, color: 0x38bdf8, scale: 1.3, maxLife: 0.28 });
             this.vfxEngine.emitParticles({ x: px, y: py - 48, count: 22, colors: [0xfde047, 0x38bdf8, 0xffffff], biasVy: -150, speedMax: 240 });
           }
-          this.slashes.push({
-            x: px,
-            y: py - 50,
-            facing,
-            vfx: isAssassin ? 'assassin_venom_storm' : isMage ? 'thunder_barrier' : 'shield_dome',
-            life: 0,
-            maxLife: isAssassin ? 0.52 : isMage ? 0.58 : 0.36,
-          });
+          if (!isGunner) {
+            this.slashes.push({
+              x: px,
+              y: py - 50,
+              facing,
+              vfx: isAssassin ? 'assassin_venom_storm' : isMage ? 'thunder_barrier' : 'shield_dome',
+              life: 0,
+              maxLife: isAssassin ? 0.52 : isMage ? 0.58 : 0.36,
+            });
+          }
         } else if (ev.skillId === 'dash_slash') {
           arcadeSound.playSkill(false);
           this.feel.addTrauma(0.28);
           this.feel.triggerFlash(0.16);
-          if (isMage) {
+          if (isGunner) {
+            // Gunner H/A 瞬步滑铲乱射: Low-Slide Dual Revolver Rapid Tracer Salvo (PURE RANGED!)
+            const muzzleX = px + facing * 48;
+            const muzzleY = py - 46;
+            const baseAng = facing > 0 ? 0 : 180;
+            for (const spread of [-10, 0, 10]) {
+              this.vfxEngine.spawnAdditiveBeam({
+                x: muzzleX,
+                y: muzzleY + spread * 0.7,
+                angleDeg: baseAng + spread * 0.5,
+                length: 420,
+                thickness: 18,
+                color: spread === 0 ? 0xfde047 : 0x38bdf8,
+                maxLife: 0.2,
+              });
+            }
+            this.vfxEngine.spawnImpactBurst(muzzleX, muzzleY, 0x38bdf8, 1.35, 0.22);
+            this.vfxEngine.emitParticles({ x: muzzleX, y: muzzleY, count: 26, spreadX: 90, colors: [0x38bdf8, 0xfde047, 0xffffff], speedMax: 300, texture: 'vfx_star_burst' });
+          } else if (isMage) {
             this.vfxEngine.spawnGroundMagicCircle({ x: px, y: py + 4, color: 0x67e8f9, scale: 2.35, maxLife: 0.85, rotSpeed: 48 });
             this.vfxEngine.spawnGroundCrack(px, py + 4, 0x38bdf8, 1.55, 1.5);
             this.vfxEngine.spawnImpactBurst(px, py - 38, 0x67e8f9, 1.7, 0.36);
@@ -2948,17 +3187,45 @@ export default class PlayScene extends Phaser.Scene {
             this.vfxEngine.spawnSlashCrescent({ x: px + facing * 52, y: py - 48, facing, color: 0x22d3ee, scale: 1.35, maxLife: 0.26 });
             this.vfxEngine.emitParticles({ x: px + facing * 42, y: py - 48, count: 22, colors: [0x22d3ee, 0xfde047, 0xffffff], speedMax: 280 });
           }
-          this.slashes.push({
-            x: px,
-            y: py - 46,
-            facing,
-            vfx: isAssassin ? 'assassin_backstab' : isMage ? 'frost_nova' : 'dash_streak',
-            life: 0,
-            maxLife: isAssassin ? 0.42 : isMage ? 0.68 : 0.24,
-          });
+          if (!isGunner) {
+            this.slashes.push({
+              x: px,
+              y: py - 46,
+              facing,
+              vfx: isAssassin ? 'assassin_backstab' : isMage ? 'frost_nova' : 'dash_streak',
+              life: 0,
+              maxLife: isAssassin ? 0.42 : isMage ? 0.68 : 0.24,
+            });
+          }
         } else {
           arcadeSound.playSlash(heavy);
-          if (isMage && ev.skillId === 'upper') {
+          if (isGunner) {
+            // Gunner Basic Attacks (atk1/atk2/atk3/air_slash) & Upper (Z): 100% PURE RANGED MUZZLE FLASH + TRACER BEAM (ZERO SWORD ARC!)
+            const muzzleX = px + facing * 52;
+            const muzzleY = py - 58;
+            const baseAng = facing > 0 ? 0 : 180;
+            if (ev.skillId === 'upper') {
+              this.feel.addTrauma(0.18);
+              this.vfxEngine.spawnAdditiveBeam({ x: muzzleX, y: muzzleY, angleDeg: baseAng - facing * 12, length: 480, thickness: 26, color: 0x38bdf8, maxLife: 0.22 });
+              this.vfxEngine.spawnImpactBurst(muzzleX, muzzleY, 0xfde047, 1.35, 0.22);
+              this.vfxEngine.emitParticles({ x: muzzleX, y: muzzleY, count: 18, colors: [0x38bdf8, 0xfde047, 0xffffff], biasVy: -160, speedMax: 280, texture: 'vfx_star_burst' });
+            } else if (ev.skillId === 'atk3') {
+              for (const spread of [-8, 0, 8]) {
+                this.vfxEngine.spawnAdditiveBeam({ x: muzzleX, y: muzzleY + spread * 0.6, angleDeg: baseAng + spread * 0.45, length: 380, thickness: 16, color: spread === 0 ? 0xfde047 : 0x38bdf8, maxLife: 0.16 });
+              }
+              this.vfxEngine.spawnImpactBurst(muzzleX, muzzleY, 0xfde047, 1.25, 0.18);
+              this.vfxEngine.emitParticles({ x: muzzleX, y: muzzleY, count: 14, colors: [0xfde047, 0x38bdf8, 0xffffff], speedMax: 240, texture: 'vfx_star_burst' });
+            } else if (ev.skillId === 'atk2') {
+              this.vfxEngine.spawnAdditiveBeam({ x: muzzleX, y: muzzleY - 8, angleDeg: baseAng, length: 320, thickness: 12, color: 0x38bdf8, maxLife: 0.13 });
+              this.vfxEngine.spawnAdditiveBeam({ x: muzzleX - facing * 6, y: muzzleY + 6, angleDeg: baseAng, length: 300, thickness: 12, color: 0xfde047, maxLife: 0.13 });
+              this.vfxEngine.spawnImpactBurst(muzzleX, muzzleY - 4, 0x38bdf8, 0.95, 0.14);
+              this.vfxEngine.emitParticles({ x: muzzleX, y: muzzleY, count: 9, colors: [0xfde047, 0x38bdf8, 0xffffff], speedMax: 210 });
+            } else {
+              this.vfxEngine.spawnAdditiveBeam({ x: muzzleX, y: muzzleY, angleDeg: baseAng, length: 300, thickness: 12, color: 0xfde047, maxLife: 0.12 });
+              this.vfxEngine.spawnImpactBurst(muzzleX, muzzleY, 0xfde047, 0.85, 0.13);
+              this.vfxEngine.emitParticles({ x: muzzleX, y: muzzleY, count: 7, colors: [0xfde047, 0x38bdf8, 0xffffff], speedMax: 190 });
+            }
+          } else if (isMage && ev.skillId === 'upper') {
             const tx = px + facing * 195;
             this.feel.addTrauma(0.24);
             this.vfxEngine.spawnGroundMagicCircle({ x: tx, y: py + 4, color: 0x38bdf8, scale: 1.45, maxLife: 0.65, rotSpeed: 80 });
@@ -3003,29 +3270,31 @@ export default class PlayScene extends Phaser.Scene {
             });
             this.vfxEngine.emitParticles({ x: px + facing * 52, y: py - 52, count: heavy ? 14 : 6, colors: [col, 0xfef08a, 0xffffff], speedMax: 220 });
           }
-          this.slashes.push({
-            x: px + (isMage && ev.skillId === 'upper' ? facing * 195 : 0),
-            y: py - 54,
-            facing,
-            vfx:
-              isMage && ev.skillId === 'upper'
-                ? 'mage_star_pillar'
-                : isMage
-                  ? heavy
-                    ? 'mage_cast_heavy'
-                    : 'mage_cast_circle'
-                  : isAssassin
+          if (!isGunner) {
+            this.slashes.push({
+              x: px + (isMage && ev.skillId === 'upper' ? facing * 195 : 0),
+              y: py - 54,
+              facing,
+              vfx:
+                isMage && ev.skillId === 'upper'
+                  ? 'mage_star_pillar'
+                  : isMage
                     ? heavy
-                      ? 'assassin_cross_slash'
-                      : 'slash_light'
-                    : ev.skillId === 'upper'
-                      ? 'upper_arc'
-                      : heavy
-                        ? 'slash_heavy'
-                        : 'slash_light',
-            life: 0,
-            maxLife: isMage && ev.skillId === 'upper' ? 0.48 : isMage ? (heavy ? 0.32 : 0.22) : heavy ? 0.24 : 0.18,
-          });
+                      ? 'mage_cast_heavy'
+                      : 'mage_cast_circle'
+                    : isAssassin
+                      ? heavy
+                        ? 'assassin_cross_slash'
+                        : 'slash_light'
+                      : ev.skillId === 'upper'
+                        ? 'upper_arc'
+                        : heavy
+                          ? 'slash_heavy'
+                          : 'slash_light',
+              life: 0,
+              maxLife: isMage && ev.skillId === 'upper' ? 0.48 : isMage ? (heavy ? 0.32 : 0.22) : heavy ? 0.24 : 0.18,
+            });
+          }
         }
       } else if (ev.type === 'hit') {
         const sx = simXToScreen(ev.x);
@@ -3106,6 +3375,36 @@ export default class PlayScene extends Phaser.Scene {
             ev.crit ? '#fde047' : isMage ? '#e0f2fe' : isAssassin ? '#fda4af' : '#ffffff',
             Boolean(ev.crit),
           );
+        }
+      } else if (ev.type === 'ailment_tick') {
+        const sx = simXToScreen(ev.x);
+        const sy = simYToScreen(ev.y) - 64;
+        this.dpsTracker.recordHit(ev.damage, 'ailment');
+        if (ev.kind === 'bleed_burst') {
+          this.vfxEngine.spawnImpactBurst(sx, sy, 0xf43f5e, 1.45, 0.28);
+          this.spawnFloatText(sx, sy - 20, `🩸 出血爆发 ${ev.damage}!!`, '#fb7185', true);
+        } else if (ev.kind === 'burn_detonate') {
+          this.vfxEngine.spawnImpactBurst(sx, sy, 0xf97316, 1.55, 0.3);
+          this.spawnFloatText(sx, sy - 20, `🔥 灼烧引爆 ${ev.damage}!!`, '#fb923c', true);
+        } else if (ev.kind === 'shock') {
+          this.spawnFloatText(sx + 18, sy - 10, `⚡ 感电 +${ev.damage}`, '#fde047', false);
+        } else if (ev.kind === 'bleed') {
+          this.spawnFloatText(sx - 18, sy, `🩸 -${ev.damage}`, '#fda4af', false);
+        } else {
+          this.spawnFloatText(sx + 14, sy, `🔥 -${ev.damage}`, '#fdba74', false);
+        }
+      } else if (ev.type === 'void_orb_break') {
+        const sx = simXToScreen(ev.x);
+        const sy = simYToScreen(ev.y);
+        arcadeSound.playEpicShine();
+        this.feel.triggerFlash(0.4);
+        this.feel.addTrauma(0.65);
+        this.vfxEngine.spawnAdditiveBeam({ x: sx, y: sy + 4, angleDeg: -90, length: 560, thickness: 110, color: 0x38bdf8, maxLife: 0.56 });
+        this.vfxEngine.emitParticles({ x: sx, y: sy - 42, count: 36, colors: [0x38bdf8, 0xe879f9, 0xfde047, 0xffffff], speedMax: 340, texture: 'vfx_star_burst' });
+        if (ev.remainingOrbs === 0) {
+          hudOverlay.showBanner('✦ 全部虚空能量核粉碎！使徒护盾瓦解 · 获得 15 秒 +18% 破防爆发增伤！');
+        } else {
+          hudOverlay.showBanner(`✦ 击碎虚空能量核！剩余 ${ev.remainingOrbs} 颗能量核待粉碎！`);
         }
       } else if (ev.type === 'pet_skill') {
         const sx = simXToScreen(ev.x);
@@ -3404,20 +3703,25 @@ export default class PlayScene extends Phaser.Scene {
     const isMage = this.heroClass === 'mage';
     const isAssassin = this.heroClass === 'assassin';
     const isBlade = this.heroClass === 'blade';
+    const isGunner = this.heroClass === 'gunner';
     const walkFrames = isMage
       ? MAGE_WALK_FRAMES
       : isAssassin
         ? ASSASSIN_WALK_FRAMES
         : isBlade
           ? BLADE_WALK_FRAMES
-          : WALK_FRAMES;
+          : isGunner
+            ? GUNNER_WALK_FRAMES
+            : WALK_FRAMES;
     let heroTex = isMage
       ? 'mage_idle'
       : isAssassin
         ? 'assassin_idle'
         : isBlade
           ? 'blade_idle'
-          : 'hero_idle';
+          : isGunner
+            ? 'gunner_idle'
+            : 'hero_idle';
     let heroTilt = 0;
     let heroScaleX = HERO_DUNGEON_SCALE;
     let heroScaleY = HERO_DUNGEON_SCALE;
@@ -3454,6 +3758,9 @@ export default class PlayScene extends Phaser.Scene {
       if (isMage) {
         heroTex = 'mage_cast';
         heroScaleX = HERO_DUNGEON_SCALE * 1.05;
+      } else if (isGunner) {
+        heroTex = 'gunner_attack';
+        heroScaleX = HERO_DUNGEON_SCALE * 1.06;
       } else if (isBlade) {
         if (sk === 'dark_tempest') {
           const flurry = ['blade_attack', 'blade_atk_2', 'blade_atk_3'] as const;
@@ -3752,6 +4059,7 @@ export default class PlayScene extends Phaser.Scene {
   }
 
   private resolveEnemySpriteKey(e: EnemyState): string {
+    if (e.type === 'void_orb') return 'void_orb';
     if (e.kind === 'pillar' || e.kind === 'dummy') return 'abyss_pillar';
     const walkFrame = Math.floor(this.animClock * (e.kind === 'elite' ? 5.2 : 7.5) + e.uid) % 2;
     if (e.type === 'boss_apostle') {
@@ -3901,6 +4209,18 @@ export default class PlayScene extends Phaser.Scene {
         v.strokeEllipse(x + dir * 12, y, 26, 78 + pulse);
         v.lineStyle(3, 0xe879f9, 0.8);
         v.strokeEllipse(x - dir * 38, y, 20, 62);
+      } else if (pr.style === 'silver_bullet') {
+        // High-Velocity Silver-Wing Gunner Cyan-Gold Piercing Revolver Tracer + Shock Ring!
+        v.fillStyle(0x0284c7, 0.38);
+        v.fillEllipse(x - dir * 42, y, 134, 18);
+        v.fillStyle(0x38bdf8, 0.9);
+        v.fillEllipse(x - dir * 22, y, 88, 9);
+        v.fillStyle(0xfde047, 1);
+        v.fillEllipse(x + dir * 10, y, 30, 7);
+        v.fillStyle(0xffffff, 1);
+        v.fillCircle(x + dir * 18, y, 5);
+        v.lineStyle(2, 0xe0f2fe, 0.8);
+        v.strokeEllipse(x + dir * 2, y, 8, 22);
       } else if (pr.style === 'venom_dart') {
         // Spinning Assassin Emerald Venom Shuriken / Dagger with toxic green trail!
         const spin = this.animClock * 24 + pr.uid;
@@ -4753,7 +5073,9 @@ export default class PlayScene extends Phaser.Scene {
         s2: p.cooldowns.wave_sword,
         s3: p.cooldowns.draw_sword,
         s4: p.cooldowns.dark_tempest,
+        s5: p.cooldowns.neo_awakening,
       },
+      neoUnlocked: this.heroLevel >= 20 || this.dungeonKind === 'training',
       shakeOn: this.feel.options.shakeStrength > 0,
       muted: arcadeSound.muted,
       gamepadConnected: this.lastGamepadConnected,

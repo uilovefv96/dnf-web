@@ -295,6 +295,106 @@ export function computeCodexBonus(codex: string[]): {
   };
 }
 
+export const NEO_AWAKENING_META: Record<HeroClassId, { titleZh: string; subtitleZh: string }> = {
+  knight: { titleZh: '二觉 · 创世圣光裁决', subtitleZh: 'NEO PALADIN · 二次真觉醒奥义' },
+  mage: { titleZh: '二觉 · 苍穹星河湮灭', subtitleZh: 'NEO ARCHMAGE · 二次真觉醒奥义' },
+  assassin: { titleZh: '二觉 · 猩红影界终焉', subtitleZh: 'NEO SHADOW · 二次真觉醒奥义' },
+  blade: { titleZh: '二觉 · 圣银万刃归宗', subtitleZh: 'NEO EMPRESS · 二次真觉醒奥义' },
+  gunner: { titleZh: '二觉 · 第七翼动银翼天罚', subtitleZh: 'NEO RANGER · 二次真觉醒奥义' },
+};
+
+export type RaidShopItemId = 'mythic_weapon_box' | 'apostle_orb_pack' | 'starlight_armor_box';
+
+export interface RaidShopOffer {
+  id: RaidShopItemId;
+  nameZh: string;
+  costMarks: number;
+  descZh: string;
+}
+
+export const RAID_SHOP_OFFERS: RaidShopOffer[] = [
+  {
+    id: 'mythic_weapon_box',
+    nameZh: '❖ 自选职业神话武器礼盒',
+    costMarks: 10,
+    descZh: '保底开启当前职业【❖ 神话 +10 毕业武器】直接入包！',
+  },
+  {
+    id: 'starlight_armor_box',
+    nameZh: '✦ 团本星辉/神话防具礼盒',
+    costMarks: 8,
+    descZh: '开启当前职业【+9 星辉或神话防具/饰品】',
+  },
+  {
+    id: 'apostle_orb_pack',
+    nameZh: '● 使徒宝珠与增幅材料包',
+    costMarks: 6,
+    descZh: '立刻获得 混元核 ×3 + 魂晶 ×6 + 律石 ×3',
+  },
+];
+
+export function amplifyEquipment(
+  inv: RpgInventoryState,
+  item: EquipItem,
+  currentGold: number,
+): { ok: boolean; newGold: number; reason?: string } {
+  if (item.enhance < 10) return { ok: false, newGold: currentGold, reason: '需先将装备强化至 +10 才可开启红字增幅' };
+  const curAmp = item.ampLevel ?? 0;
+  if (curAmp >= 12) return { ok: false, newGold: currentGold, reason: '红字增幅已达上限 +红12' };
+  const goldCost = 220 + (curAmp + 1) * 140;
+  const chaosCost = 1 + Math.floor(curAmp / 3);
+  if (currentGold < goldCost) return { ok: false, newGold: currentGold, reason: `金币不足（需 ${goldCost} G）` };
+  if (inv.materials.chaosCore < chaosCost)
+    return { ok: false, newGold: currentGold, reason: `混元核不足（需 ${chaosCost}）` };
+  inv.materials.chaosCore -= chaosCost;
+  item.ampLevel = curAmp + 1;
+  return { ok: true, newGold: currentGold - goldCost };
+}
+
+export function buyRaidShopItem(
+  inv: RpgInventoryState,
+  heroClass: HeroClassId,
+  offerId: RaidShopItemId,
+  rng: () => number = Math.random,
+): { ok: boolean; reason?: string; item?: EquipItem; summaryZh?: string } {
+  const offer = RAID_SHOP_OFFERS.find((o) => o.id === offerId);
+  if (!offer) return { ok: false, reason: '商品不存在' };
+  const marks = inv.apostleMarks ?? 0;
+  if (marks < offer.costMarks) {
+    return { ok: false, reason: `使徒印记不足（持有 ${marks} / 需要 ${offer.costMarks}）` };
+  }
+  if (offerId !== 'apostle_orb_pack' && inv.backpack.length >= 24 && inv.stash.length >= 64) {
+    return { ok: false, reason: '背包与储藏箱均已满，请先清理空间' };
+  }
+  inv.apostleMarks = marks - offer.costMarks;
+
+  if (offerId === 'apostle_orb_pack') {
+    inv.materials.chaosCore += 3;
+    inv.materials.soulCrystal += 6;
+    inv.materials.runeStone += 3;
+    return { ok: true, summaryZh: '兑换成功！获得 混元核×3、魂晶×6、律石×3' };
+  }
+  if (offerId === 'mythic_weapon_box') {
+    const item = generateDungeonLoot(true, 'inferno', () => 0.01, heroClass, 5);
+    item.slot = 'weapon';
+    const meta = getClassSlotMeta('weapon', heroClass);
+    item.iconKey = meta.iconKey;
+    item.rarity = 'mythic';
+    item.enhance = 10;
+    item.name = `神话 · 使徒团本${meta.label}`;
+    item.baseAtk = Math.round(item.baseAtk * 1.15);
+    if (inv.backpack.length < 24) inv.backpack.push(item);
+    else inv.stash.push(item);
+    return { ok: true, item, summaryZh: `团本保底出货！获得【${item.name} +${item.enhance}】` };
+  }
+  const armorItem = generateDungeonLoot(true, 'inferno', rng, heroClass, 4);
+  if (armorItem.rarity !== 'mythic') armorItem.rarity = 'starlight';
+  armorItem.enhance = Math.max(9, armorItem.enhance);
+  if (inv.backpack.length < 24) inv.backpack.push(armorItem);
+  else inv.stash.push(armorItem);
+  return { ok: true, item: armorItem, summaryZh: `兑换成功！获得【${armorItem.name} +${armorItem.enhance}】` };
+}
+
 export function inheritEquipment(
   source: EquipItem,
   target: EquipItem,
@@ -306,18 +406,22 @@ export function inheritEquipment(
   if ((source.heroClass ?? 'knight') !== (target.heroClass ?? 'knight')) {
     return { ok: false, newGold: currentGold, reason: '仅支持同职业装备互相继承' };
   }
-  if (source.enhance <= 0 && !source.enchant) {
-    return { ok: false, newGold: currentGold, reason: '源装备没有可继承的强化等级或附魔宝珠' };
+  if (source.enhance <= 0 && !source.enchant && !(source.ampLevel && source.ampLevel > 0)) {
+    return { ok: false, newGold: currentGold, reason: '源装备没有可继承的强化、红字增幅或附魔宝珠' };
   }
   if (currentGold < FEE) return { ok: false, newGold: currentGold, reason: `金币不足（继承需 ${FEE} G）` };
 
   if (source.enhance > target.enhance) {
     target.enhance = source.enhance;
   }
+  if ((source.ampLevel ?? 0) > (target.ampLevel ?? 0)) {
+    target.ampLevel = source.ampLevel;
+  }
   if (source.enchant) {
     target.enchant = source.enchant;
   }
   source.enhance = 0;
+  source.ampLevel = 0;
   source.enchant = undefined;
   return { ok: true, newGold: currentGold - FEE };
 }
@@ -478,6 +582,7 @@ export interface EquipItem {
   critBonus: number; // percentage points, e.g. 6 = +6%
   affixText: string;
   enchant?: EnchantId;
+  ampLevel?: number; // Red Amplification +0..+12 (unlocks at enhance >= +10!)
   locked?: boolean;
 }
 
@@ -489,6 +594,7 @@ export interface RpgInventoryState {
   backpack: EquipItem[]; // max 24
   stash: EquipItem[]; // max 64
   materials: Record<MaterialKey, number>;
+  apostleMarks?: number; // Earned from 3-Stage Apostle Raid -> spend in Raid Shop!
 }
 
 export interface SetBonusSummary {
@@ -607,6 +713,23 @@ export const CLASS_META: Record<HeroClassId, ClassMeta> = {
       upper: '影跃挑刃',
     },
   },
+  gunner: {
+    id: 'gunner',
+    nameZh: '银翼枪神',
+    shortZh: '🔫枪神',
+    titleZh: '双枪乱射 · 全屏弹幕',
+    portraitSrc: './assets/portraits/gunner_portrait.png',
+    idleSpriteSrc: './assets/sprites/gunner_idle.png',
+    skillIcons: ['icon_gunner_1', 'icon_gunner_2', 'icon_gunner_3', 'icon_gunner_4'],
+    skills: {
+      s1: 'H 瞬步滑铲乱射',
+      s2: 'J 爆头散弹风暴',
+      s3: 'K 移动乱射旋风',
+      s4: 'L 觉醒·疯狂屠戮',
+      basic: '双枪极速连射',
+      upper: '踏射回旋踢',
+    },
+  },
 };
 
 export interface SkillRuneOption {
@@ -695,6 +818,24 @@ export const SKILL_RUNE_DEFS: Record<HeroClassId, ClassSkillRunesDef> = {
       { id: 'B', nameZh: '帝国剑皇降临', effectZh: '剑阵范围扩大，终焉爆发伤害提升' },
     ],
   },
+  gunner: {
+    s1: [
+      { id: 'A', nameZh: '瞬步滑铲乱射', effectZh: '高速滑铲突进并倾泻 3 连穿透银弹' },
+      { id: 'B', nameZh: '爆裂左轮齐射', effectZh: '滑铲追加 5 向穿甲爆裂银弹覆盖全场' },
+    ],
+    s2: [
+      { id: 'A', nameZh: '爆头散弹风暴', effectZh: '近中程 5 发扇形高暴击左轮爆头散射' },
+      { id: 'B', nameZh: '感电穿甲弹幕', effectZh: '散弹威力与暴击提升，高频触发感电追伤' },
+    ],
+    s3: [
+      { id: 'A', nameZh: '移动乱射旋风', effectZh: '360 度双枪高速旋风扫射全屏敌人' },
+      { id: 'B', nameZh: '猩红爆头处决', effectZh: '乱射破盾翻倍，叠加满层出血爆发' },
+    ],
+    s4: [
+      { id: 'A', nameZh: '疯狂屠戮', effectZh: '银翼交叉弹幕与天降星光轨道炮轰炸' },
+      { id: 'B', nameZh: '绝对零度枪舞', effectZh: '全屏弹幕扩大，觉醒爆发伤害 +30%' },
+    ],
+  },
 };
 
 export function createDefaultRunes(): SkillRuneLoadout {
@@ -707,6 +848,7 @@ export function createDefaultRunesByClass(): Record<HeroClassId, SkillRuneLoadou
     mage: createDefaultRunes(),
     assassin: createDefaultRunes(),
     blade: createDefaultRunes(),
+    gunner: createDefaultRunes(),
   };
 }
 
@@ -793,6 +935,19 @@ export function getClassSlotMeta(
     };
     return mageMap[slot];
   }
+  if (heroClass === 'gunner') {
+    const gunnerMap: Record<EquipSlot, { label: string; iconKey: string }> = {
+      weapon: { label: '银翼双左轮', iconKey: 'equip_gunner_weapon' },
+      helmet: { label: '战术瞄准镜', iconKey: 'equip_gunner_helmet' },
+      armor: { label: '苍蓝游侠风衣', iconKey: 'equip_gunner_armor' },
+      gloves: { label: '快枪手护腕', iconKey: 'equip_gunner_gloves' },
+      boots: { label: '疾风滑铲靴', iconKey: 'equip_gunner_boots' },
+      necklace: { label: '银弹吊坠', iconKey: 'equip_gunner_necklace' },
+      ring: { label: '爆头瞄准戒', iconKey: 'equip_gunner_ring' },
+      cape: { label: '银翼战披', iconKey: 'equip_gunner_cape' },
+    };
+    return gunnerMap[slot];
+  }
   if (heroClass === 'blade') {
     const bladeMap: Record<EquipSlot, { label: string; iconKey: string }> = {
       weapon: { label: '圣银巨剑', iconKey: 'equip_blade_weapon' },
@@ -877,7 +1032,7 @@ const ASSASSIN_AFFIX_POOL = [
 let uidSeq = 100;
 
 export function itemScore(item: EquipItem): number {
-  const enhFactor = 1 + item.enhance * 0.085;
+  const enhFactor = 1 + item.enhance * 0.085 + (item.ampLevel ?? 0) * 0.12;
   const rMult = RARITY_META[item.rarity].mult;
   const ench = item.enchant ? ENCHANT_META[item.enchant] : null;
   const enchScore = ench ? ench.atkBonus * 2.2 + ench.hpBonus * 0.45 + ench.critBonus * 5 : 0;
@@ -895,14 +1050,15 @@ export function itemEffectiveStats(item: EquipItem): {
   mp: number;
   crit: number;
 } {
-  const enhFactor = 1 + item.enhance * 0.085;
+  const amp = item.ampLevel ?? 0;
+  const enhFactor = 1 + item.enhance * 0.085 + amp * 0.12;
   const rMult = RARITY_META[item.rarity].mult;
   const ench = item.enchant ? ENCHANT_META[item.enchant] : null;
   return {
-    atk: Math.round(item.baseAtk * enhFactor * rMult) + (ench?.atkBonus ?? 0),
-    hp: Math.round(item.baseHp * enhFactor * rMult) + (ench?.hpBonus ?? 0),
+    atk: Math.round(item.baseAtk * enhFactor * rMult) + (ench?.atkBonus ?? 0) + amp * 8,
+    hp: Math.round(item.baseHp * enhFactor * rMult) + (ench?.hpBonus ?? 0) + amp * 22,
     mp: Math.round(item.baseMp * enhFactor * rMult),
-    crit: Math.round(item.critBonus * (1 + item.enhance * 0.03)) + (ench?.critBonus ?? 0),
+    crit: Math.round(item.critBonus * (1 + item.enhance * 0.03)) + (ench?.critBonus ?? 0) + Math.floor(amp * 0.5),
   };
 }
 
@@ -1021,12 +1177,46 @@ export function createStarterAssassinEquipped(): EquippedSlots {
   };
 }
 
+export function createStarterGunnerEquipped(): EquippedSlots {
+  return {
+    ...createEmptySlots(),
+    weapon: {
+      uid: `eq_${++uidSeq}`,
+      slot: 'weapon',
+      heroClass: 'gunner',
+      name: '精良 · 银翼制式双左轮',
+      rarity: 'rare',
+      enhance: 2,
+      iconKey: 'equip_gunner_weapon',
+      baseAtk: 22,
+      baseHp: 14,
+      baseMp: 14,
+      critBonus: 6,
+      affixText: '双枪射速 +12% · 暴击触发感电与出血',
+    },
+    armor: {
+      uid: `eq_${++uidSeq}`,
+      slot: 'armor',
+      heroClass: 'gunner',
+      name: '精良 · 苍蓝游侠风衣',
+      rarity: 'rare',
+      enhance: 2,
+      iconKey: 'equip_gunner_armor',
+      baseAtk: 6,
+      baseHp: 38,
+      baseMp: 12,
+      critBonus: 4,
+      affixText: '轻盈滑铲 · 远程机动走位利器',
+    },
+  };
+}
+
 export function ensureDualClassInventory(
   inv: RpgInventoryState,
   activeClass: HeroClassId = 'knight',
 ): RpgInventoryState {
   const isValidClass = (c: unknown): c is HeroClassId =>
-    c === 'knight' || c === 'mage' || c === 'assassin' || c === 'blade';
+    c === 'knight' || c === 'mage' || c === 'assassin' || c === 'blade' || c === 'gunner';
 
   const tagItem = (it: EquipItem | null, fallbackCls: HeroClassId): EquipItem | null => {
     if (!it) return null;
@@ -1046,6 +1236,7 @@ export function ensureDualClassInventory(
       mage: createStarterMageEquipped(),
       assassin: createStarterAssassinEquipped(),
       blade: createStarterBladeEquipped(),
+      gunner: createStarterGunnerEquipped(),
     };
   } else {
     const defaults: Record<HeroClassId, () => EquippedSlots> = {
@@ -1053,8 +1244,9 @@ export function ensureDualClassInventory(
       mage: createStarterMageEquipped,
       assassin: createStarterAssassinEquipped,
       blade: createStarterBladeEquipped,
+      gunner: createStarterGunnerEquipped,
     };
-    for (const cls of ['knight', 'mage', 'assassin', 'blade'] as HeroClassId[]) {
+    for (const cls of ['knight', 'mage', 'assassin', 'blade', 'gunner'] as HeroClassId[]) {
       const slots = inv.equippedByClass[cls] ?? defaults[cls]();
       for (const s of Object.keys(slots) as EquipSlot[]) {
         slots[s] = tagItem(slots[s], cls);
@@ -1413,6 +1605,7 @@ export function createStarterInventory(activeClass: HeroClassId = 'knight'): Rpg
     mage: mageEquipped,
     assassin: assassinEquipped,
     blade: bladeEquipped,
+    gunner: createStarterGunnerEquipped(),
   };
 
   return {
@@ -1426,6 +1619,7 @@ export function createStarterInventory(activeClass: HeroClassId = 'knight'): Rpg
       chaosCore: 1,
       runeStone: 2,
     },
+    apostleMarks: 0,
   };
 }
 
@@ -1479,7 +1673,7 @@ export function toggleItemLock(inv: RpgInventoryState, uid: string): EquipItem |
     }
   }
   if (inv.equippedByClass) {
-    for (const cls of ['knight', 'mage', 'assassin', 'blade'] as HeroClassId[]) {
+    for (const cls of ['knight', 'mage', 'assassin', 'blade', 'gunner'] as HeroClassId[]) {
       const eq = inv.equippedByClass[cls];
       if (!eq) continue;
       for (const s of Object.keys(eq) as EquipSlot[]) {
