@@ -4,6 +4,7 @@ import {
   type BountyProgressState,
 } from '../core/bounty';
 import {
+  amplifyEquipment,
   canEquipForClass,
   CLASS_META,
   computeCodexBonus,
@@ -89,6 +90,7 @@ export class RpgPanelsController {
   private smithTab: 'enhance' | 'reroll' | 'enchant' | 'inherit' = 'enhance';
   private selectedUid: string | null = null;
   private smithFeedback: { text: string; isError: boolean } | null = null;
+  private forgeFlashArmed = false;
 
   private backdrop = document.getElementById('rpg-modal-backdrop')!;
   private invModal = document.getElementById('modal-inventory')!;
@@ -253,7 +255,10 @@ export class RpgPanelsController {
     const el = document.createElement('button');
     el.type = 'button';
     const itemCls: HeroClassId =
-      item.heroClass === 'mage' || item.heroClass === 'assassin' || item.heroClass === 'blade'
+      item.heroClass === 'mage' ||
+      item.heroClass === 'assassin' ||
+      item.heroClass === 'blade' ||
+      item.heroClass === 'gunner'
         ? item.heroClass
         : 'knight';
     el.className = `rpg-item-cell rarity-${item.rarity}${opts.selected ? ' selected' : ''}${opts.locked ? ' class-locked' : ''}${item.locked ? ' item-locked' : ''}`;
@@ -263,13 +268,29 @@ export class RpgPanelsController {
     img.alt = item.name;
     el.appendChild(img);
 
-    // Clear class emblem badge on top-right so all 4 classes' items are unmistakable!
+    // Clear class emblem badge on top-right so all 5 classes' items are unmistakable!
     const clsBadge = document.createElement('span');
     clsBadge.className = `item-cls-tag cls-${itemCls}`;
     clsBadge.textContent =
-      itemCls === 'mage' ? '✦' : itemCls === 'assassin' ? '🗡' : itemCls === 'blade' ? '❖' : '⚔';
+      itemCls === 'mage'
+        ? '✦'
+        : itemCls === 'assassin'
+          ? '🗡'
+          : itemCls === 'blade'
+            ? '❖'
+            : itemCls === 'gunner'
+              ? '🔫'
+              : '⚔';
     clsBadge.title = `${CLASS_META[itemCls].nameZh}专属`;
     el.appendChild(clsBadge);
+
+    if ((item.ampLevel ?? 0) > 0) {
+      const amp = document.createElement('span');
+      amp.className = 'item-amp-badge';
+      amp.textContent = `红${item.ampLevel}`;
+      amp.title = `红字增幅 +${item.ampLevel}`;
+      el.appendChild(amp);
+    }
 
     if (item.locked) {
       const lk = document.createElement('span');
@@ -816,16 +837,24 @@ export class RpgPanelsController {
               ? '混元核不足'
               : '';
 
+      const ampLv = curItem.ampLevel ?? 0;
+      const ampGold = 220 + (ampLv + 1) * 140;
+      const ampChaos = 1 + Math.floor(ampLv / 3);
+      const canAmp = curItem.enhance >= 10 && ampLv < 12;
+      const affordAmp = curGold >= ampGold && inv.materials.chaosCore >= ampChaos;
+      const flashCls = this.forgeFlashArmed ? ' forge-flash' : '';
+      this.forgeFlashArmed = false;
+
       detail.innerHTML = `
-        <div class="smith-focus-icon rarity-${curItem.rarity}">
+        <div class="smith-focus-icon rarity-${curItem.rarity}${flashCls}">
           <img src="./assets/icons/${curItem.iconKey}.png" alt="" />
-          <span class="item-enh">+${curItem.enhance}</span>
+          <span class="item-enh">+${curItem.enhance}${ampLv > 0 ? ` 红${ampLv}` : ''}</span>
         </div>
         <div class="smith-item-name" style="color:${rar.color}">${curItem.name}</div>
         <div class="smith-item-sub">${rar.label} · ${EQUIP_SLOT_META[curItem.slot].label} · 评分 ${itemScore(curItem)}</div>
         <div class="smith-stat-box">
           <div>攻击 +${eff.atk}　生命 +${eff.hp}</div>
-          <div>魔力 +${eff.mp}　暴击 +${eff.crit}%</div>
+          <div>魔力 +${eff.mp}　暴击 +${eff.crit}%${ampLv > 0 ? `　<strong style="color:#fb7185">红字 +${ampLv}</strong>` : ''}</div>
           <div class="smith-affix">${curItem.affixText}</div>
         </div>
         ${
@@ -838,8 +867,17 @@ export class RpgPanelsController {
                 ${cost.chaosCore > 0 ? ` · <span class="${lackChaos ? 'cost-lack' : ''}">混元核 ${inv.materials.chaosCore}/${cost.chaosCore}</span>` : ''}
               </div>
               <button id="btn-do-enhance" class="gold-cta smith-act-btn${canAfford ? '' : ' lack'}">
-                ${canAfford ? `强化至 +${curItem.enhance + 1}` : `强化至 +${curItem.enhance + 1}（${lackLabel}）`}
+                ${canAfford ? `🔨 强化至 +${curItem.enhance + 1}` : `强化至 +${curItem.enhance + 1}（${lackLabel}）`}
               </button>`
+        }
+        ${
+          canAmp
+            ? `<button id="btn-do-amp" class="smith-amp-btn${affordAmp ? '' : ' lack'}">
+                🩸 红字增幅至 +红${ampLv + 1}（${ampGold} G · 混元核 ${inv.materials.chaosCore}/${ampChaos}）
+              </button>`
+            : curItem.enhance >= 10
+              ? `<div class="smith-cost-line" style="color:#fb7185">🩸 红字增幅已满级 +红12！</div>`
+              : ''
         }
         ${
           inBackpack
@@ -861,11 +899,30 @@ export class RpgPanelsController {
         }
         this.host!.setGold(res.newGold);
         this.host!.playClickSound(true);
+        this.forgeFlashArmed = true;
         this.smithFeedback = {
-          text: `✦ 锻造成功！【${curItem.name}】已强化至 +${curItem.enhance}`,
+          text: `🔨 锻造大成功！【${curItem.name}】已强化至 +${curItem.enhance}`,
           isError: false,
         };
         this.host!.onStatsChanged(`锻造成功！【${curItem.name}】强化至 +${curItem.enhance}`);
+        this.renderBlacksmith();
+      });
+      document.getElementById('btn-do-amp')?.addEventListener('click', () => {
+        const res = amplifyEquipment(inv, curItem, this.host!.getGold());
+        if (!res.ok) {
+          this.smithFeedback = { text: res.reason ?? '增幅材料不足', isError: true };
+          this.host!.onStatsChanged(res.reason);
+          this.renderBlacksmith();
+          return;
+        }
+        this.host!.setGold(res.newGold);
+        this.host!.playClickSound(true);
+        this.forgeFlashArmed = true;
+        this.smithFeedback = {
+          text: `🩸 红字增幅大成功！【${curItem.name}】升至 +红${curItem.ampLevel}！`,
+          isError: false,
+        };
+        this.host!.onStatsChanged(`红字增幅成功！【${curItem.name}】+红${curItem.ampLevel}`);
         this.renderBlacksmith();
       });
       document.getElementById('btn-do-salvage')?.addEventListener('click', () => {
@@ -1102,16 +1159,20 @@ export class RpgPanelsController {
     const eff = itemEffectiveStats(item);
     const rar = RARITY_META[item.rarity];
     const itemCls: HeroClassId =
-      item.heroClass === 'mage' || item.heroClass === 'assassin' || item.heroClass === 'blade'
+      item.heroClass === 'mage' ||
+      item.heroClass === 'assassin' ||
+      item.heroClass === 'blade' ||
+      item.heroClass === 'gunner'
         ? item.heroClass
         : 'knight';
     const curCls = this.host?.getHeroClass() ?? 'knight';
     const mismatch = itemCls !== curCls;
     const slotMeta = getClassSlotMeta(item.slot, itemCls);
     const ench = item.enchant ? ENCHANT_META[item.enchant] : null;
+    const amp = item.ampLevel ?? 0;
     return `
       ${badgeText ? `<div class="tt-badge${isNew ? ' new' : ''}">${badgeText}</div>` : ''}
-      <div class="tt-title" style="color:${rar.color}">${item.locked ? '🔒 ' : ''}${item.name} <span>+${item.enhance}</span></div>
+      <div class="tt-title" style="color:${rar.color}">${item.locked ? '🔒 ' : ''}${item.name} <span>+${item.enhance}${amp > 0 ? ` 红${amp}` : ''}</span></div>
       <div class="tt-cls${mismatch ? ' mismatch' : ''}">${CLASS_META[itemCls].shortZh} · ${CLASS_META[itemCls].nameZh}专属${mismatch ? '（当前职业不可穿戴）' : ''}</div>
       <div class="tt-meta">${rar.label} · ${slotMeta.label} · 评分 ${itemScore(item)}${item.locked ? ' · 已防误卖锁定' : ''}</div>
       <div class="tt-stats">攻击 +${eff.atk}　生命 +${eff.hp}<br/>魔力 +${eff.mp}　暴击 +${eff.crit}%</div>

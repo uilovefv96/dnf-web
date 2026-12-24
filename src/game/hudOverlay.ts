@@ -51,7 +51,8 @@ export interface HudViewModel {
   kills: number;
   elapsedSec: number;
   grade: string;
-  cooldowns: { s1: number; s2: number; s3: number; s4: number };
+  cooldowns: { s1: number; s2: number; s3: number; s4: number; s5?: number };
+  neoUnlocked?: boolean;
   shakeOn: boolean;
   muted: boolean;
   gamepadConnected?: boolean;
@@ -77,7 +78,7 @@ export interface HudCallbacks {
   onOpenSettings: () => void;
   onToggleShake: () => void;
   onToggleMute: () => void;
-  onTriggerSkill: (slot: 1 | 2 | 3 | 4) => void;
+  onTriggerSkill: (slot: 1 | 2 | 3 | 4 | 5) => void;
   onUsePotion: (kind: 'hp' | 'mp') => void;
   onOpenPanel: (panel: 'inventory' | 'blacksmith' | 'bounty') => void;
   onOpenTower: () => void;
@@ -151,7 +152,9 @@ export class HudOverlayController {
     document.getElementById('cd-2')!,
     document.getElementById('cd-3')!,
     document.getElementById('cd-4')!,
+    document.getElementById('cd-5')!,
   ];
+  private neoBtn = document.getElementById('btn-skill-neo')!;
 
   private dlgModal = document.getElementById('dialogue-modal')!;
   private dlgPortrait = document.getElementById('dlg-portrait') as HTMLImageElement;
@@ -197,7 +200,7 @@ export class HudOverlayController {
 
     document.querySelectorAll<HTMLButtonElement>('[data-skill]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        const slot = Number(btn.dataset.skill) as 1 | 2 | 3 | 4;
+        const slot = Number(btn.dataset.skill) as 1 | 2 | 3 | 4 | 5;
         cb.onTriggerSkill(slot);
       });
     });
@@ -225,15 +228,15 @@ export class HudOverlayController {
     }, 2600);
   }
 
-  triggerAwakeningCutIn(heroClass: HeroClassId, titleZh: string, subtitleZh: string): void {
+  triggerAwakeningCutIn(heroClass: HeroClassId, titleZh: string, subtitleZh: string, isNeo = false): void {
     const meta = CLASS_META[heroClass];
     this.cutinPortraitImg.src = meta.portraitSrc;
     this.cutinKicker.textContent = subtitleZh;
     this.cutinTitle.textContent = titleZh;
-    this.cutinEl.classList.remove('hidden', 'theme-knight', 'theme-mage', 'theme-assassin', 'theme-blade');
+    this.cutinEl.classList.remove('hidden', 'theme-knight', 'theme-mage', 'theme-assassin', 'theme-blade', 'theme-gunner', 'theme-neo');
     // Force reflow so rapid re-casts replay the sweep animation cleanly
     void this.cutinEl.offsetWidth;
-    this.cutinEl.classList.add(`theme-${heroClass}`);
+    this.cutinEl.classList.add(isNeo ? 'theme-neo' : `theme-${heroClass}`);
     if (this.cutinTimeout !== null) {
       window.clearTimeout(this.cutinTimeout);
     }
@@ -300,6 +303,12 @@ export class HudOverlayController {
             ['btn-open-bag', 'equip_mage_armor'],
             ['btn-open-smith', 'equip_mage_weapon'],
           ]
+        : vm.heroClass === 'gunner'
+          ? [
+              ['btn-open-char', 'equip_gunner_helmet'],
+              ['btn-open-bag', 'equip_gunner_armor'],
+              ['btn-open-smith', 'equip_gunner_weapon'],
+            ]
         : vm.heroClass === 'blade'
           ? [
               ['btn-open-char', 'equip_blade_helmet'],
@@ -371,10 +380,17 @@ export class HudOverlayController {
     this.statGold.textContent = `${vm.gold} G`;
     this.statExp.textContent = `${vm.expPct}%`;
 
-    const cds = [vm.cooldowns.s1, vm.cooldowns.s2, vm.cooldowns.s3, vm.cooldowns.s4];
+    const cds = [vm.cooldowns.s1, vm.cooldowns.s2, vm.cooldowns.s3, vm.cooldowns.s4, vm.cooldowns.s5 ?? 0];
     cds.forEach((v, i) => {
-      this.cdEls[i].textContent = v > 0.05 ? v.toFixed(1) : '';
+      if (this.cdEls[i]) this.cdEls[i].textContent = v > 0.05 ? v.toFixed(1) : '';
     });
+    if (this.neoBtn) {
+      const unlocked = Boolean(vm.neoUnlocked);
+      this.neoBtn.classList.toggle('neo-locked', !unlocked);
+      this.neoBtn.title = unlocked
+        ? 'O 二觉·终焉真觉醒（已解锁！消耗 50 MP）'
+        : 'O 二觉·终焉真觉醒（达到 Lv.20 或进入修炼场立即解锁）';
+    }
 
     // Boss Multi-Bar
     if (vm.boss && vm.screen === 'dungeon') {

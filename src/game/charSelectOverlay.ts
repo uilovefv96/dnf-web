@@ -1,5 +1,12 @@
 import { CLASS_META, computeHeroStats } from '../core/rpg';
-import { MAX_CHARACTER_SLOTS, type AccountSaveV5, type CharacterSaveSlot, type GameSettings } from '../core/save';
+import {
+  exportAccountSaveCode,
+  importAccountSaveCode,
+  MAX_CHARACTER_SLOTS,
+  type AccountSaveV5,
+  type CharacterSaveSlot,
+  type GameSettings,
+} from '../core/save';
 import type { HeroClassId } from '../core/types';
 
 export interface CharSelectCallbacks {
@@ -8,11 +15,14 @@ export interface CharSelectCallbacks {
   onCreateCharacter: (name: string, heroClass: HeroClassId) => void;
   onDeleteCharacter: (charId: string) => void;
   onUpdateSettings: (patch: Partial<GameSettings>) => void;
+  onImportAccount?: (account: AccountSaveV5) => void;
 }
 
-const ALL_CLASSES: HeroClassId[] = ['blade', 'assassin', 'knight', 'mage'];
+const ALL_CLASSES: HeroClassId[] = ['gunner', 'blade', 'assassin', 'knight', 'mage'];
 
 const CLASS_DESC: Record<HeroClassId, string> = {
+  gunner:
+    '苍蓝风衣银翼枪神，双手左轮快枪如雨。滑铲乱射、扇形爆头散弹、360°移动旋风与疯狂屠戮全屏弹幕，高频触发出血与感电！',
   blade:
     '银白皇冠帝国女剑士，挥舞超巨型圣银符文巨剑。攻速灵动、自带高暴击与双段绯月剑气，兼具华丽连舞与爆发清屏。',
   assassin:
@@ -39,7 +49,7 @@ export class CharSelectOverlayController {
   private stashHint = document.getElementById('hall-stash-hint')!;
 
   private settingsBackdrop = document.getElementById('settings-modal-backdrop')!;
-  private selectedClass: HeroClassId = 'blade';
+  private selectedClass: HeroClassId = 'gunner';
   private pendingDeleteId: string | null = null;
   public isOpen = false;
   public settingsOpen = false;
@@ -63,7 +73,7 @@ export class CharSelectOverlayController {
     document.querySelectorAll<HTMLButtonElement>('[data-pick-class]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const cls = btn.dataset.pickClass as HeroClassId;
-        if (cls === 'knight' || cls === 'mage' || cls === 'assassin' || cls === 'blade') {
+        if (cls === 'knight' || cls === 'mage' || cls === 'assassin' || cls === 'blade' || cls === 'gunner') {
           this.selectedClass = cls;
           this.renderCreatePreview();
         }
@@ -97,6 +107,43 @@ export class CharSelectOverlayController {
     bindCheck('set-low-vfx', 'lowVfx');
     bindRange('set-sfx-vol', 'set-sfx-vol-val', 'sfxVolume');
     bindRange('set-bgm-vol', 'set-bgm-vol-val', 'bgmVolume');
+
+    document.getElementById('btn-export-save')?.addEventListener('click', () => {
+      if (!this.cb) return;
+      const code = exportAccountSaveCode(this.cb.getAccount());
+      const ta = document.getElementById('save-code-input') as HTMLTextAreaElement | null;
+      const msg = document.getElementById('save-code-msg');
+      if (ta) {
+        ta.value = code;
+        ta.select();
+      }
+      if (navigator.clipboard?.writeText) {
+        void navigator.clipboard.writeText(code).catch(() => {});
+      }
+      if (msg) {
+        msg.style.color = '#4ade80';
+        msg.textContent = `✦ 已导出并复制完整账号存档码（${code.length} 字符）！`;
+      }
+    });
+
+    document.getElementById('btn-import-save')?.addEventListener('click', () => {
+      if (!this.cb) return;
+      const ta = document.getElementById('save-code-input') as HTMLTextAreaElement | null;
+      const msg = document.getElementById('save-code-msg');
+      const res = importAccountSaveCode(ta?.value ?? '');
+      if (!res.account) {
+        if (msg) {
+          msg.style.color = '#fb7185';
+          msg.textContent = `⚠ ${res.error ?? '存档码无效'}`;
+        }
+        return;
+      }
+      this.cb.onImportAccount?.(res.account);
+      if (msg) {
+        msg.style.color = '#4ade80';
+        msg.textContent = `✦ 导入成功！已恢复 ${res.account.characters.length} 个角色与共享仓库！`;
+      }
+    });
   }
 
   open(forceCreateIfEmpty = true): void {
@@ -129,6 +176,13 @@ export class CharSelectOverlayController {
     (document.getElementById('set-bgm-vol') as HTMLInputElement).value = String(Math.round(s.bgmVolume * 100));
     document.getElementById('set-sfx-vol-val')!.textContent = `${Math.round(s.sfxVolume * 100)}%`;
     document.getElementById('set-bgm-vol-val')!.textContent = `${Math.round(s.bgmVolume * 100)}%`;
+    const hofBox = document.getElementById('hof-record-box');
+    if (hofBox) {
+      const hof = this.cb.getAccount().hallOfFame;
+      hofBox.innerHTML = `🏆 <strong>荣耀殿堂纪录</strong>：无尽塔最高 <strong>第 ${hof?.bestTowerFloor ?? 0} 层</strong>${hof?.bestTowerHeroName ? ` (${hof.bestTowerHeroName})` : ''} · 修炼场 20 秒打桩最高 <strong>${(hof?.bestTraining20s ?? 0).toLocaleString()}</strong>${hof?.bestTrainingHeroName ? ` (${hof.bestTrainingHeroName})` : ''}`;
+    }
+    const msg = document.getElementById('save-code-msg');
+    if (msg) msg.textContent = '';
     this.settingsOpen = true;
     this.settingsBackdrop.classList.remove('hidden');
   }

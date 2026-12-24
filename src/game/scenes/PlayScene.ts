@@ -8,6 +8,7 @@ import {
 } from '../../core/bounty';
 import { GameFeelController } from '../../core/feel';
 import {
+  buyRaidShopItem,
   CLASS_META,
   collectCodexFromItems,
   computeEnemyCombatPower,
@@ -23,7 +24,9 @@ import {
   grantExperience,
   MATERIAL_META,
   MAX_SKILL_LEVEL,
+  NEO_AWAKENING_META,
   PET_META,
+  RAID_SHOP_OFFERS,
   RARITY_META,
   rollMonsterLootDrop,
   sellBackpackItems,
@@ -284,6 +287,7 @@ const WALK_FRAMES = ['hero_walk_0', 'hero_walk_1', 'hero_walk_2', 'hero_walk_3']
 const MAGE_WALK_FRAMES = ['mage_walk_0', 'mage_walk_1', 'mage_walk_2', 'mage_walk_3'] as const;
 const ASSASSIN_WALK_FRAMES = ['assassin_walk_0', 'assassin_walk_1', 'assassin_walk_2', 'assassin_walk_3'] as const;
 const BLADE_WALK_FRAMES = ['blade_walk_0', 'blade_walk_1', 'blade_walk_2', 'blade_walk_3'] as const;
+const GUNNER_WALK_FRAMES = ['gunner_walk_0', 'gunner_walk_1', 'gunner_walk_2', 'gunner_walk_3'] as const;
 
 // Map simulation logical coords onto expansive 1920x1080 world space!
 function simXToScreen(sx: number): number {
@@ -410,6 +414,7 @@ export default class PlayScene extends Phaser.Scene {
     s2: false,
     s3: false,
     s4: false,
+    neo: false,
     interact: false,
     start: false,
   };
@@ -621,7 +626,9 @@ export default class PlayScene extends Phaser.Scene {
             ? 'assassin_idle'
             : cls === 'blade'
               ? 'blade_idle'
-              : 'hero_idle',
+              : cls === 'gunner'
+                ? 'gunner_idle'
+                : 'hero_idle',
       );
     }
     this.persistProgress();
@@ -835,6 +842,7 @@ export default class PlayScene extends Phaser.Scene {
         else if (c === 'KeyJ' || c === 'Digit2') this.pending.s2 = true;
         else if (c === 'KeyK' || c === 'Digit3') this.pending.s3 = true;
         else if (c === 'KeyL' || c === 'Digit4') this.pending.s4 = true;
+        else if (c === 'KeyO' || c === 'Digit5') this.pending.neo = true;
         else if (c === 'KeyQ') this.usePotion('hp');
         else if (c === 'KeyE') this.usePotion('mp');
       }
@@ -888,6 +896,7 @@ export default class PlayScene extends Phaser.Scene {
         else if (slot === 2) this.pending.s2 = true;
         else if (slot === 3) this.pending.s3 = true;
         else if (slot === 4) this.pending.s4 = true;
+        else if (slot === 5) this.pending.neo = true;
       },
       onUsePotion: (kind) => this.usePotion(kind),
       onOpenPanel: (panel) => {
@@ -949,6 +958,19 @@ export default class PlayScene extends Phaser.Scene {
       onUpdateSettings: (patch) => {
         const updated = this.saveManager.updateSettings(patch);
         this.applyGameSettings(updated);
+      },
+      onImportAccount: (acc) => {
+        this.saveManager.importAccount(acc);
+        const active = this.saveManager.getActiveCharacter();
+        charSelectOverlay.closeSettings();
+        if (active) {
+          this.applyCharacterSlot(active);
+          charSelectOverlay.close();
+          this.enterTown(true);
+          hudOverlay.showBanner(`📦 存档导入成功！已加载【${active.name}】（Lv.${active.heroLevel}）`);
+        } else {
+          charSelectOverlay.open(true);
+        }
       },
     });
 
@@ -1528,9 +1550,10 @@ export default class PlayScene extends Phaser.Scene {
         portraitSrc: CLASS_META[this.heroClass].portraitSrc,
         text: '湛蓝晶石洒下柔和的星辉，你的生命与魔力已完全恢复！请选择要前往的冒险秘境（全部支持 普通/深渊/炼狱）：',
         choices: [
-          { label: '♛ 使徒团本 · 虚空使徒圣殿（安全区机制·爆使徒称号！）', primary: true, onSelect: () => this.openDifficultyModal('raid') },
-          { label: '❖ 无尽深渊爬塔（2层起含深渊柱·刷终极神话装！）', primary: true, onSelect: () => this.openTowerModal() },
-          { label: '🎯 修炼场 · 20 秒打桩测秒伤（实时技能伤害占比）', primary: true, onSelect: () => this.enterDungeon('training', 'normal') },
+          { label: '♛ 使徒团本 · 三阶段虚空攻坚战（破防能量球+安全区·掉使徒印记！）', primary: true, onSelect: () => this.openDifficultyModal('raid') },
+          { label: `🛒 团本商店（当前持有使徒印记：${this.inventory.apostleMarks ?? 0} · 换自选神话武器！）`, primary: true, onSelect: () => this.openRaidShopModal() },
+          { label: '❖ 无尽深渊爬塔（2层起含深渊柱·刷终极神话装！）', onSelect: () => this.openTowerModal() },
+          { label: '🎯 修炼场 · 20 秒打桩测秒伤（免费试放二觉 + 实时 DPS）', onSelect: () => this.enterDungeon('training', 'normal') },
           { label: '晨风原野（野外清剿 → 深渊恶魔柱）', onSelect: () => this.openDifficultyModal('wilds') },
           { label: '✦ 新秘境 · 紫藤古墓（亡灵圣骑）', onSelect: () => this.openDifficultyModal('crypt') },
           { label: '✦ 新秘境 · 炽焰矿坑（熔岩巨像）', onSelect: () => this.openDifficultyModal('volcano') },
@@ -1542,6 +1565,58 @@ export default class PlayScene extends Phaser.Scene {
       this.openDifficultyModal('wilds');
     } else if (id === 'portal_trials') {
       this.openDifficultyModal('trials');
+    }
+  }
+
+  private openRaidShopModal(): void {
+    const marks = this.inventory.apostleMarks ?? 0;
+    const choices = RAID_SHOP_OFFERS.map((offer) => ({
+      label: `${offer.nameZh}（消耗 ${offer.costMarks} 印记）`,
+      primary: marks >= offer.costMarks,
+      onSelect: () => {
+        const res = buyRaidShopItem(this.inventory, this.heroClass, offer.id);
+        if (!res.ok) {
+          hudOverlay.showBanner(`⚠ ${res.reason ?? '兑换失败'}`);
+          this.openRaidShopModal();
+          return;
+        }
+        arcadeSound.playEpicShine();
+        this.syncCodexFromInventory(true);
+        this.persistProgress();
+        this.pushHud();
+        hudOverlay.showBanner(`🎉 ${res.summaryZh ?? '团本商店兑换成功！'}`);
+        this.openRaidShopModal();
+      },
+    }));
+    choices.push({ label: '关闭团本商店', primary: false, onSelect: () => hudOverlay.closeDialogue() });
+    hudOverlay.openDialogue({
+      speaker: `🛒 使徒团本保底商店 · 使徒印记：${marks}`,
+      portraitSrc: './assets/portraits/alchemist_portrait.png',
+      text: `通关「使徒团本 · 三阶段虚空攻坚战」可稳定获取【使徒印记】（普通+4 / 深渊+6 / 炼狱+9），攒够印记可直接保底兑换当前职业（${CLASS_META[this.heroClass].nameZh}）毕业神话武器！`,
+      choices,
+    });
+  }
+
+  private recordHallOfFame(kind: 'tower' | 'training', value: number): void {
+    if (!this.saveManager) return;
+    if (!this.saveManager.account.hallOfFame) {
+      this.saveManager.account.hallOfFame = {
+        bestTowerFloor: 0,
+        bestTowerHeroName: '',
+        bestTraining20s: 0,
+        bestTrainingHeroName: '',
+      };
+    }
+    const hof = this.saveManager.account.hallOfFame;
+    const heroName = `${CLASS_META[this.heroClass].shortZh} Lv.${this.heroLevel}`;
+    if (kind === 'tower' && value > hof.bestTowerFloor) {
+      hof.bestTowerFloor = value;
+      hof.bestTowerHeroName = heroName;
+      this.persistProgress();
+    } else if (kind === 'training' && value > hof.bestTraining20s) {
+      hof.bestTraining20s = value;
+      hof.bestTrainingHeroName = heroName;
+      this.persistProgress();
     }
   }
 
@@ -1903,7 +1978,9 @@ export default class PlayScene extends Phaser.Scene {
           ? ASSASSIN_WALK_FRAMES
           : this.heroClass === 'blade'
             ? BLADE_WALK_FRAMES
-            : WALK_FRAMES;
+            : this.heroClass === 'gunner'
+              ? GUNNER_WALK_FRAMES
+              : WALK_FRAMES;
     let texKey =
       this.heroClass === 'mage'
         ? 'mage_idle'
@@ -1911,7 +1988,9 @@ export default class PlayScene extends Phaser.Scene {
           ? 'assassin_idle'
           : this.heroClass === 'blade'
             ? 'blade_idle'
-            : 'hero_idle';
+            : this.heroClass === 'gunner'
+              ? 'gunner_idle'
+              : 'hero_idle';
     let strideTilt = 0;
     let shadowPulse = 1;
     let breathScaleY = 1 + Math.sin(this.animClock * 2.8) * 0.012;
@@ -1996,6 +2075,7 @@ export default class PlayScene extends Phaser.Scene {
       wPressed: this.pending.s2 || Boolean(gp.snapshot.wPressed),
       ePressed: this.pending.s3 || Boolean(gp.snapshot.ePressed),
       rPressed: this.pending.s4 || Boolean(gp.snapshot.rPressed),
+      neoPressed: this.pending.neo,
     };
     this.pending.jump = false;
     this.pending.dodge = false;
@@ -2006,10 +2086,20 @@ export default class PlayScene extends Phaser.Scene {
     this.pending.s2 = false;
     this.pending.s3 = false;
     this.pending.s4 = false;
+    this.pending.neo = false;
 
     const simDt = this.feel.step(unscaledDt);
     if (simDt > 0) {
+      const wasFin = this.dpsTracker.getSummary(this.heroClass).trainingFinished;
       this.dpsTracker.tick(simDt);
+      const afterSum = this.dpsTracker.getSummary(this.heroClass);
+      if (!wasFin && afterSum.trainingFinished) {
+        this.recordHallOfFame('training', afterSum.totalDamage);
+        arcadeSound.playEpicShine();
+        hudOverlay.showBanner(
+          `🏆 20秒打桩结算！总伤害 ${afterSum.totalDamage.toLocaleString()} · 秒伤 ${afterSum.dps.toLocaleString()}/s`,
+        );
+      }
       const events = stepSimulation(this.run, input, simDt);
       this.handleDungeonEvents(events);
     }
@@ -2055,6 +2145,7 @@ export default class PlayScene extends Phaser.Scene {
       if (this.activeTowerFloor > 0) {
         const clearedFloor = this.activeTowerFloor;
         this.highestTowerFloor = Math.max(this.highestTowerFloor, clearedFloor);
+        this.recordHallOfFame('tower', clearedFloor);
         if (clearedFloor >= 3) this.unlockTitle('tower_conqueror');
         const cfg = getTowerFloorConfig(clearedFloor);
         const rewardGold = Math.round(680 * cfg.rewardMult);
@@ -2112,8 +2203,11 @@ export default class PlayScene extends Phaser.Scene {
       if (this.inventory.backpack.length < 24) this.inventory.backpack.push(bossDrop);
       else if (this.inventory.stash.length < 64) this.inventory.stash.push(bossDrop);
       if (this.dungeonKind === 'raid') {
+        const marks = this.difficulty === 'inferno' ? 9 : this.difficulty === 'abyss' ? 6 : 4;
+        this.inventory.apostleMarks = (this.inventory.apostleMarks ?? 0) + marks;
         this.apostleCleared = true;
         this.unlockTitle('apostle_slayer');
+        hudOverlay.showBanner(`♛ 使徒团本凯旋！获得【使徒印记 ×${marks}】（可去团本商店保底换神话武器！）`);
       }
       this.persistProgress();
       this.mode = 'victory';
@@ -2363,48 +2457,102 @@ export default class PlayScene extends Phaser.Scene {
         const isMage = this.heroClass === 'mage';
         const isAssassin = this.heroClass === 'assassin';
         const isBlade = this.heroClass === 'blade';
+        const isGunner = this.heroClass === 'gunner';
         const px = simXToScreen(this.run.player.x);
         const py = simYToScreen(this.run.player.y);
         const facing = this.run.player.facing;
-        const heavy = ev.skillId === 'atk3' || ev.skillId === 'draw_sword' || ev.skillId === 'dark_tempest';
+        const heavy =
+          ev.skillId === 'atk3' ||
+          ev.skillId === 'draw_sword' ||
+          ev.skillId === 'dark_tempest' ||
+          ev.skillId === 'neo_awakening';
         const runes = this.run.player.runes;
         if (ev.muscleShift) {
           this.vfxEngine.spawnImpactBurst(px, py - 52, 0x38bdf8, 1.15, 0.24);
           this.spawnFloatText(px, py - 118, '✦ 柔化连携 +12%!', '#67e8f9', true);
         }
 
-        if (ev.skillId === 'dark_tempest') {
+        if (ev.skillId === 'neo_awakening') {
+          // Lv.20 SECOND AWAKENING (二觉终焉真觉醒) — Golden-Crimson Colossal Cut-In + 10 Sky Judgment Beams!
+          arcadeSound.playEpicShine();
+          arcadeSound.playSkill(true);
+          this.feel.triggerFlash(0.6);
+          this.feel.addTrauma(0.95);
+          this.feel.zoomBoost = Math.max(this.feel.zoomBoost, 0.11);
+          const neoMeta = NEO_AWAKENING_META[this.heroClass];
+          hudOverlay.triggerAwakeningCutIn(this.heroClass, neoMeta.titleZh, neoMeta.subtitleZh, true);
+          const cx = px + facing * 130;
+          this.vfxEngine.spawnGroundMagicCircle({ x: cx, y: py + 4, color: 0xfde047, scale: 3.4, maxLife: 2.0, rotSpeed: 64 });
+          this.vfxEngine.spawnGroundMagicCircle({ x: cx, y: py + 4, color: 0xf43f5e, scale: 2.5, maxLife: 1.9, rotSpeed: -88 });
+          this.vfxEngine.spawnGroundCrack(cx, py + 6, 0xfde047, 2.2, 2.5);
+          for (let k = 0; k < 10; k++) {
+            this.time.delayedCall(70 + k * 95, () => {
+              if (this.mode !== 'dungeon') return;
+              const bx = cx + (k - 4.5) * 68;
+              const by = py + (k % 2 === 0 ? -24 : 26);
+              const col = k % 2 === 0 ? 0xfde047 : 0xf43f5e;
+              this.feel.addTrauma(0.24);
+              this.vfxEngine.spawnAdditiveBeam({ x: bx, y: by, angleDeg: -90, length: 620, thickness: 88, color: col, maxLife: 0.48 });
+              this.vfxEngine.spawnSlashCrescent({ x: bx, y: by - 48, facing: (k % 2 === 0 ? facing : -facing) as 1 | -1, color: col, scale: 1.7, angleDeg: k % 2 === 0 ? -30 : 30, maxLife: 0.34 });
+              this.vfxEngine.spawnImpactBurst(bx, by - 24, 0xfef08a, 1.9, 0.36);
+              this.vfxEngine.emitParticles({ x: bx, y: by - 24, count: 16, colors: [0xfde047, 0xf43f5e, 0x38bdf8, 0xffffff], biasVy: -200, speedMax: 360, texture: 'vfx_star_burst' });
+            });
+          }
+          this.slashes.push({ x: px, y: py - 62, facing, vfx: 'tempest_domain', life: 0, maxLife: 1.55 });
+        } else if (ev.skillId === 'dark_tempest') {
           arcadeSound.playSkill(true);
           this.feel.triggerFlash(0.42);
           this.feel.addTrauma(0.76);
           this.feel.zoomBoost = Math.max(this.feel.zoomBoost, 0.085);
           // DNF Full-Screen Awakening Character Portrait Cut-In!!
-          const cutInTitle = isAssassin
+          const cutInTitle = isGunner
             ? runes.s4 === 'B'
-              ? '觉醒 · 血月终焉'
-              : '觉醒 · 千影绝杀'
-            : isBlade
+              ? '觉醒 · 绝对零度枪舞'
+              : '觉醒 · 疯狂屠戮'
+            : isAssassin
               ? runes.s4 === 'B'
-                ? '觉醒 · 帝国剑皇降临'
-                : '觉醒 · 绯樱千刃舞'
-              : isMage
+                ? '觉醒 · 血月终焉'
+                : '觉醒 · 千影绝杀'
+              : isBlade
                 ? runes.s4 === 'B'
-                  ? '觉醒 · 灭世星河'
-                  : '觉醒 · 陨星天降'
-                : runes.s4 === 'B'
-                  ? '觉醒 · 终焉圣裁'
-                  : '觉醒 · 暗月圣剑阵';
-          const cutInSub = isAssassin
-            ? 'SHADOW AWAKENING · 暗影真觉醒'
-            : isBlade
-              ? 'SWORD EMPRESS · 圣银剑皇真觉醒'
-              : isMage
-                ? 'ASTRAL AWAKENING · 星穹真觉醒'
-                : 'PALADIN AWAKENING · 圣光真觉醒';
+                  ? '觉醒 · 帝国剑皇降临'
+                  : '觉醒 · 绯樱千刃舞'
+                : isMage
+                  ? runes.s4 === 'B'
+                    ? '觉醒 · 灭世星河'
+                    : '觉醒 · 陨星天降'
+                  : runes.s4 === 'B'
+                    ? '觉醒 · 终焉圣裁'
+                    : '觉醒 · 暗月圣剑阵';
+          const cutInSub = isGunner
+            ? 'RANGER AWAKENING · 银翼枪神真觉醒'
+            : isAssassin
+              ? 'SHADOW AWAKENING · 暗影真觉醒'
+              : isBlade
+                ? 'SWORD EMPRESS · 圣银剑皇真觉醒'
+                : isMage
+                  ? 'ASTRAL AWAKENING · 星穹真觉醒'
+                  : 'PALADIN AWAKENING · 圣光真觉醒';
           hudOverlay.triggerAwakeningCutIn(this.heroClass, cutInTitle, cutInSub);
 
           const cx = px + facing * 120;
-          if (isMage) {
+          if (isGunner) {
+            this.vfxEngine.spawnGroundMagicCircle({ x: cx, y: py + 4, color: 0x38bdf8, scale: 3.0, maxLife: 1.55, rotSpeed: 85 });
+            this.vfxEngine.spawnGroundCrack(cx, py + 6, 0x38bdf8, 1.8, 2.0);
+            for (let k = 0; k < 12; k++) {
+              this.time.delayedCall(55 + k * 72, () => {
+                if (this.mode !== 'dungeon') return;
+                const sx2 = cx + (Math.random() - 0.5) * 380;
+                const sy2 = py - 52 + (Math.random() - 0.5) * 120;
+                const ang = -40 + (k * 37) % 80;
+                const col = k % 2 === 0 ? 0x38bdf8 : 0xfde047;
+                this.feel.addTrauma(0.16);
+                this.vfxEngine.spawnAdditiveBeam({ x: sx2, y: sy2, angleDeg: ang, length: 540, thickness: 28, color: col, maxLife: 0.26, originX: 0.5 });
+                this.vfxEngine.spawnImpactBurst(sx2, sy2, col, 1.35, 0.24);
+                this.vfxEngine.emitParticles({ x: sx2, y: sy2, count: 10, colors: [0x38bdf8, 0xfde047, 0xffffff], speedMax: 320, texture: 'vfx_star_burst' });
+              });
+            }
+          } else if (isMage) {
             this.vfxEngine.spawnGroundMagicCircle({ x: cx, y: py + 4, color: 0xe879f9, scale: 3.0, maxLife: 1.75, rotSpeed: 42 });
             this.vfxEngine.spawnGroundMagicCircle({ x: cx, y: py + 4, color: 0xfde047, scale: 2.2, maxLife: 1.65, rotSpeed: -65 });
             for (let m = 0; m < 6; m++) {
@@ -2787,6 +2935,36 @@ export default class PlayScene extends Phaser.Scene {
             Boolean(ev.crit),
           );
         }
+      } else if (ev.type === 'ailment_tick') {
+        const sx = simXToScreen(ev.x);
+        const sy = simYToScreen(ev.y) - 64;
+        this.dpsTracker.recordHit(ev.damage, 'ailment');
+        if (ev.kind === 'bleed_burst') {
+          this.vfxEngine.spawnImpactBurst(sx, sy, 0xf43f5e, 1.45, 0.28);
+          this.spawnFloatText(sx, sy - 20, `🩸 出血爆发 ${ev.damage}!!`, '#fb7185', true);
+        } else if (ev.kind === 'burn_detonate') {
+          this.vfxEngine.spawnImpactBurst(sx, sy, 0xf97316, 1.55, 0.3);
+          this.spawnFloatText(sx, sy - 20, `🔥 灼烧引爆 ${ev.damage}!!`, '#fb923c', true);
+        } else if (ev.kind === 'shock') {
+          this.spawnFloatText(sx + 18, sy - 10, `⚡ 感电 +${ev.damage}`, '#fde047', false);
+        } else if (ev.kind === 'bleed') {
+          this.spawnFloatText(sx - 18, sy, `🩸 -${ev.damage}`, '#fda4af', false);
+        } else {
+          this.spawnFloatText(sx + 14, sy, `🔥 -${ev.damage}`, '#fdba74', false);
+        }
+      } else if (ev.type === 'void_orb_break') {
+        const sx = simXToScreen(ev.x);
+        const sy = simYToScreen(ev.y);
+        arcadeSound.playEpicShine();
+        this.feel.triggerFlash(0.4);
+        this.feel.addTrauma(0.65);
+        this.vfxEngine.spawnAdditiveBeam({ x: sx, y: sy + 4, angleDeg: -90, length: 560, thickness: 110, color: 0x38bdf8, maxLife: 0.56 });
+        this.vfxEngine.emitParticles({ x: sx, y: sy - 42, count: 36, colors: [0x38bdf8, 0xe879f9, 0xfde047, 0xffffff], speedMax: 340, texture: 'vfx_star_burst' });
+        if (ev.remainingOrbs === 0) {
+          hudOverlay.showBanner('✦ 全部虚空能量核粉碎！使徒护盾瓦解 · 获得 15 秒 +18% 破防爆发增伤！');
+        } else {
+          hudOverlay.showBanner(`✦ 击碎虚空能量核！剩余 ${ev.remainingOrbs} 颗能量核待粉碎！`);
+        }
       } else if (ev.type === 'pet_skill') {
         const sx = simXToScreen(ev.x);
         const sy = simYToScreen(ev.y);
@@ -3037,20 +3215,25 @@ export default class PlayScene extends Phaser.Scene {
     const isMage = this.heroClass === 'mage';
     const isAssassin = this.heroClass === 'assassin';
     const isBlade = this.heroClass === 'blade';
+    const isGunner = this.heroClass === 'gunner';
     const walkFrames = isMage
       ? MAGE_WALK_FRAMES
       : isAssassin
         ? ASSASSIN_WALK_FRAMES
         : isBlade
           ? BLADE_WALK_FRAMES
-          : WALK_FRAMES;
+          : isGunner
+            ? GUNNER_WALK_FRAMES
+            : WALK_FRAMES;
     let heroTex = isMage
       ? 'mage_idle'
       : isAssassin
         ? 'assassin_idle'
         : isBlade
           ? 'blade_idle'
-          : 'hero_idle';
+          : isGunner
+            ? 'gunner_idle'
+            : 'hero_idle';
     let heroTilt = 0;
     let heroScaleX = HERO_DUNGEON_SCALE;
     let heroScaleY = HERO_DUNGEON_SCALE;
@@ -3087,6 +3270,9 @@ export default class PlayScene extends Phaser.Scene {
       if (isMage) {
         heroTex = 'mage_cast';
         heroScaleX = HERO_DUNGEON_SCALE * 1.05;
+      } else if (isGunner) {
+        heroTex = 'gunner_attack';
+        heroScaleX = HERO_DUNGEON_SCALE * 1.06;
       } else if (isBlade) {
         if (sk === 'dark_tempest') {
           const flurry = ['blade_attack', 'blade_atk_2', 'blade_atk_3'] as const;
@@ -3385,6 +3571,7 @@ export default class PlayScene extends Phaser.Scene {
   }
 
   private resolveEnemySpriteKey(e: EnemyState): string {
+    if (e.type === 'void_orb') return 'void_orb';
     if (e.kind === 'pillar' || e.kind === 'dummy') return 'abyss_pillar';
     const walkFrame = Math.floor(this.animClock * (e.kind === 'elite' ? 5.2 : 7.5) + e.uid) % 2;
     if (e.type === 'boss_apostle') {
@@ -3534,6 +3721,16 @@ export default class PlayScene extends Phaser.Scene {
         v.strokeEllipse(x + dir * 12, y, 26, 78 + pulse);
         v.lineStyle(3, 0xe879f9, 0.8);
         v.strokeEllipse(x - dir * 38, y, 20, 62);
+      } else if (pr.style === 'silver_bullet') {
+        // High-Velocity Silver-Wing Gunner Cyan-Gold Piercing Revolver Tracer!
+        v.fillStyle(0x0284c7, 0.42);
+        v.fillEllipse(x - dir * 34, y, 108, 16);
+        v.fillStyle(0x38bdf8, 0.85);
+        v.fillEllipse(x - dir * 18, y, 74, 8);
+        v.fillStyle(0xfef08a, 1);
+        v.fillEllipse(x + dir * 8, y, 26, 6);
+        v.fillStyle(0xffffff, 1);
+        v.fillCircle(x + dir * 14, y, 4.5);
       } else if (pr.style === 'venom_dart') {
         // Spinning Assassin Emerald Venom Shuriken / Dagger with toxic green trail!
         const spin = this.animClock * 24 + pr.uid;
@@ -4384,7 +4581,9 @@ export default class PlayScene extends Phaser.Scene {
         s2: p.cooldowns.wave_sword,
         s3: p.cooldowns.draw_sword,
         s4: p.cooldowns.dark_tempest,
+        s5: p.cooldowns.neo_awakening,
       },
+      neoUnlocked: this.heroLevel >= 20 || this.dungeonKind === 'training',
       shakeOn: this.feel.options.shakeStrength > 0,
       muted: arcadeSound.muted,
       gamepadConnected: this.lastGamepadConnected,
