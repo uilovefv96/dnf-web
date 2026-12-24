@@ -1,4 +1,3 @@
-from collections import deque
 from pathlib import Path
 import numpy as np
 from PIL import Image
@@ -7,133 +6,141 @@ BRAIN = Path(r"C:\Users\zw_47\.gemini\antigravity\brain\5c3cfe57-6e04-42ac-b1fa-
 OUT = Path(r"E:\code\games\dnf-web\public\assets")
 
 
-def chroma_key_green(im: Image.Image) -> Image.Image:
+def chroma_key_green_clean(im: Image.Image) -> Image.Image:
+    """
+    Global chroma-key green removal (exterior + enclosed interior pockets)
+    tailored for the silver/white/gold/crimson Imperial Female Swordsman
+    who has ZERO green in her outfit. Eliminates dark-green interior blobs!
+    """
     im = im.convert("RGBA")
     arr = np.array(im, dtype=np.int16)
-    h, w, _ = arr.shape
     r, g, b = arr[:, :, 0], arr[:, :, 1], arr[:, :, 2]
 
-    corners = [arr[2, 2, :3], arr[2, w - 3, :3], arr[h - 3, 2, :3], arr[h - 3, w - 3, :3]]
-    bg_rgb = np.median(np.array(corners), axis=0)
-    dist_bg = np.sqrt((r - bg_rgb[0]) ** 2 + (g - bg_rgb[1]) ** 2 + (b - bg_rgb[2]) ** 2)
-    is_key = (((g - np.maximum(r, b)) > 34) & (g > 85)) | (dist_bg < 72)
+    max_rb = np.maximum(r, b)
+    green_dom = g - max_rb
 
-    bg_mask = np.zeros((h, w), dtype=bool)
-    q: deque[tuple[int, int]] = deque()
-    for x in range(w):
-        if is_key[0, x]:
-            bg_mask[0, x] = True
-            q.append((0, x))
-        if is_key[h - 1, x]:
-            bg_mask[h - 1, x] = True
-            q.append((h - 1, x))
-    for y in range(h):
-        if is_key[y, 0] and not bg_mask[y, 0]:
-            bg_mask[y, 0] = True
-            q.append((y, 0))
-        if is_key[y, w - 1] and not bg_mask[y, w - 1]:
-            bg_mask[y, w - 1] = True
-            q.append((y, w - 1))
-
-    while q:
-        cy, cx = q.popleft()
-        for ny, nx in ((cy - 1, cx), (cy + 1, cx), (cy, cx - 1), (cy, cx + 1)):
-            if 0 <= ny < h and 0 <= nx < w and not bg_mask[ny, nx] and is_key[ny, nx]:
-                bg_mask[ny, nx] = True
-                q.append((ny, nx))
+    # 1) Pure/strong chroma green anywhere (exterior + enclosed pockets between hair/cape/legs)
+    hard_green = ((green_dom > 32) & (g > 85)) | ((r < 95) & (b < 95) & (g > 155))
+    # 2) Soft anti-aliased green fringe transition band -> proportional alpha
+    soft_green = (~hard_green) & (green_dom > 12) & (g > 70)
 
     out = arr.copy()
-    out[bg_mask, 3] = 0
+    out[hard_green, 3] = 0
 
-    # Despill green fringe along edge pixels
-    fg = ~bg_mask
-    spill = fg & (out[:, :, 1] > np.maximum(out[:, :, 0], out[:, :, 2]) + 10)
-    out[spill, 1] = np.maximum(out[spill, 0], out[spill, 2])
+    # Soft alpha fade on green fringe pixels
+    if np.any(soft_green):
+        ratio = np.clip((32 - green_dom[soft_green]) / 20.0, 0.0, 1.0)
+        out[soft_green, 3] = (out[soft_green, 3] * ratio).astype(np.int16)
 
-    return Image.fromarray(out.astype(np.uint8), "RGBA")
+    # Despill any remaining green tint on semi-transparent/edge pixels
+    fg = out[:, :, 3] > 0
+    spill = fg & (out[:, :, 1] > max_rb + 6)
+    out[spill, 1] = max_rb[spill]
+
+    return Image.fromarray(np.clip(out, 0, 255).astype(np.uint8), "RGBA")
 
 
-def crop_and_scale_sprite(im: Image.Image, target_h: int) -> Image.Image:
+def align_sprite_by_feet(im: Image.Image, target_body_h: int = 204, sword_above_head_ratio: float = 1.0) -> Image.Image:
+    """
+    Crop to non-transparent bbox, scale so character body height is consistent,
+    and horizontally pad so the character's FEET center is locked at exact X = 0.5!
+    This prevents the character body from jumping backward when swinging an oversized greatsword.
+    """
     bbox = im.getbbox()
     if not bbox:
         return im
     cropped = im.crop(bbox)
     cw, ch = cropped.size
+
+    target_h = int(round(target_body_h * sword_above_head_ratio))
     scale = target_h / max(1, ch)
     nw = max(1, int(round(cw * scale)))
     resized = cropped.resize((nw, target_h), Image.Resampling.LANCZOS)
-    pad = 8
-    canvas = Image.new("RGBA", (nw + pad * 2, target_h + pad), (0, 0, 0, 0))
-    canvas.paste(resized, (pad, pad), resized)
+
+    # Compute foot center X from bottom 16% of visible pixels
+    alpha = np.array(resized)[:, :, 3]
+    foot_band_top = int(target_h * 0.84)
+    ys, xs = np.where(alpha[foot_band_top:, :] > 40)
+    if len(xs) > 0:
+        foot_cx = int(round((xs.min() + xs.max()) * 0.5))
+    else:
+        foot_cx = nw // 2
+
+    pad_y = 8
+    half_w = max(foot_cx, nw - foot_cx) + 10
+    canvas_w = half_w * 2
+    canvas_h = target_h + pad_y
+
+    canvas = Image.new("RGBA", (canvas_w, canvas_h), (0, 0, 0, 0))
+    paste_x = half_w - foot_cx
+    canvas.paste(resized, (paste_x, pad_y), resized)
     return canvas
 
 
-def process_portrait(src: Path, dst: Path, size: int = 192) -> None:
-    im = Image.open(src).convert("RGBA")
-    sw, sh = im.size
-    side = min(sw, sh)
-    left = (sw - side) // 2
-    top = int((sh - side) * 0.2)
-    im = im.crop((left, top, left + side, top + side)).resize((size, size), Image.Resampling.LANCZOS)
-    im.save(dst, "PNG", optimize=True)
-    print(f"[PORTRAIT] {dst.name} {im.size}")
-
-
-def slice_2x2(src: Path, names: list[str], size: int = 96) -> None:
-    im = Image.open(src).convert("RGBA")
+def split_4frame_sheet(src: Path) -> list[Image.Image]:
+    im = chroma_key_green_clean(Image.open(src))
     w, h = im.size
-    hw, hh = w // 2, h // 2
-    inset_x = int(hw * 0.05)
-    inset_y = int(hh * 0.05)
-    coords = [
-        (inset_x, inset_y, hw - inset_x, hh - inset_y),
-        (hw + inset_x, inset_y, w - inset_x, hh - inset_y),
-        (inset_x, hh + inset_y, hw - inset_x, h - inset_y),
-        (hw + inset_x, hh + inset_y, w - inset_x, h - inset_y),
-    ]
-    for name, box in zip(names, coords):
-        cell = im.crop(box).resize((size, size), Image.Resampling.LANCZOS)
-        dst = OUT / "icons" / name
-        cell.save(dst, "PNG", optimize=True)
-        print(f"[ICON] {dst.name} {cell.size}")
+    alpha = np.array(im)[:, :, 3]
+    col_has_px = alpha.max(axis=0) > 25
+
+    # Find contiguous horizontal segments (4 characters)
+    segments: list[tuple[int, int]] = []
+    in_seg = False
+    start = 0
+    for x in range(w):
+        if col_has_px[x] and not in_seg:
+            in_seg = True
+            start = x
+        elif not col_has_px[x] and in_seg:
+            in_seg = False
+            if x - start > w * 0.08:
+                segments.append((start, x))
+    if in_seg and w - start > w * 0.08:
+        segments.append((start, w))
+
+    if len(segments) != 4:
+        # Fallback to equal quarters
+        q = w // 4
+        segments = [(i * q, (i + 1) * q) for i in range(4)]
+
+    frames = []
+    for x0, x1 in segments:
+        cell = im.crop((max(0, x0 - 4), 0, min(w, x1 + 4), h))
+        frames.append(align_sprite_by_feet(cell, target_body_h=204))
+    return frames
 
 
 def main() -> None:
-    process_portrait(
-        BRAIN / "dnf_imperial_sword_master_portrait_1798106615895.jpg",
-        OUT / "portraits" / "blade_portrait.png",
-    )
+    sprites_dir = OUT / "sprites"
 
-    idle_raw = chroma_key_green(Image.open(BRAIN / "dnf_majesty_crimson_silver_swordsman_1798106614750.jpg"))
-    idle = crop_and_scale_sprite(idle_raw, target_h=204)
-    idle.save(OUT / "sprites" / "blade_idle.png", "PNG", optimize=True)
-    print(f"[SPRITE] blade_idle.png {idle.size}")
+    # 1) Re-process idle with clean interior green removal & foot-center alignment
+    idle_raw = chroma_key_green_clean(Image.open(BRAIN / "dnf_majesty_crimson_silver_swordsman_1798106614750.jpg"))
+    idle = align_sprite_by_feet(idle_raw, target_body_h=204, sword_above_head_ratio=1.08)
+    idle.save(sprites_dir / "blade_idle.png", "PNG", optimize=True)
+    print(f"[IDLE] blade_idle.png {idle.size}")
 
-    atk_raw = chroma_key_green(Image.open(BRAIN / "female_slayer_slash_sprite_v2_1798106647009.jpg"))
-    atk = crop_and_scale_sprite(atk_raw, target_h=224)
-    atk.save(OUT / "sprites" / "blade_attack.png", "PNG", optimize=True)
-    print(f"[SPRITE] blade_attack.png {atk.size}")
+    # 2) Slice cohesive 4-frame walk cycle
+    walk_frames = split_4frame_sheet(BRAIN / "dnf_majesty_run_sprite_sheet_1798117541793.jpg")
+    for idx, wf in enumerate(walk_frames):
+        dst = sprites_dir / f"blade_walk_{idx}.png"
+        wf.save(dst, "PNG", optimize=True)
+        print(f"[WALK] {dst.name} {wf.size}")
 
-    # Check if run sprite exists; if so process it, otherwise create subtle stride variant
-    run_candidates = sorted(BRAIN.glob("*run*.jpg")) + sorted(BRAIN.glob("*dash*.jpg")) + sorted(BRAIN.glob("*stride*.jpg"))
-    run_src = next((p for p in reversed(run_candidates) if p.stat().st_mtime > (BRAIN / "dnf_majesty_crimson_silver_swordsman_1798106614750.jpg").stat().st_mtime), None)
-    if run_src:
-        run_raw = chroma_key_green(Image.open(run_src))
-        run_im = crop_and_scale_sprite(run_raw, target_h=204)
-        run_im.save(OUT / "sprites" / "blade_walk_0.png", "PNG", optimize=True)
-        print(f"[SPRITE] blade_walk_0.png {run_im.size} from {run_src.name}")
-    else:
-        idle.save(OUT / "sprites" / "blade_walk_0.png", "PNG", optimize=True)
-        print("[SPRITE] blade_walk_0.png fallback to idle")
+    # 3) Process 3 distinct clean combat attack poses (NO baked-in fire blobs, foot-centered!)
+    atk1_raw = chroma_key_green_clean(Image.open(BRAIN / "dnf_majesty_attack1_horizontal_cleave_1798117567971.jpg"))
+    atk1 = align_sprite_by_feet(atk1_raw, target_body_h=204, sword_above_head_ratio=1.0)
+    atk1.save(sprites_dir / "blade_attack.png", "PNG", optimize=True)
+    print(f"[ATK1] blade_attack.png {atk1.size}")
 
-    slice_2x2(
-        BRAIN / "imperial_swordsman_skill_icons_2x2_1798106734349.jpg",
-        ["icon_blade_1.png", "icon_blade_2.png", "icon_blade_3.png", "icon_blade_4.png"],
-    )
-    slice_2x2(
-        BRAIN / "imperial_swordsman_equipment_icons_1798106734104.jpg",
-        ["equip_blade_weapon.png", "equip_blade_helmet.png", "equip_blade_armor.png", "equip_blade_cape.png"],
-    )
+    atk2_raw = chroma_key_green_clean(Image.open(BRAIN / "dnf_majesty_attack2_uppercut_slash_1798117544859.jpg"))
+    atk2 = align_sprite_by_feet(atk2_raw, target_body_h=204, sword_above_head_ratio=1.22)
+    atk2.save(sprites_dir / "blade_atk_2.png", "PNG", optimize=True)
+    print(f"[ATK2] blade_atk_2.png {atk2.size}")
+
+    atk3_raw = chroma_key_green_clean(Image.open(BRAIN / "dnf_majesty_attack3_downward_cleave_1798117536428.jpg"))
+    atk3 = align_sprite_by_feet(atk3_raw, target_body_h=204, sword_above_head_ratio=1.04)
+    atk3.save(sprites_dir / "blade_atk_3.png", "PNG", optimize=True)
+    print(f"[ATK3] blade_atk_3.png {atk3.size}")
 
 
 if __name__ == "__main__":
