@@ -312,6 +312,7 @@ export class HudOverlayController {
           ]
         : vm.heroClass === 'gunner'
           ? [
+              ['btn-basic-atk', 'equip_gunner_weapon'],
               ['btn-open-char', 'equip_gunner_helmet'],
               ['btn-open-bag', 'equip_gunner_armor'],
               ['btn-open-smith', 'equip_gunner_weapon'],
