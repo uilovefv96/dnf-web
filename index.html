@@ -17,7 +17,7 @@
             <div class="quest-text">
               <div id="quest-title" class="quest-title">序章 · 安息镇的异象</div>
               <div id="quest-obj" class="quest-obj">与炼金师·澄月交谈</div>
-              <div id="quest-hint" class="quest-hint">WASD移动 · Shift/右键闪避 · H/J/K/L 技能 · I 背包</div>
+              <div id="quest-hint" class="quest-hint">↑↓←→移动 · X平A · Z上挑 · C跳 · A/S/D/F技能 · Shift闪避</div>
             </div>
           </div>
 
@@ -45,6 +45,7 @@
             <div id="location-plate">安息镇</div>
             <div class="quick-toggles">
               <button id="btn-char-hall" class="mini-btn hidden">换角色</button>
+              <button id="btn-rift" class="mini-btn rift-mini hidden">🎲 肉鸽</button>
               <button id="btn-tower" class="mini-btn tower-mini hidden">无尽塔</button>
               <button id="btn-bounty" class="mini-btn bounty-mini">悬赏<span id="bounty-mini-dot" class="bounty-dot hidden">0</span></button>
               <button id="btn-town" class="mini-btn hidden">回安息镇</button>
@@ -62,6 +63,9 @@
 
           <!-- Center Stage Announcement Banner -->
           <div id="stage-banner" class="hidden"></div>
+
+          <!-- Active Roguelike Build HUD Strip -->
+          <div id="hud-rift-bar" class="hidden"></div>
 
           <!-- DNF-Style Full-Screen Awakening Portrait Cut-In Banner -->
           <div id="awakening-cutin" class="hidden">
@@ -98,48 +102,52 @@
             <div class="ornate-gem">◆</div>
 
             <div class="skill-slots">
-              <button class="skill-slot" data-skill="1" title="H 疾风剑气">
+              <button id="btn-basic-atk" class="skill-slot" title="X / 鼠标左键 平A三连（按住可连砍）">
+                <img src="./assets/icons/equip_weapon.png" alt="平A" />
+                <span class="slot-key">X</span>
+              </button>
+              <button class="skill-slot" data-skill="1" title="A 疾风剑气">
                 <img src="./assets/icons/icon_skill_1.png" alt="疾风剑气" />
-                <span class="slot-key">H</span>
+                <span class="slot-key">A</span>
                 <span class="slot-cd" id="cd-1"></span>
               </button>
-              <button class="skill-slot" data-skill="2" title="J 圣盾霸体">
+              <button class="skill-slot" data-skill="2" title="S 圣盾霸体">
                 <img src="./assets/icons/icon_skill_2.png" alt="圣盾霸体" />
-                <span class="slot-key">J</span>
+                <span class="slot-key">S</span>
                 <span class="slot-cd" id="cd-2"></span>
               </button>
-              <button class="skill-slot" data-skill="3" title="K 裂空圣光斩">
+              <button class="skill-slot" data-skill="3" title="D 裂空圣光斩">
                 <img src="./assets/icons/icon_skill_3.png" alt="裂空圣光斩" />
-                <span class="slot-key">K</span>
+                <span class="slot-key">D</span>
                 <span class="slot-cd" id="cd-3"></span>
               </button>
-              <button class="skill-slot" data-skill="4" title="L 觉醒·暗月剑阵">
+              <button class="skill-slot" data-skill="4" title="F 觉醒·暗月剑阵">
                 <img src="./assets/icons/icon_skill_4.png" alt="暗月剑阵" />
-                <span class="slot-key">L</span>
+                <span class="slot-key">F</span>
                 <span class="slot-cd" id="cd-4"></span>
               </button>
             </div>
 
             <div class="potion-slots">
-              <button class="skill-slot potion" data-potion="hp" title="Q 生命药水 (+220 HP)">
+              <button class="skill-slot potion" data-potion="hp" title="1 / Q 生命药水 (+220 HP)">
                 <img src="./assets/icons/icon_hp_potion.png" alt="生命药水" />
-                <span class="slot-key">Q</span>
+                <span class="slot-key">1</span>
                 <span class="slot-count" id="hp-potion-count">6</span>
               </button>
-              <button class="skill-slot potion" data-potion="mp" title="E 魔力药水 (+90 MP)">
+              <button class="skill-slot potion" data-potion="mp" title="2 / W 魔力药水 (+90 MP)">
                 <img src="./assets/icons/icon_mp_potion.png" alt="魔力药水" />
-                <span class="slot-key">E</span>
+                <span class="slot-key">2</span>
                 <span class="slot-count" id="mp-potion-count">4</span>
               </button>
             </div>
 
             <div class="ornate-gem">◆</div>
 
-            <!-- C / I / B Ornate RPG Panel Buttons (matching reference right cluster!) -->
+            <!-- M / I / B Ornate RPG Panel Buttons -->
             <div class="menu-slots">
-              <button id="btn-open-char" class="skill-slot menu-btn" title="C 角色与属性加点">
+              <button id="btn-open-char" class="skill-slot menu-btn" title="M 角色与属性加点">
                 <img src="./assets/icons/equip_helmet.png" alt="角色" />
-                <span class="slot-key">C</span>
+                <span class="slot-key">M</span>
                 <span class="slot-count hidden" id="stat-pts-badge">0</span>
               </button>
               <button id="btn-open-bag" class="skill-slot menu-btn" title="I 装备与背包">
@@ -364,6 +372,20 @@
             </div>
           </div>
 
+          <!-- Hades-Style Roguelike 3-Card Boon Picker Overlay -->
+          <div id="rift-boon-overlay" class="hidden">
+            <div class="rift-picker-box">
+              <div class="rift-picker-head">
+                <div>
+                  <div id="rift-picker-title" class="rift-picker-title">✦ 星渊轮回 · 选择 1 项异界祝福</div>
+                  <div id="rift-picker-sub" class="rift-picker-sub">集齐两流派可自动激活【双重流派共鸣】</div>
+                </div>
+                <button id="btn-rift-reroll" class="ghost-cta">🎲 重随祝福（剩余 1 次）</button>
+              </div>
+              <div id="rift-boon-cards" class="rift-boon-cards"></div>
+            </div>
+          </div>
+
           <!-- Settings Modal -->
           <div id="settings-modal-backdrop" class="hidden">
             <div class="settings-card">
@@ -406,8 +428,8 @@
               <p id="overlay-desc">
                 阳光与紫藤笼罩的边境石城「安息镇」正面临暗月裂隙的侵蚀。<br />
                 漫步超大可卷动全景石城，按 <strong>I</strong> 打开背包穿戴 <strong>+12 星辉神装</strong> 激活圣盾双光环，踏入晨风原野与试炼回廊讨伐暗月领主！<br /><br />
-                <strong>主城：</strong>WASD / 鼠标点击移动（Shift 疾跑）· 悬停 NPC 亮光圈 · C/I 装备背包 · B 铁匠铺<br />
-                <strong>战斗：</strong>WASD 纵深走位 · U/左键三段连斩 · I 上挑浮空 · Space 跳跃 · H/J/K/L 技能 · Q/E 药水
+                <strong>主城：</strong>↑↓←→ / 鼠标点击移动（Shift 疾跑）· Space/Enter 交互 · M/I 角色背包 · B 铁匠铺<br />
+                <strong>战斗（经典 DNF 键位）：</strong>↑↓←→ 走位 · X 平A（按住连斩）· Z 上挑 · C/Space 跳跃 · Shift 闪避 · A/S/D/F 技能 · 1/2 药水
               </p>
               <div class="overlay-actions">
                 <button id="overlay-cta" class="gold-cta">踏入安息镇</button>

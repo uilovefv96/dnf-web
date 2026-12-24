@@ -28,6 +28,11 @@ import {
   type EquipSlot,
 } from '../src/core/rpg.ts';
 import {
+  computeBoonEffects,
+  previewUnlockedDuos,
+  rollBoonChoices,
+} from '../src/core/roguelike.ts';
+import {
   createCharacterSlot,
   createEmptyAccountSave,
   deleteCharacterFromAccount,
@@ -711,4 +716,73 @@ test('Enchantment Orbs, Weapon +10/+12/+15 Glow Tiers, and Prestige Titles scale
   assert.equal(maxStats.weaponGlowTier, 3);
   assert.ok(maxStats.atkPower > baseStats.atkPower * 1.4, 'Apostle Orb + +15 + Apostle Title must scale ATK strongly');
   assert.ok(maxStats.counterBonusMult >= 0.12, 'Apostle Orb must grant +12% counter hit bonus');
+});
+
+test('Roguelike Rift boons deduplicate rolls, activate Duo Synergies, and trigger dodge shockwave + kill flame explosion', () => {
+  // 1) Deduplicated 3-card roll never repeats picked boons
+  const picked: ('thunder_dodge' | 'flame_explode' | 'frost_domain' | 'exec_refresh')[] = [
+    'thunder_dodge',
+    'flame_explode',
+  ];
+  const choices = rollBoonChoices(picked, 3, () => 0.25);
+  assert.equal(choices.length, 3);
+  for (const c of choices) {
+    assert.ok(!picked.includes(c.id as typeof picked[number]), 'Rolled choices must exclude already-picked boons');
+  }
+
+  // 2) Duo Synergy detection & preview
+  const fx = computeBoonEffects(['thunder_dodge', 'flame_explode', 'frost_domain', 'exec_refresh']);
+  assert.ok(fx.activeDuos.includes('overload'), 'Thunder + Flame must activate Overload Duo');
+  assert.ok(fx.activeDuos.includes('superconduct'), 'Thunder + Frost must activate Superconduct Duo');
+  assert.ok(fx.activeDuos.includes('blood_execute'), 'Flame + Execute must activate Blood Execute Duo');
+  assert.ok(fx.killExplodeRatio >= 1.6, 'Overload Duo must double kill flame explosion damage ratio');
+
+  const preview = previewUnlockedDuos(['thunder_strike'], 'flame_cleave');
+  assert.equal(preview.length, 1);
+  assert.equal(preview[0].id, 'overload');
+
+  // 3) Live simulation integration: dodge thunder shockwave + kill flame explosion + CD refund
+  const run = createRunState(true);
+  run.player.heroClass = 'blade';
+  run.player.atkPower = 2.0;
+  run.player.boons = fx;
+  run.player.cooldowns.draw_sword = 8.0;
+
+  // Position 2 goblins near player; 1st at low HP to trigger kill explosion onto 2nd
+  run.enemies = run.enemies.slice(0, 2);
+  run.enemies[0].x = run.player.x + 50;
+  run.enemies[0].y = run.player.y;
+  run.enemies[0].hp = 15;
+  run.enemies[1].x = run.player.x + 95;
+  run.enemies[1].y = run.player.y;
+  run.enemies[1].hp = 500;
+  run.enemies[1].maxHp = 500;
+
+  // Trigger dodge -> must emit thunder_dodge boon_burst and damage nearby goblin!
+  const dodgeEvs = stepSimulation(run, { ...idleInput(), dodgePressed: true }, 0.016, () => 0.5);
+  assert.ok(
+    dodgeEvs.some((e) => e.type === 'boon_burst' && e.kind === 'thunder_dodge'),
+    'Thunder Dodge boon must trigger thunder_dodge shockwave on dodge',
+  );
+  assert.ok(run.enemies[1].hp < 500, 'Dodge thunder shockwave must damage nearby enemy');
+
+  // Wait for dodge to end, then strike to kill 1st goblin -> must trigger flame_explode + 25% CD refund!
+  for (let i = 0; i < 20; i++) stepSimulation(run, idleInput(), 0.02, () => 0.5);
+  run.enemies[0].hp = 10;
+  run.enemies[0].state = 'idle';
+  run.enemies[0].x = run.player.x + 40;
+  run.enemies[0].y = run.player.y;
+  const hp2Before = run.enemies[1].hp;
+  const cdBefore = run.player.cooldowns.draw_sword;
+  let sawFlameExplode = false;
+  stepSimulation(run, { ...idleInput(), attackPressed: true }, 0.016, () => 0.5);
+  for (let i = 0; i < 15; i++) {
+    const evs = stepSimulation(run, idleInput(), 0.016, () => 0.5);
+    if (evs.some((e) => e.type === 'boon_burst' && e.kind === 'flame_explode')) {
+      sawFlameExplode = true;
+    }
+  }
+  assert.equal(sawFlameExplode, true, 'Flame Explode boon must trigger AoE flame explosion on kill');
+  assert.ok(run.enemies[1].hp < hp2Before, 'Kill flame explosion must damage nearby enemy');
+  assert.ok(run.player.cooldowns.draw_sword < cdBefore - 1.0, 'Execute Refresh boon must refund 25% skill cooldown on kill');
 });

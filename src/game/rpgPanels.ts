@@ -380,10 +380,10 @@ export class RpgPanelsController {
       const curRunes = this.host.getSkillRunes();
       const defs = SKILL_RUNE_DEFS[curCls];
       const keys: { slot: keyof SkillRuneLoadout; key: string }[] = [
-        { slot: 's1', key: 'H' },
-        { slot: 's2', key: 'J' },
-        { slot: 's3', key: 'K' },
-        { slot: 's4', key: 'L' },
+        { slot: 's1', key: 'A' },
+        { slot: 's2', key: 'S' },
+        { slot: 's3', key: 'D' },
+        { slot: 's4', key: 'F' },
       ];
       runeEl.innerHTML = keys
         .map(({ slot, key }) => {
