@@ -1,0 +1,3157 @@
+import Phaser from 'phaser';
+import {
+  claimBountyReward,
+  countClaimableBounties,
+  createInitialBountyState,
+  recordBountyKill,
+  type BountyProgressState,
+} from '../../core/bounty';
+import { GameFeelController } from '../../core/feel';
+import {
+  CLASS_META,
+  computeEnemyCombatPower,
+  computeHeroStats,
+  createStarterInventory,
+  DIFFICULTY_META,
+  expForNextLevel,
+  generateDungeonLoot,
+  grantExperience,
+  MATERIAL_META,
+  RARITY_META,
+  rollMonsterLootDrop,
+  sellBackpackItems,
+  syncActiveClassEquipment,
+  type DungeonDifficulty,
+  type EquipItem,
+  type MaterialKey,
+  type RpgInventoryState,
+  type StatAllocation,
+} from '../../core/rpg';
+import {
+  clearSavedGame,
+  getBrowserStorage,
+  loadSaveDefensive,
+  SAVE_VERSION,
+  writeSaveAtomic,
+} from '../../core/save';
+import {
+  computeGrade,
+  createRunState,
+  enterRoom,
+  STAGE,
+  stepSimulation,
+  type WorldRunState,
+} from '../../core/simulation';
+import type { EnemyState, HeroClassId, InputSnapshot, SimEvent } from '../../core/types';
+import storyJson from '../../data/story.json';
+import { arcadeSound } from '../audio';
+import { hudOverlay, type MinimapDot } from '../hudOverlay';
+import { rpgPanels } from '../rpgPanels';
+
+export const VIEW_W = 1280;
+export const VIEW_H = 720;
+export const WORLD_W = 1920;
+export const WORLD_H = 1080;
+
+const HERO_TOWN_SCALE = 0.62;
+const HERO_DUNGEON_SCALE = 0.66;
+
+interface ChapterDef {
+  id: number;
+  title: string;
+  objective: string;
+  hint: string;
+}
+
+const CHAPTERS = storyJson.chapters as ChapterDef[];
+
+interface TownActor {
+  id: 'bounty' | 'blacksmith' | 'alchemist' | 'merchant' | 'teleport' | 'portal_trials' | 'portal_wilds' | 'chest';
+  label: string;
+  sublabel: string;
+  chatter?: string;
+  bubbleBg?: string;
+  x: number;
+  y: number;
+  spriteKey?: string;
+  scale?: number;
+  dotColor: string;
+  ringColor: number;
+  labelOffsetY: number;
+}
+
+const TOWN_ACTORS: TownActor[] = [
+  {
+    id: 'bounty',
+    label: '◆ 悬赏委托板',
+    sublabel: '领取赏金 · 直达新秘境',
+    x: 310,
+    y: 695,
+    dotColor: '#fde047',
+    ringColor: 0xfde047,
+    labelOffsetY: -64,
+  },
+  {
+    id: 'blacksmith',
+    label: '◆ 铁匠 · 铁砧',
+    sublabel: '装备强化与重随',
+    chatter: '火候正好，把你的星辉圣剑拿来淬一淬！',
+    bubbleBg: '#2b1812ee',
+    x: 545,
+    y: 632,
+    spriteKey: 'npc_blacksmith',
+    scale: 0.56,
+    dotColor: '#f59e0b',
+    ringColor: 0xf59e0b,
+    labelOffsetY: -124,
+  },
+  {
+    id: 'chest',
+    label: '◆ 储藏箱',
+    sublabel: '存放装备',
+    x: 816,
+    y: 646,
+    dotColor: '#fde047',
+    ringColor: 0xfde047,
+    labelOffsetY: -32,
+  },
+  {
+    id: 'alchemist',
+    label: '◆ 炼金师 · 澄月',
+    sublabel: '星象与主线剧情',
+    chatter: '嘘……听，你丢的那半条命，还在跳呢。',
+    bubbleBg: '#2e163fee',
+    x: 924,
+    y: 626,
+    spriteKey: 'npc_alchemist',
+    scale: 0.56,
+    dotColor: '#c084fc',
+    ringColor: 0xc084fc,
+    labelOffsetY: -116,
+  },
+  {
+    id: 'teleport',
+    label: '◆ 传送石',
+    sublabel: '回复状态 · 快速传送',
+    x: 1185,
+    y: 642,
+    dotColor: '#38bdf8',
+    ringColor: 0x38bdf8,
+    labelOffsetY: -98,
+  },
+  {
+    id: 'portal_trials',
+    label: '◆ 试炼回廊',
+    sublabel: '讨伐暗月领主',
+    x: 1338,
+    y: 598,
+    dotColor: '#a855f7',
+    ringColor: 0xc084fc,
+    labelOffsetY: -102,
+  },
+  {
+    id: 'merchant',
+    label: '◆ 杂货商 · 阿栗',
+    sublabel: '购买与出售',
+    chatter: '又来赊账啊？哈哈，拿去，拿去吧。',
+    bubbleBg: '#1c1816ee',
+    x: 1532,
+    y: 688,
+    spriteKey: 'npc_merchant',
+    scale: 0.56,
+    dotColor: '#4ade80',
+    ringColor: 0x4ade80,
+    labelOffsetY: -116,
+  },
+  {
+    id: 'portal_wilds',
+    label: '◆ 晨风原野 →',
+    sublabel: '前往野外清剿',
+    x: 1756,
+    y: 774,
+    dotColor: '#38bdf8',
+    ringColor: 0x4ade80,
+    labelOffsetY: -36,
+  },
+];
+
+interface SlashEffect {
+  x: number;
+  y: number;
+  facing: 1 | -1;
+  vfx: string;
+  life: number;
+  maxLife: number;
+}
+
+interface FloatingText {
+  obj: Phaser.GameObjects.Text;
+  vy: number;
+  life: number;
+  maxLife: number;
+}
+
+interface Spark {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  color: number;
+  size: number;
+  life: number;
+  maxLife: number;
+}
+
+interface Petal {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  size: number;
+  phase: number;
+  color: number;
+}
+
+interface DustPuff {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  r: number;
+  life: number;
+  maxLife: number;
+  color: number;
+}
+
+interface Dove {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  wingPhase: number;
+  alt: number;
+}
+
+interface Afterimage {
+  sprite: Phaser.GameObjects.Image;
+  life: number;
+  maxLife: number;
+  startAlpha: number;
+}
+
+interface HitFlare {
+  x: number;
+  y: number;
+  color: number;
+  radius: number;
+  life: number;
+  maxLife: number;
+}
+
+interface FloorLoot {
+  uid: number;
+  kind: 'equip' | 'material';
+  x: number;
+  y: number;
+  equip?: EquipItem;
+  material?: { key: MaterialKey; count: number };
+  colorHex: number;
+  beamHeight: number;
+  labelObj: Phaser.GameObjects.Text;
+  age: number;
+}
+
+const WALK_FRAMES = ['hero_walk_0', 'hero_walk_1', 'hero_walk_2', 'hero_walk_3'] as const;
+const MAGE_WALK_FRAMES = ['mage_walk_0', 'mage_walk_1', 'mage_walk_2', 'mage_walk_3'] as const;
+
+// Map simulation logical coords onto expansive 1920x1080 world space!
+function simXToScreen(sx: number): number {
+  return 80 + (sx / STAGE.corridor.roomWidth) * (WORLD_W - 160);
+}
+
+function simYToScreen(sy: number): number {
+  const t = (sy - STAGE.corridor.minY) / (STAGE.corridor.maxY - STAGE.corridor.minY);
+  return 620 + t * 285;
+}
+
+function simZToScreen(sz: number): number {
+  return sz * 1.45;
+}
+
+export default class PlayScene extends Phaser.Scene {
+  public mode: 'title' | 'town' | 'dungeon' | 'victory' | 'defeat' = 'title';
+  public chapter = 0;
+  public weaponPlus = 0;
+  public hpPotions = 6;
+  public mpPotions = 4;
+  public heroLevel = 20;
+  public heroExp = 180;
+  public statPoints = 3;
+  public alloc: StatAllocation = { str: 0, vit: 0, agi: 0 };
+  public difficulty: DungeonDifficulty = 'normal';
+  public heroClass: HeroClassId = 'knight';
+  public hasSave = false;
+  private restoredFromBackup = false;
+  public townGold = 320;
+  public wildsCleared = false;
+  public bossCleared = false;
+  public chestOpened = false;
+
+  public inventory!: RpgInventoryState;
+  public bounties!: BountyProgressState;
+  public run!: WorldRunState;
+  public feel!: GameFeelController;
+  public dungeonKind: 'wilds' | 'crypt' | 'volcano' | 'trials' = 'wilds';
+  private floorLoots: FloorLoot[] = [];
+  private floorLootSeq = 1;
+
+  // Town player coords in expansive 1920x1080 panoramic world!
+  private townX = 950;
+  private townY = 768;
+  private townVx = 0;
+  private townVy = 0;
+  private townFacing: 1 | -1 = 1;
+  private townMoveTarget: { x: number; y: number } | null = null;
+  private townClickAction: TownActor['id'] | null = null;
+  private hoveredActorId: TownActor['id'] | null = null;
+  private walkCyclePhase = 0;
+  private lastFootstepIdx = -1;
+  private dustPuffs: DustPuff[] = [];
+  private doves: Dove[] = [];
+  private afterimages: Afterimage[] = [];
+  private hitFlares: HitFlare[] = [];
+  private afterimageAcc = 0;
+  private enemyWasSwinging = new Map<number, boolean>();
+
+  private bgImage!: Phaser.GameObjects.Image;
+  private groundFx!: Phaser.GameObjects.Graphics;
+  private auraLayer!: Phaser.GameObjects.Graphics;
+  private vfxLayer!: Phaser.GameObjects.Graphics;
+  private petalLayer!: Phaser.GameObjects.Graphics;
+  private enemyBars!: Phaser.GameObjects.Graphics;
+  private flashRect!: Phaser.GameObjects.Rectangle;
+
+  private heroSprite!: Phaser.GameObjects.Image;
+  private townNpcObjects: Phaser.GameObjects.GameObject[] = [];
+  private actorPlates = new Map<TownActor['id'], Phaser.GameObjects.Text>();
+  private actorBubbles = new Map<TownActor['id'], Phaser.GameObjects.Text>();
+  private enemySprites = new Map<number, Phaser.GameObjects.Image>();
+
+  private slashes: SlashEffect[] = [];
+  private floatTexts: FloatingText[] = [];
+  private sparks: Spark[] = [];
+  private petals: Petal[] = [];
+
+  private animClock = 0;
+  private hudSyncAcc = 0;
+  private bossIntroShown = false;
+
+  private keys!: {
+    left: Phaser.Input.Keyboard.Key;
+    right: Phaser.Input.Keyboard.Key;
+    up: Phaser.Input.Keyboard.Key;
+    down: Phaser.Input.Keyboard.Key;
+    a: Phaser.Input.Keyboard.Key;
+    d: Phaser.Input.Keyboard.Key;
+    w: Phaser.Input.Keyboard.Key;
+    s: Phaser.Input.Keyboard.Key;
+    shift: Phaser.Input.Keyboard.Key;
+  };
+
+  private pending = {
+    jump: false,
+    attack: false,
+    upper: false,
+    s1: false,
+    s2: false,
+    s3: false,
+    s4: false,
+    interact: false,
+    start: false,
+  };
+
+  constructor() {
+    super('play');
+  }
+
+  init(): void {
+    this.mode = 'title';
+    this.applyFreshProgressState();
+
+    // Auto-load persisted progress from versioned dual-slot localStorage!
+    const storage = getBrowserStorage();
+    if (storage) {
+      const loaded = loadSaveDefensive(storage);
+      if (loaded.snapshot) {
+        const s = loaded.snapshot;
+        this.chapter = s.chapter;
+        this.heroLevel = s.heroLevel;
+        this.heroExp = s.heroExp;
+        this.statPoints = s.statPoints;
+        this.alloc = { ...s.alloc };
+        this.townGold = s.townGold;
+        this.hpPotions = s.hpPotions;
+        this.mpPotions = s.mpPotions;
+        this.weaponPlus = s.weaponPlus;
+        this.wildsCleared = s.wildsCleared;
+        this.bossCleared = s.bossCleared;
+        this.chestOpened = s.chestOpened;
+        this.difficulty = s.difficulty;
+        this.heroClass = s.heroClass ?? 'knight';
+        this.inventory = s.inventory;
+        this.bounties = s.bounties ?? createInitialBountyState();
+        this.hasSave = true;
+        this.restoredFromBackup = loaded.restoredFromBackup;
+      }
+    }
+
+    this.townX = 950;
+    this.townY = 768;
+    this.townVx = 0;
+    this.townVy = 0;
+    this.townFacing = 1;
+    this.townMoveTarget = null;
+    this.townClickAction = null;
+    this.hoveredActorId = null;
+    this.walkCyclePhase = 0;
+    this.lastFootstepIdx = -1;
+    this.dustPuffs = [];
+    this.floorLoots = [];
+    this.doves = [
+      { x: 680, y: 690, vx: 36, vy: -8, wingPhase: 0, alt: 46 },
+      { x: 1120, y: 740, vx: -28, vy: 6, wingPhase: 2.1, alt: 62 },
+      { x: 1420, y: 660, vx: -34, vy: -10, wingPhase: 4.0, alt: 54 },
+    ];
+
+    this.run = createRunState(false);
+    this.syncPlayerStatsToRun(true);
+    this.feel = new GameFeelController();
+    this.enemySprites.clear();
+    this.townNpcObjects = [];
+    this.actorPlates.clear();
+    this.actorBubbles.clear();
+    this.slashes = [];
+    this.floatTexts = [];
+    this.sparks = [];
+    this.animClock = 0;
+    this.hudSyncAcc = 0;
+    this.bossIntroShown = false;
+  }
+
+  private applyFreshProgressState(): void {
+    this.chapter = 0;
+    this.weaponPlus = 0;
+    this.hpPotions = 6;
+    this.mpPotions = 4;
+    this.heroLevel = 1;
+    this.heroExp = 0;
+    this.statPoints = 3;
+    this.alloc = { str: 0, vit: 0, agi: 0 };
+    this.difficulty = 'normal';
+    this.heroClass = 'knight';
+    this.townGold = 320;
+    this.wildsCleared = false;
+    this.bossCleared = false;
+    this.chestOpened = false;
+    this.inventory = createStarterInventory();
+    this.bounties = createInitialBountyState();
+    this.hasSave = false;
+    this.restoredFromBackup = false;
+  }
+
+  public persistProgress(): void {
+    const storage = getBrowserStorage();
+    if (!storage) return;
+    const ok = writeSaveAtomic(storage, {
+      version: SAVE_VERSION,
+      savedAt: Date.now(),
+      chapter: this.chapter,
+      heroLevel: this.heroLevel,
+      heroExp: this.heroExp,
+      statPoints: this.statPoints,
+      alloc: { ...this.alloc },
+      townGold: this.townGold,
+      hpPotions: this.hpPotions,
+      mpPotions: this.mpPotions,
+      weaponPlus: this.weaponPlus,
+      wildsCleared: this.wildsCleared,
+      bossCleared: this.bossCleared,
+      chestOpened: this.chestOpened,
+      difficulty: this.difficulty,
+      heroClass: this.heroClass,
+      inventory: this.inventory,
+      bounties: this.bounties,
+    });
+    if (ok) this.hasSave = true;
+  }
+
+  public resetSavedProgress(): void {
+    const storage = getBrowserStorage();
+    if (storage) clearSavedGame(storage);
+    this.applyFreshProgressState();
+    this.syncPlayerStatsToRun(true);
+    this.enterTown(true);
+    hudOverlay.showBanner('已清除旧存档，开启全新安息镇冒险！');
+    this.time.delayedCall(320, () => {
+      if (this.mode === 'town' && this.chapter === 0 && !this.isModalBlocking()) {
+        this.openAlchemistDialogue();
+      }
+    });
+  }
+
+  public setHeroClass(cls: HeroClassId): void {
+    const changed = this.heroClass !== cls;
+    this.heroClass = cls;
+    syncActiveClassEquipment(this.inventory, cls);
+    this.syncPlayerStatsToRun(true);
+    if (this.heroSprite) {
+      this.heroSprite.setTexture(cls === 'mage' ? 'mage_idle' : 'hero_idle');
+    }
+    this.persistProgress();
+    const meta = CLASS_META[cls];
+    if (changed) {
+      arcadeSound.playSkill(false);
+      const st = computeHeroStats(this.inventory, this.weaponPlus, this.alloc, cls);
+      hudOverlay.showBanner(`✦ 已切换【${meta.nameZh}】独立装备栏（当前战力 ${st.combatPower}）`);
+    }
+    this.pushHud();
+  }
+
+  private syncPlayerStatsToRun(fullRestore = false): void {
+    const p = this.run.player;
+    const stats = computeHeroStats(this.inventory, this.weaponPlus, this.alloc, this.heroClass);
+    const prevMaxHp = p.maxHp;
+    const prevMaxMp = p.maxMp;
+    p.heroClass = this.heroClass;
+    p.maxHp = stats.maxHp;
+    p.maxMp = stats.maxMp;
+    if (fullRestore) {
+      p.hp = p.maxHp;
+      p.mp = p.maxMp;
+    } else {
+      if (p.maxHp > prevMaxHp) p.hp += p.maxHp - prevMaxHp;
+      if (p.maxMp > prevMaxMp) p.mp += p.maxMp - prevMaxMp;
+      p.hp = Math.min(p.maxHp, Math.max(1, p.hp));
+      p.mp = Math.min(p.maxMp, Math.max(0, p.mp));
+    }
+    p.atkPower = stats.atkPower;
+    p.critRateBonus = Math.max(0, stats.critRate - 0.15);
+    p.cooldownReduction = stats.setBonus.cooldownReduction;
+    p.lifestealPct = stats.setBonus.lifestealPct;
+    p.frostSlowEnabled = stats.setBonus.frostSlowEnabled;
+    p.starfallProcChance = stats.setBonus.starfallProcChance;
+    p.gold = this.townGold;
+    p.level = this.heroLevel;
+  }
+
+  private isModalBlocking(): boolean {
+    return hudOverlay.dialogueOpen || rpgPanels.activeModal !== 'none';
+  }
+
+  create(): void {
+    this.cameras.main.setBounds(0, 0, WORLD_W, WORLD_H);
+
+    this.bgImage = this.add.image(WORLD_W / 2, WORLD_H / 2, 'bg_town').setDepth(-100);
+    this.groundFx = this.add.graphics().setDepth(-10);
+    this.auraLayer = this.add.graphics().setDepth(905);
+    this.vfxLayer = this.add.graphics().setDepth(915);
+    this.petalLayer = this.add.graphics().setDepth(925);
+    this.enemyBars = this.add.graphics().setDepth(935);
+
+    this.heroSprite = this.add
+      .image(this.townX, this.townY, 'hero_idle')
+      .setOrigin(0.5, 0.94)
+      .setScale(HERO_TOWN_SCALE)
+      .setDepth(this.townY);
+
+    this.flashRect = this.add
+      .rectangle(VIEW_W / 2, VIEW_H / 2, VIEW_W, VIEW_H, 0xffffff, 0)
+      .setScrollFactor(0)
+      .setDepth(1000);
+
+    // Ambient floating blossoms / embers across the 1920x1080 world
+    this.petals = Array.from({ length: 34 }, () => ({
+      x: Math.random() * WORLD_W,
+      y: Math.random() * WORLD_H,
+      vx: -14 - Math.random() * 24,
+      vy: 14 + Math.random() * 22,
+      size: 2.5 + Math.random() * 3.5,
+      phase: Math.random() * Math.PI * 2,
+      color: Math.random() < 0.5 ? 0xf5d0fe : 0xfef08a,
+    }));
+
+    this.buildTownProps();
+
+    // Start camera centered nicely on the golden compass plaza
+    this.cameras.main.scrollX = Phaser.Math.Clamp(this.townX - VIEW_W / 2, 0, WORLD_W - VIEW_W);
+    this.cameras.main.scrollY = Phaser.Math.Clamp(this.townY - VIEW_H * 0.62, 0, WORLD_H - VIEW_H);
+
+    const kb = this.input.keyboard!;
+    this.keys = {
+      left: kb.addKey(Phaser.Input.Keyboard.KeyCodes.LEFT),
+      right: kb.addKey(Phaser.Input.Keyboard.KeyCodes.RIGHT),
+      up: kb.addKey(Phaser.Input.Keyboard.KeyCodes.UP),
+      down: kb.addKey(Phaser.Input.Keyboard.KeyCodes.DOWN),
+      a: kb.addKey(Phaser.Input.Keyboard.KeyCodes.A),
+      d: kb.addKey(Phaser.Input.Keyboard.KeyCodes.D),
+      w: kb.addKey(Phaser.Input.Keyboard.KeyCodes.W),
+      s: kb.addKey(Phaser.Input.Keyboard.KeyCodes.S),
+      shift: kb.addKey(Phaser.Input.Keyboard.KeyCodes.SHIFT),
+    };
+
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.repeat) return;
+      arcadeSound.unlock();
+      const c = ev.code;
+
+      if (c === 'Escape') {
+        if (rpgPanels.activeModal !== 'none') {
+          rpgPanels.close();
+          return;
+        }
+        if (hudOverlay.dialogueOpen) {
+          hudOverlay.closeDialogue();
+          return;
+        }
+      }
+
+      // RPG Panels shortcuts (C / B anytime in world, I in town!)
+      if (this.mode === 'town' || this.mode === 'dungeon') {
+        if (!hudOverlay.dialogueOpen) {
+          if (c === 'KeyC' || (c === 'KeyI' && this.mode === 'town')) {
+            rpgPanels.toggle('inventory');
+            return;
+          }
+          if (c === 'KeyB') {
+            rpgPanels.toggle('blacksmith');
+            return;
+          }
+          if (c === 'KeyV') {
+            rpgPanels.toggle('bounty');
+            return;
+          }
+        }
+      }
+
+      if (this.isModalBlocking()) return;
+
+      if (c === 'Enter' || c === 'Space') {
+        this.pending.start = true;
+      }
+      if (this.mode === 'town') {
+        if (c === 'KeyF' || c === 'Space' || c === 'Enter') {
+          this.pending.interact = true;
+        }
+        return;
+      }
+      if (this.mode === 'dungeon') {
+        if (c === 'Space') this.pending.jump = true;
+        else if (c === 'KeyU' || c === 'KeyX') this.pending.attack = true;
+        else if (c === 'KeyI' || c === 'KeyZ') this.pending.upper = true;
+        else if (c === 'KeyH' || c === 'Digit1') this.pending.s1 = true;
+        else if (c === 'KeyJ' || c === 'Digit2') this.pending.s2 = true;
+        else if (c === 'KeyK' || c === 'Digit3') this.pending.s3 = true;
+        else if (c === 'KeyL' || c === 'Digit4') this.pending.s4 = true;
+        else if (c === 'KeyQ') this.usePotion('hp');
+        else if (c === 'KeyE') this.usePotion('mp');
+      }
+    };
+    kb.on('keydown', onKeyDown);
+
+    // Mouse click-to-move in Town (world coordinates!) OR left-click slash in Dungeon!
+    this.input.on('pointerdown', (pointer: Phaser.Input.Pointer) => {
+      arcadeSound.unlock();
+      if (this.isModalBlocking() || this.mode === 'title' || this.mode === 'victory' || this.mode === 'defeat') {
+        return;
+      }
+      if (pointer.y > VIEW_H - 96) return;
+
+      if (this.mode === 'town') {
+        const tx = Phaser.Math.Clamp(pointer.worldX, 175, WORLD_W - 110);
+        const ty = Phaser.Math.Clamp(pointer.worldY, 615, 920);
+        this.townMoveTarget = { x: tx, y: ty };
+        this.townClickAction = null;
+      } else if (this.mode === 'dungeon') {
+        this.pending.attack = true;
+      }
+    });
+
+    hudOverlay.bind({
+      onStartOrContinue: () => this.handlePrimaryOverlayAction(),
+      onResetSave: () => this.resetSavedProgress(),
+      onReturnTown: () => this.enterTown(true),
+      onToggleShake: () => {
+        this.feel.options.shakeStrength = this.feel.options.shakeStrength > 0 ? 0 : 0.85;
+        this.pushHud();
+      },
+      onToggleMute: () => {
+        arcadeSound.muted = !arcadeSound.muted;
+        this.feel.options.muted = arcadeSound.muted;
+        this.pushHud();
+      },
+      onTriggerSkill: (slot) => {
+        if (this.mode !== 'dungeon' || this.isModalBlocking()) return;
+        if (slot === 1) this.pending.s1 = true;
+        else if (slot === 2) this.pending.s2 = true;
+        else if (slot === 3) this.pending.s3 = true;
+        else if (slot === 4) this.pending.s4 = true;
+      },
+      onUsePotion: (kind) => this.usePotion(kind),
+      onOpenPanel: (panel) => {
+        if (this.mode !== 'town' && this.mode !== 'dungeon') return;
+        hudOverlay.closeDialogue();
+        rpgPanels.toggle(panel);
+      },
+      onSelectClass: (cls) => this.setHeroClass(cls),
+    });
+
+    rpgPanels.bind({
+      getInventory: () => this.inventory,
+      getBounties: () => this.bounties,
+      getHeroClass: () => this.heroClass,
+      onSelectClass: (cls) => this.setHeroClass(cls),
+      getGold: () => this.townGold,
+      setGold: (g) => {
+        this.townGold = g;
+        this.run.player.gold = g;
+      },
+      getPotions: () => ({ hp: this.hpPotions, mp: this.mpPotions }),
+      getWeaponPlus: () => this.weaponPlus,
+      getStatAlloc: () => this.alloc,
+      getStatPoints: () => this.statPoints,
+      onAllocateStat: (stat) => {
+        if (this.statPoints <= 0) return;
+        this.statPoints -= 1;
+        this.alloc[stat] += 1;
+        arcadeSound.playPickup(false);
+        this.syncPlayerStatsToRun(false);
+        this.persistProgress();
+        this.pushHud();
+      },
+      onResetStats: () => {
+        const refunded = this.alloc.str + this.alloc.vit + this.alloc.agi;
+        if (refunded <= 0) return;
+        this.alloc = { str: 0, vit: 0, agi: 0 };
+        this.statPoints += refunded;
+        arcadeSound.playPickup(false);
+        this.syncPlayerStatsToRun(false);
+        this.persistProgress();
+        this.pushHud();
+        hudOverlay.showBanner(`已返还全部 ${refunded} 点自由属性点！`);
+      },
+      onClaimBounty: (bountyId) => {
+        const res = claimBountyReward(this.bounties, bountyId, Math.random, this.heroClass);
+        if (!res.ok) return;
+        this.townGold += res.gold;
+        this.run.player.gold = this.townGold;
+        for (const [k, v] of Object.entries(res.materials) as [MaterialKey, number][]) {
+          this.inventory.materials[k] += v;
+        }
+        if (res.equip) {
+          if (this.inventory.backpack.length < 24) this.inventory.backpack.push(res.equip);
+          else if (this.inventory.stash.length < 64) this.inventory.stash.push(res.equip);
+        }
+        arcadeSound.playPickup(true);
+        this.persistProgress();
+        this.pushHud();
+        hudOverlay.showBanner(
+          res.equip
+            ? `悬赏达成！+${res.gold} G 与【${res.equip.name} +${res.equip.enhance}】`
+            : `悬赏达成！获得 +${res.gold} G 与强化材料！`,
+        );
+      },
+      onQuickTravel: (dest) => this.openDifficultyModal(dest),
+      onStatsChanged: (msg) => {
+        this.syncPlayerStatsToRun(false);
+        this.persistProgress();
+        this.pushHud();
+        if (msg) hudOverlay.showBanner(msg);
+      },
+      playClickSound: (epic = false) => arcadeSound.playPickup(epic),
+    });
+
+    this.events.once('shutdown', () => {
+      kb.off('keydown', onKeyDown);
+    });
+
+    this.pushHud();
+  }
+
+  private buildTownProps(): void {
+    this.clearTownProps();
+
+    for (const actor of TOWN_ACTORS) {
+      const bindHover = (obj: Phaser.GameObjects.GameObject) => {
+        obj.on('pointerover', () => {
+          this.hoveredActorId = actor.id;
+          const plate = this.actorPlates.get(actor.id);
+          if (plate) plate.setText(`${actor.label}\n${actor.sublabel}`);
+        });
+        obj.on('pointerout', () => {
+          if (this.hoveredActorId === actor.id) this.hoveredActorId = null;
+          const plate = this.actorPlates.get(actor.id);
+          if (plate) plate.setText(actor.label);
+        });
+      };
+
+      if (actor.spriteKey) {
+        const spr = this.add
+          .image(actor.x, actor.y, actor.spriteKey)
+          .setOrigin(0.5, 0.94)
+          .setScale(actor.scale ?? 0.56)
+          .setDepth(actor.y)
+          .setInteractive({ useHandCursor: true });
+        spr.on('pointerdown', (p: Phaser.Input.Pointer) => {
+          p.event.stopPropagation();
+          this.walkToAndInteract(actor);
+        });
+        bindHover(spr);
+        this.townNpcObjects.push(spr);
+      }
+
+      // Dark beveled gold-accented floating nameplate (expands sublabel on hover!)
+      const plate = this.add
+        .text(actor.x, actor.y + actor.labelOffsetY, actor.label, {
+          fontFamily: '"PingFang SC", "Microsoft YaHei", sans-serif',
+          fontSize: '12px',
+          fontStyle: 'bold',
+          color: '#fef3d1',
+          align: 'center',
+          backgroundColor: '#1a110ee8',
+          padding: { x: 10, y: 4 },
+        })
+        .setOrigin(0.5)
+        .setDepth(860)
+        .setInteractive({ useHandCursor: true });
+      plate.on('pointerdown', (p: Phaser.Input.Pointer) => {
+        p.event.stopPropagation();
+        this.walkToAndInteract(actor);
+      });
+      bindHover(plate);
+      this.actorPlates.set(actor.id, plate);
+      this.townNpcObjects.push(plate);
+
+      // Ambient NPC speech bubble (auto-reveals when hero walks nearby!)
+      if (actor.chatter) {
+        const bubble = this.add
+          .text(actor.x, actor.y + actor.labelOffsetY - 34, actor.chatter, {
+            fontFamily: '"PingFang SC", "Microsoft YaHei", sans-serif',
+            fontSize: '12px',
+            color: '#fff6e5',
+            backgroundColor: actor.bubbleBg ?? '#1d1522ee',
+            padding: { x: 10, y: 5 },
+          })
+          .setOrigin(0.5)
+          .setDepth(870)
+          .setAlpha(0);
+        this.actorBubbles.set(actor.id, bubble);
+        this.townNpcObjects.push(bubble);
+      }
+    }
+  }
+
+  private clearTownProps(): void {
+    for (const obj of this.townNpcObjects) obj.destroy();
+    this.townNpcObjects = [];
+    this.actorPlates.clear();
+    this.actorBubbles.clear();
+  }
+
+  private walkToAndInteract(actor: TownActor): void {
+    if (this.mode !== 'town' || this.isModalBlocking()) return;
+    const targetY = Phaser.Math.Clamp(actor.y + 42, 620, 915);
+    const dist = Math.hypot(this.townX - actor.x, this.townY - targetY);
+    if (dist < 115) {
+      this.interactWithTownActor(actor.id);
+    } else {
+      this.townMoveTarget = {
+        x: Phaser.Math.Clamp(actor.x, 175, WORLD_W - 110),
+        y: targetY,
+      };
+      this.townClickAction = actor.id;
+    }
+  }
+
+  public handlePrimaryOverlayAction(): void {
+    arcadeSound.unlock();
+    if (this.mode === 'title') {
+      const resumed = this.hasSave;
+      this.enterTown(false);
+      if (this.restoredFromBackup) {
+        hudOverlay.showBanner('主存档异常，已自动从安全备份恢复冒险进度！');
+      } else if (resumed) {
+        hudOverlay.showBanner(`欢迎回到安息镇！已读取 Lv.${this.heroLevel} 存档`);
+      } else {
+        hudOverlay.showBanner('安息镇 · 阳光与紫藤的边境之城（按 I 查看双职业独立装备栏！）');
+        this.time.delayedCall(320, () => {
+          if (this.mode === 'town' && this.chapter === 0 && !this.isModalBlocking()) {
+            this.openAlchemistDialogue();
+          }
+        });
+      }
+      return;
+    }
+    if (this.mode === 'victory' || this.mode === 'defeat') {
+      this.enterTown(true);
+    }
+  }
+
+  public enterTown(healFull: boolean): void {
+    hudOverlay.closeDialogue();
+    rpgPanels.close();
+    this.vacuumFloorLoots();
+    this.clearFloorLoots();
+    this.mode = 'town';
+    this.bgImage.setTexture('bg_town');
+    this.clearEnemySprites();
+    this.buildTownProps();
+    this.slashes = [];
+    this.sparks = [];
+    this.dustPuffs = [];
+    this.hitFlares = [];
+    this.clearFloatTexts();
+    this.clearAfterimages();
+    this.enemyWasSwinging.clear();
+    this.townMoveTarget = null;
+    this.townClickAction = null;
+    this.hoveredActorId = null;
+    this.townX = 950;
+    this.townY = 768;
+    this.townVx = 0;
+    this.townVy = 0;
+    this.townFacing = 1;
+    this.feel.reset();
+    this.cameras.main.setZoom(1);
+    this.cameras.main.scrollX = Phaser.Math.Clamp(this.townX - VIEW_W / 2, 0, WORLD_W - VIEW_W);
+    this.cameras.main.scrollY = Phaser.Math.Clamp(this.townY - VIEW_H * 0.62, 0, WORLD_H - VIEW_H);
+    this.syncPlayerStatsToRun(healFull);
+    this.persistProgress();
+    this.pushHud();
+  }
+
+  public enterDungeon(
+    kind: 'wilds' | 'crypt' | 'volcano' | 'trials',
+    diff: DungeonDifficulty = this.difficulty,
+  ): void {
+    hudOverlay.closeDialogue();
+    rpgPanels.close();
+    this.clearFloorLoots();
+    this.dungeonKind = kind;
+    this.difficulty = diff;
+    this.mode = 'dungeon';
+    this.clearTownProps();
+    this.clearEnemySprites();
+    this.slashes = [];
+    this.sparks = [];
+    this.dustPuffs = [];
+    this.hitFlares = [];
+    this.clearFloatTexts();
+    this.clearAfterimages();
+    this.enemyWasSwinging.clear();
+    this.feel.reset();
+
+    const dMeta = DIFFICULTY_META[diff];
+    this.run = createRunState(false);
+    this.run.phase = 'playing';
+    this.run.difficultyHpMult = dMeta.hpMult;
+    this.run.difficultyAtkMult = dMeta.atkMult;
+    this.run.player.gold = this.townGold;
+    this.syncPlayerStatsToRun(true);
+
+    if (kind === 'wilds') {
+      enterRoom(this.run, 0);
+      this.bgImage.setTexture('bg_wilds');
+      hudOverlay.showBanner(`晨风原野【${dMeta.labelZh}】 · 击杀魔物爆星辉光柱！`);
+    } else if (kind === 'crypt') {
+      enterRoom(this.run, 3);
+      this.bgImage.setTexture('bg_crypt');
+      hudOverlay.showBanner(`紫藤古墓【${dMeta.labelZh}】 · 亡灵圣骑·瓦尔哈拉现身！`);
+    } else if (kind === 'volcano') {
+      enterRoom(this.run, 4);
+      this.bgImage.setTexture('bg_volcano');
+      hudOverlay.showBanner(`炽焰矿坑【${dMeta.labelZh}】 · 熔岩巨像·伊格尼斯苏醒！`);
+    } else {
+      enterRoom(this.run, 2);
+      this.bgImage.setTexture('bg_sanctum');
+      hudOverlay.showBanner(`暗月试炼殿【${dMeta.labelZh}】 · 领主马拉科尔降临！`);
+      if (!this.bossIntroShown) {
+        this.bossIntroShown = true;
+        this.time.delayedCall(220, () => {
+          hudOverlay.openDialogue({
+            speaker: '暗月领主 · 马拉科尔',
+            portraitSrc: CLASS_META[this.heroClass].portraitSrc,
+            text:
+              this.heroClass === 'mage'
+                ? '「踏入试炼回廊的星穹法师……你也想用星光与元素撕裂暗月吗？施展你最强的秘术，让我看看安息镇最后的希望！」'
+                : '「踏入试炼回廊的银发骑士……你也想如当年那些铁卫一般，妄图用凡铁斩断暗月吗？拔出你的剑，让我看看安息镇最后的希望！」',
+            choices: [
+              {
+                label: this.heroClass === 'mage' ? '星法迎战！（开战）' : '拔剑迎战！（开战）',
+                primary: true,
+                onSelect: () => hudOverlay.closeDialogue(),
+              },
+            ],
+          });
+        });
+      }
+    }
+
+    const px = simXToScreen(this.run.player.x);
+    const py = simYToScreen(this.run.player.y);
+    this.cameras.main.scrollX = Phaser.Math.Clamp(px - VIEW_W / 2, 0, WORLD_W - VIEW_W);
+    this.cameras.main.scrollY = Phaser.Math.Clamp(py - VIEW_H * 0.62, 0, WORLD_H - VIEW_H);
+    this.persistProgress();
+    this.pushHud();
+  }
+
+  private openDifficultyModal(kind: 'wilds' | 'crypt' | 'volcano' | 'trials'): void {
+    const titles: Record<typeof kind, string> = {
+      wilds: '晨风原野 · 选择刷宝难度',
+      crypt: '紫藤古墓（新秘境 · 亡灵圣骑）· 选择难度',
+      volcano: '炽焰矿坑（新秘境 · 熔岩巨像）· 选择难度',
+      trials: '暗月试炼殿（暗月领主）· 选择难度',
+    };
+    const portrait =
+      kind === 'wilds' ? CLASS_META[this.heroClass].portraitSrc : './assets/portraits/alchemist_portrait.png';
+    const curPow = computeHeroStats(this.inventory, this.weaponPlus, this.alloc).combatPower;
+    hudOverlay.openDialogue({
+      speaker: titles[kind],
+      portraitSrc: portrait,
+      text: `当前战力：${curPow}。更高难度怪物更强，但经验、金币与地上【星辉/传说装备光柱】爆率大幅飙升！`,
+      choices: [
+        {
+          label: `普通（${DIFFICULTY_META.normal.hpMult.toFixed(1)}× · 推荐战力 ${DIFFICULTY_META.normal.recommendedPower}）`,
+          primary: curPow < DIFFICULTY_META.abyss.recommendedPower,
+          onSelect: () => this.enterDungeon(kind, 'normal'),
+        },
+        {
+          label: `深渊（${DIFFICULTY_META.abyss.hpMult.toFixed(1)}× · 推荐战力 ${DIFFICULTY_META.abyss.recommendedPower}${curPow < DIFFICULTY_META.abyss.recommendedPower * 0.8 ? ' ⚠高压' : ''}）`,
+          primary:
+            curPow >= DIFFICULTY_META.abyss.recommendedPower &&
+            curPow < DIFFICULTY_META.inferno.recommendedPower,
+          onSelect: () => this.enterDungeon(kind, 'abyss'),
+        },
+        {
+          label: `炼狱（${DIFFICULTY_META.inferno.hpMult.toFixed(1)}× · 推荐战力 ${DIFFICULTY_META.inferno.recommendedPower}${curPow < DIFFICULTY_META.inferno.recommendedPower * 0.85 ? ' ⚠极危' : ''}）`,
+          primary: curPow >= DIFFICULTY_META.inferno.recommendedPower,
+          onSelect: () => this.enterDungeon(kind, 'inferno'),
+        },
+        { label: '取消', onSelect: () => hudOverlay.closeDialogue() },
+      ],
+    });
+  }
+
+  private clearEnemySprites(): void {
+    for (const spr of this.enemySprites.values()) spr.destroy();
+    this.enemySprites.clear();
+  }
+
+  private usePotion(kind: 'hp' | 'mp'): void {
+    if (this.mode !== 'dungeon') return;
+    const p = this.run.player;
+    if (kind === 'hp' && this.hpPotions > 0 && p.hp < p.maxHp) {
+      this.hpPotions -= 1;
+      const heal = Math.max(320, Math.round(p.maxHp * 0.35));
+      p.hp = Math.min(p.maxHp, p.hp + heal);
+      arcadeSound.playPickup(false);
+      this.spawnFloatText(simXToScreen(p.x), simYToScreen(p.y) - 96, `+${heal} HP`, '#4ade80', true);
+      this.pushHud();
+    } else if (kind === 'mp' && this.mpPotions > 0 && p.mp < p.maxMp) {
+      this.mpPotions -= 1;
+      const mana = Math.max(120, Math.round(p.maxMp * 0.4));
+      p.mp = Math.min(p.maxMp, p.mp + mana);
+      arcadeSound.playPickup(false);
+      this.spawnFloatText(simXToScreen(p.x), simYToScreen(p.y) - 96, `+${mana} MP`, '#60a5fa', true);
+      this.pushHud();
+    }
+  }
+
+  private interactWithTownActor(id: TownActor['id']): void {
+    arcadeSound.unlock();
+    if (id === 'bounty') {
+      rpgPanels.open('bounty');
+    } else if (id === 'alchemist') {
+      this.openAlchemistDialogue();
+    } else if (id === 'blacksmith') {
+      if (this.chapter < 2) {
+        this.chapter = 2;
+        this.pushHud();
+      }
+      rpgPanels.open('blacksmith');
+    } else if (id === 'merchant') {
+      this.openMerchantDialogue();
+    } else if (id === 'chest') {
+      if (!this.chestOpened) {
+        this.chestOpened = true;
+        this.townGold += 150;
+        this.inventory.materials.sunstone += 4;
+        arcadeSound.playPickup(true);
+        hudOverlay.showBanner('首次开启储藏箱！额外获赠 150 G + 晨曦石 ×4');
+        this.pushHud();
+      }
+      rpgPanels.open('stash');
+    } else if (id === 'teleport') {
+      this.syncPlayerStatsToRun(true);
+      arcadeSound.playSkill(false);
+      hudOverlay.openDialogue({
+        speaker: '安息镇 · 世界传送石',
+        portraitSrc: CLASS_META[this.heroClass].portraitSrc,
+        text: '湛蓝晶石洒下柔和的星辉，你的生命与魔力已完全恢复！请选择要前往的冒险秘境（全部支持 普通/深渊/炼狱）：',
+        choices: [
+          { label: '晨风原野（野外清剿）', onSelect: () => this.openDifficultyModal('wilds') },
+          { label: '✦ 新秘境 · 紫藤古墓（亡灵圣骑）', primary: true, onSelect: () => this.openDifficultyModal('crypt') },
+          { label: '✦ 新秘境 · 炽焰矿坑（熔岩巨像）', primary: true, onSelect: () => this.openDifficultyModal('volcano') },
+          { label: '暗月试炼殿（暗月领主）', onSelect: () => this.openDifficultyModal('trials') },
+          { label: '留在安息镇', onSelect: () => hudOverlay.closeDialogue() },
+        ],
+      });
+    } else if (id === 'portal_wilds') {
+      this.openDifficultyModal('wilds');
+    } else if (id === 'portal_trials') {
+      this.openDifficultyModal('trials');
+    }
+  }
+
+  private openAlchemistDialogue(): void {
+    if (this.chapter === 0) {
+      this.chapter = 1;
+      this.pushHud();
+      hudOverlay.openDialogue({
+        speaker: '炼金师 · 澄月',
+        portraitSrc: './assets/portraits/alchemist_portrait.png',
+        text: '「你终于醒了，安息镇的冒险者。昨夜东边的晨风原野撕开了一道暗月裂隙……按 I 可查看双职业独立装备栏，先去晨风原野【普通】刷齐蓝紫装备、找铁匠·铁砧强化，再逐步挑战深渊与炼狱！」',
+        choices: [
+          {
+            label: '立即打开装备与背包（I）',
+            primary: true,
+            onSelect: () => {
+              hudOverlay.closeDialogue();
+              rpgPanels.open('inventory');
+            },
+          },
+          { label: '先在镇上逛逛', onSelect: () => hudOverlay.closeDialogue() },
+        ],
+      });
+    } else if (this.wildsCleared && this.chapter < 4) {
+      this.chapter = 4;
+      this.hpPotions = Math.max(this.hpPotions, 6);
+      this.mpPotions = Math.max(this.mpPotions, 4);
+      this.syncPlayerStatsToRun(true);
+      this.pushHud();
+      hudOverlay.openDialogue({
+        speaker: '炼金师 · 澄月',
+        portraitSrc: './assets/portraits/alchemist_portrait.png',
+        text: '「晨风原野的先锋已被你击溃！但星象显示，真正撕裂天空的是堕落为暗月领主的马拉科尔。我已为你解开广场右侧紫色【试炼回廊】的封印并补满药水，请务必平安归来！」',
+        choices: [
+          { label: '直闯暗月试炼殿！', primary: true, onSelect: () => this.enterDungeon('trials') },
+          { label: '先去铁匠铺强化', onSelect: () => { hudOverlay.closeDialogue(); rpgPanels.open('blacksmith'); } },
+        ],
+      });
+    } else if (this.bossCleared) {
+      hudOverlay.openDialogue({
+        speaker: '炼金师 · 澄月',
+        portraitSrc: './assets/portraits/alchemist_portrait.png',
+        text: '「暗月裂隙正在慢慢合拢，紫藤花重新在安息镇盛开了。谢谢你，银锋骑士。随时可以通过传送门重温试炼，刷取更极品的星辉词条！」',
+        choices: [
+          { label: '再次挑战试炼回廊', primary: true, onSelect: () => this.enterDungeon('trials') },
+          { label: '留在安息镇', onSelect: () => hudOverlay.closeDialogue() },
+        ],
+      });
+    } else {
+      hudOverlay.openDialogue({
+        speaker: '炼金师 · 澄月',
+        portraitSrc: './assets/portraits/alchemist_portrait.png',
+        text: '「右侧大道尽头直通【晨风原野】，按 I 穿齐星辉装备后战斗中记得用 H/J/K/L 放技能、Q/E 喝药水！」',
+        choices: [
+          { label: '打开装备与背包（I）', primary: true, onSelect: () => { hudOverlay.closeDialogue(); rpgPanels.open('inventory'); } },
+          { label: '知道了', onSelect: () => hudOverlay.closeDialogue() },
+        ],
+      });
+    }
+  }
+
+  private openMerchantDialogue(): void {
+    hudOverlay.openDialogue({
+      speaker: '杂货商 · 阿栗',
+      portraitSrc: './assets/portraits/blacksmith_portrait.png',
+      text: `「欢迎光临安息镇杂货铺！冒险者你现在有 ${this.townGold} G，红蓝药水 50 G 两瓶，锻造材料晨曦石 80 G 五颗！」`,
+      choices: [
+        {
+          label: '生命药水 ×2（50 G）',
+          primary: true,
+          onSelect: () => {
+            if (this.townGold < 50) return hudOverlay.showBanner('金币不足 50 G！');
+            this.townGold -= 50;
+            this.hpPotions += 2;
+            arcadeSound.playPickup(false);
+            this.pushHud();
+            hudOverlay.showBanner('购入生命药水 ×2');
+          },
+        },
+        {
+          label: '魔力药水 ×2（50 G）',
+          onSelect: () => {
+            if (this.townGold < 50) return hudOverlay.showBanner('金币不足 50 G！');
+            this.townGold -= 50;
+            this.mpPotions += 2;
+            arcadeSound.playPickup(false);
+            this.pushHud();
+            hudOverlay.showBanner('购入魔力药水 ×2');
+          },
+        },
+        {
+          label: '晨曦石 ×5（80 G）',
+          onSelect: () => {
+            if (this.townGold < 80) return hudOverlay.showBanner('金币不足 80 G！');
+            this.townGold -= 80;
+            this.inventory.materials.sunstone += 5;
+            arcadeSound.playPickup(true);
+            this.pushHud();
+            hudOverlay.showBanner('购入锻造材料：晨曦石 ×5');
+          },
+        },
+        {
+          label: '🪙 一键售卖背包弱装',
+          onSelect: () => {
+            const res = sellBackpackItems(this.inventory, this.heroClass, 'weak');
+            if (res.soldCount === 0) {
+              hudOverlay.showBanner('背包里暂无可售卖的弱装（升级装已自动保留）');
+              return;
+            }
+            this.townGold += res.goldEarned;
+            this.run.player.gold = this.townGold;
+            arcadeSound.playPickup(true);
+            this.persistProgress();
+            this.pushHud();
+            hudOverlay.showBanner(
+              `杂货商收购了 ${res.soldCount} 件闲置装备：+${res.goldEarned} G、晨曦石 ×${res.sunstoneEarned}`,
+            );
+            this.openMerchantDialogue();
+          },
+        },
+        { label: '离开', onSelect: () => hudOverlay.closeDialogue() },
+      ],
+    });
+  }
+
+  update(_time: number, deltaMs: number): void {
+    const dt = Math.min(0.05, deltaMs / 1000);
+    this.animClock += dt;
+
+    const startPressed = this.pending.start;
+    this.pending.start = false;
+
+    if (this.mode === 'title' || this.mode === 'victory' || this.mode === 'defeat') {
+      if (startPressed) this.handlePrimaryOverlayAction();
+      this.renderAmbientPetals(dt);
+      return;
+    }
+
+    if (this.isModalBlocking()) {
+      this.renderAmbientPetals(dt);
+      return;
+    }
+
+    if (this.mode === 'town') {
+      this.updateTown(dt);
+      this.renderAmbientPetals(dt);
+    } else if (this.mode === 'dungeon') {
+      this.updateDungeon(dt);
+      this.renderAmbientPetals(dt);
+    }
+
+    this.hudSyncAcc += dt;
+    if (this.hudSyncAcc >= 0.05) {
+      this.hudSyncAcc = 0;
+      this.pushHud();
+    }
+  }
+
+  private spawnFootstepDust(x: number, y: number, facing: 1 | -1, stone: boolean): void {
+    const color = stone ? 0xe7d6bd : 0xc6b48e;
+    for (let i = 0; i < 3; i++) {
+      this.dustPuffs.push({
+        x: x - facing * (10 + Math.random() * 12),
+        y: y - 2 + (Math.random() - 0.5) * 5,
+        vx: -facing * (24 + Math.random() * 28) + (Math.random() - 0.5) * 12,
+        vy: -10 - Math.random() * 14,
+        r: 3 + Math.random() * 3.5,
+        life: 0,
+        maxLife: 0.26 + Math.random() * 0.14,
+        color,
+      });
+    }
+    arcadeSound.playFootstep(stone);
+  }
+
+  private renderDustPuffs(dt: number, g: Phaser.GameObjects.Graphics): void {
+    const next: DustPuff[] = [];
+    for (const d of this.dustPuffs) {
+      d.life += dt;
+      if (d.life >= d.maxLife) continue;
+      d.x += d.vx * dt;
+      d.y += d.vy * dt;
+      d.vx *= 0.92;
+      const t = d.life / d.maxLife;
+      g.fillStyle(d.color, (1 - t) * 0.45);
+      g.fillCircle(d.x, d.y, d.r * (0.85 + t * 0.8));
+      next.push(d);
+    }
+    this.dustPuffs = next;
+  }
+
+  private renderHeroAura(cx: number, cy: number): void {
+    const a = this.auraLayer;
+    a.clear();
+    const stats = computeHeroStats(this.inventory, this.weaponPlus, this.alloc);
+    if (stats.auraTier === 0) return;
+
+    const t = this.animClock;
+    const centerY = cy - 58;
+
+    if (stats.auraTier === 1) {
+      // Warm golden knight aura
+      a.lineStyle(2.5, 0xfacc15, 0.5 + Math.sin(t * 4) * 0.15);
+      a.strokeCircle(cx, centerY, 56 + Math.sin(t * 3) * 3);
+      return;
+    }
+
+    // Tier 2: Reference-style Frost-Blue + Golden Flame double rotating radiant halo!
+    const pulse = Math.sin(t * 4.5) * 3;
+    a.fillStyle(0xfbbf24, 0.14);
+    a.fillCircle(cx, centerY, 54 + pulse);
+
+    // Outer ice-blue energy ring
+    a.lineStyle(3.5, 0x67e8f9, 0.88);
+    a.strokeCircle(cx, centerY, 62 + pulse);
+    a.lineStyle(1.5, 0xe0f2fe, 0.95);
+    a.strokeCircle(cx, centerY, 58 + pulse);
+
+    // Inner golden flame ring with rotating arcs
+    a.lineStyle(3, 0xfbbf24, 0.9);
+    a.beginPath();
+    a.arc(cx, centerY, 50, t * 2.2, t * 2.2 + Math.PI * 1.35, false);
+    a.strokePath();
+    a.lineStyle(2.5, 0xfef08a, 0.85);
+    a.beginPath();
+    a.arc(cx, centerY, 44, -t * 2.8, -t * 2.8 + Math.PI * 1.15, false);
+    a.strokePath();
+
+    // 6 orbiting luminous starlight sparks
+    for (let i = 0; i < 6; i++) {
+      const ang = t * 2.4 + (Math.PI * 2 * i) / 6;
+      const sx = cx + Math.cos(ang) * (60 + pulse);
+      const sy = centerY + Math.sin(ang) * (54 + pulse);
+      a.fillStyle(i % 2 === 0 ? 0xa5f3fc : 0xfef08a, 0.95);
+      a.fillCircle(sx, sy, i % 2 === 0 ? 3.2 : 2.6);
+    }
+  }
+
+  private renderDoves(dt: number, g: Phaser.GameObjects.Graphics): void {
+    for (const dv of this.doves) {
+      dv.x += dv.vx * dt;
+      dv.y += dv.vy * dt;
+      dv.wingPhase += dt * 11;
+      if (dv.x < 120) dv.vx = Math.abs(dv.vx);
+      if (dv.x > WORLD_W - 120) dv.vx = -Math.abs(dv.vx);
+      if (dv.y < 520) dv.vy = Math.abs(dv.vy);
+      if (dv.y > 880) dv.vy = -Math.abs(dv.vy);
+
+      const flap = Math.sin(dv.wingPhase) * 6;
+      // Soft shadow on cobblestones
+      g.fillStyle(0x000000, 0.22);
+      g.fillEllipse(dv.x, dv.y, 14, 5);
+      // Crisp white dove silhouette
+      const dy = dv.y - dv.alt - Math.sin(dv.wingPhase * 0.5) * 4;
+      g.fillStyle(0xfffbeb, 0.95);
+      g.fillEllipse(dv.x, dy, 10, 5);
+      g.lineStyle(2.2, 0xffffff, 0.95);
+      g.beginPath();
+      g.moveTo(dv.x - 9, dy - flap);
+      g.lineTo(dv.x, dy);
+      g.lineTo(dv.x + 9, dy - flap);
+      g.strokePath();
+    }
+  }
+
+  private updateTown(dt: number): void {
+    const mx =
+      (this.keys.right.isDown || this.keys.d.isDown ? 1 : 0) -
+      (this.keys.left.isDown || this.keys.a.isDown ? 1 : 0);
+    const my =
+      (this.keys.down.isDown || this.keys.s.isDown ? 1 : 0) -
+      (this.keys.up.isDown || this.keys.w.isDown ? 1 : 0);
+
+    const sprint = this.keys.shift.isDown ? 1.35 : 1.0;
+    let targetVx = 0;
+    let targetVy = 0;
+
+    if (mx !== 0 || my !== 0) {
+      this.townMoveTarget = null;
+      this.townClickAction = null;
+      const len = Math.hypot(mx, my);
+      targetVx = (mx / len) * 290 * sprint;
+      targetVy = (my / len) * 200 * sprint;
+      if (mx !== 0) this.townFacing = mx > 0 ? 1 : -1;
+    } else if (this.townMoveTarget) {
+      const dx = this.townMoveTarget.x - this.townX;
+      const dy = this.townMoveTarget.y - this.townY;
+      const dist = Math.hypot(dx, dy);
+      if (dist > 12) {
+        const approach = Math.min(1, dist / 60);
+        const spd = (190 + 125 * approach) * sprint;
+        targetVx = (dx / dist) * spd;
+        targetVy = (dy / dist) * (spd * 0.72);
+        if (Math.abs(dx) > 4) this.townFacing = dx > 0 ? 1 : -1;
+      } else {
+        this.townMoveTarget = null;
+        if (this.townClickAction) {
+          const act = this.townClickAction;
+          this.townClickAction = null;
+          this.interactWithTownActor(act);
+        }
+      }
+    }
+
+    const accel = targetVx !== 0 || targetVy !== 0 ? 14 : 18;
+    const blend = Math.min(1, accel * dt);
+    this.townVx += (targetVx - this.townVx) * blend;
+    this.townVy += (targetVy - this.townVy) * blend;
+
+    const prevX = this.townX;
+    const prevY = this.townY;
+    this.townX = Phaser.Math.Clamp(this.townX + this.townVx * dt, 175, WORLD_W - 110);
+    this.townY = Phaser.Math.Clamp(this.townY + this.townVy * dt, 615, 920);
+    const actualSpeed = Math.hypot(this.townX - prevX, this.townY - prevY) / Math.max(0.001, dt);
+    const moving = actualSpeed > 24;
+
+    if (this.pending.interact) {
+      this.pending.interact = false;
+      let nearest: TownActor | null = null;
+      let best = 145;
+      for (const a of TOWN_ACTORS) {
+        const d = Math.hypot(this.townX - a.x, this.townY - Math.min(915, a.y + 38));
+        if (d < best) {
+          best = d;
+          nearest = a;
+        }
+      }
+      if (nearest) this.interactWithTownActor(nearest.id);
+    }
+
+    // Smooth camera follow across the 1920x1080 panoramic town!
+    const cam = this.cameras.main;
+    const wantScrollX = Phaser.Math.Clamp(this.townX - VIEW_W / 2, 0, WORLD_W - VIEW_W);
+    const wantScrollY = Phaser.Math.Clamp(this.townY - VIEW_H * 0.62, 0, WORLD_H - VIEW_H);
+    const camLerp = Math.min(1, dt * 6.5);
+    cam.scrollX += (wantScrollX - cam.scrollX) * camLerp;
+    cam.scrollY += (wantScrollY - cam.scrollY) * camLerp;
+
+    // Ground shadows, hover target rings & move waypoint ring
+    const g = this.groundFx;
+    g.clear();
+    for (const a of TOWN_ACTORS) {
+      if (a.spriteKey) {
+        g.fillStyle(0x000000, 0.36);
+        g.fillEllipse(a.x, a.y + 2, 54, 16);
+      }
+      // Highlight colored ground ellipse when hovering or targeting this NPC/portal!
+      if (this.hoveredActorId === a.id || this.townClickAction === a.id) {
+        const pulse = 1 + Math.sin(this.animClock * 6) * 0.05;
+        g.fillStyle(a.ringColor, 0.16);
+        g.fillEllipse(a.x, a.y + 4, 88 * pulse, 28 * pulse);
+        g.lineStyle(2.5, a.ringColor, 0.92);
+        g.strokeEllipse(a.x, a.y + 4, 88 * pulse, 28 * pulse);
+      }
+
+      // Auto-fade ambient NPC speech bubble when hero walks close!
+      const bubble = this.actorBubbles.get(a.id);
+      if (bubble) {
+        const near = Math.hypot(this.townX - a.x, this.townY - a.y) < 215;
+        const targetAlpha = near ? 1 : 0;
+        bubble.setAlpha(bubble.alpha + (targetAlpha - bubble.alpha) * Math.min(1, dt * 8));
+      }
+    }
+
+    // Click-to-move ground destination indicator
+    if (this.townMoveTarget && !this.townClickAction) {
+      const rp = 1 + Math.sin(this.animClock * 9) * 0.14;
+      g.lineStyle(2, 0xfef08a, 0.78);
+      g.strokeEllipse(this.townMoveTarget.x, this.townMoveTarget.y, 44 * rp, 15 * rp);
+    }
+
+    const walkFrames = this.heroClass === 'mage' ? MAGE_WALK_FRAMES : WALK_FRAMES;
+    let texKey = this.heroClass === 'mage' ? 'mage_idle' : 'hero_idle';
+    let strideTilt = 0;
+    let shadowPulse = 1;
+    let breathScaleY = 1 + Math.sin(this.animClock * 2.8) * 0.012;
+
+    if (moving) {
+      this.walkCyclePhase += (actualSpeed / 36) * dt;
+      const frameIdx = Math.floor(this.walkCyclePhase) % walkFrames.length;
+      texKey = walkFrames[frameIdx];
+      strideTilt = this.townFacing * Math.min(3.0, actualSpeed / 100);
+      shadowPulse = frameIdx === 0 || frameIdx === 2 ? 1.06 : 0.94;
+      breathScaleY = 1;
+
+      const stepStep = Math.floor(this.walkCyclePhase);
+      if (stepStep !== this.lastFootstepIdx) {
+        this.lastFootstepIdx = stepStep;
+        if (frameIdx === 0 || frameIdx === 2) {
+          this.spawnFootstepDust(this.townX, this.townY, this.townFacing, true);
+        }
+      }
+    } else {
+      this.walkCyclePhase = 0;
+      this.lastFootstepIdx = -1;
+    }
+
+    // Player golden ground aura ring
+    g.fillStyle(0x000000, 0.42);
+    g.fillEllipse(this.townX, this.townY + 3, 56 * shadowPulse, 17);
+    g.lineStyle(2.2, 0xfde08d, 0.92);
+    g.strokeEllipse(this.townX, this.townY + 2, 66, 22);
+
+    this.heroSprite
+      .setTexture(texKey)
+      .setPosition(Math.round(this.townX), Math.round(this.townY))
+      .setFlipX(this.townFacing < 0)
+      .setAngle(strideTilt)
+      .setScale(HERO_TOWN_SCALE, HERO_TOWN_SCALE * breathScaleY)
+      .setDepth(Math.round(this.townY))
+      .clearTint();
+
+    // Subtle golden sprint afterimage when holding Shift in Town!
+    if (moving && this.keys.shift.isDown) {
+      this.afterimageAcc += dt;
+      if (this.afterimageAcc >= 0.055) {
+        this.afterimageAcc = 0;
+        this.spawnAfterimage(
+          this.townX,
+          this.townY,
+          texKey,
+          this.townFacing < 0,
+          HERO_TOWN_SCALE,
+          HERO_TOWN_SCALE,
+          0xfde68a,
+          Math.round(this.townY) - 2,
+          0.32,
+          0.18,
+        );
+      }
+    }
+    this.updateAfterimages(dt);
+
+    this.renderHeroAura(this.townX, this.townY);
+    this.vfxLayer.clear();
+    this.renderDustPuffs(dt, this.vfxLayer);
+    this.renderDoves(dt, this.vfxLayer);
+    this.enemyBars.clear();
+  }
+
+  private updateDungeon(unscaledDt: number): void {
+    const input: InputSnapshot = {
+      left: this.keys.left.isDown || this.keys.a.isDown,
+      right: this.keys.right.isDown || this.keys.d.isDown,
+      up: this.keys.up.isDown || this.keys.w.isDown,
+      down: this.keys.down.isDown || this.keys.s.isDown,
+      jumpPressed: this.pending.jump,
+      attackPressed: this.pending.attack,
+      upperPressed: this.pending.upper,
+      qPressed: this.pending.s1,
+      wPressed: this.pending.s2,
+      ePressed: this.pending.s3,
+      rPressed: this.pending.s4,
+    };
+    this.pending.jump = false;
+    this.pending.attack = false;
+    this.pending.upper = false;
+    this.pending.s1 = false;
+    this.pending.s2 = false;
+    this.pending.s3 = false;
+    this.pending.s4 = false;
+
+    const simDt = this.feel.step(unscaledDt);
+    if (simDt > 0) {
+      const events = stepSimulation(this.run, input, simDt);
+      this.handleDungeonEvents(events);
+    }
+
+    this.townGold = this.run.player.gold;
+
+    if (this.run.phase === 'defeat') {
+      this.mode = 'defeat';
+      this.pushHud();
+      return;
+    }
+
+    if (this.dungeonKind === 'wilds' && this.run.roomIndex === 0 && this.run.portalOpen) {
+      this.vacuumFloorLoots();
+      enterRoom(this.run, 1);
+      hudOverlay.showBanner('晨风原野深处 · 堕落铁卫现身！');
+    } else if (this.dungeonKind === 'wilds' && this.run.roomIndex === 1 && this.run.portalOpen) {
+      this.vacuumFloorLoots();
+      this.wildsCleared = true;
+      if (this.chapter < 3) this.chapter = 3;
+      const dMeta = DIFFICULTY_META[this.difficulty];
+      const rewardGold = Math.round(220 * dMeta.rewardMult);
+      this.townGold += rewardGold;
+      this.inventory.materials.sunstone += Math.round(5 * dMeta.rewardMult);
+      this.inventory.materials.soulCrystal += Math.round(3 * dMeta.rewardMult);
+      const drop = generateDungeonLoot(false, this.difficulty, Math.random, this.heroClass);
+      if (this.inventory.backpack.length < 24) this.inventory.backpack.push(drop);
+      else if (this.inventory.stash.length < 64) this.inventory.stash.push(drop);
+      arcadeSound.playPickup(true);
+      this.persistProgress();
+      this.enterTown(true);
+      hudOverlay.showBanner(`晨风原野【${dMeta.labelZh}】凯旋！+${rewardGold} G 与【${drop.name}】`);
+      this.time.delayedCall(300, () => this.openAlchemistDialogue());
+      return;
+    } else if (
+      (this.dungeonKind === 'trials' || this.dungeonKind === 'crypt' || this.dungeonKind === 'volcano') &&
+      this.run.phase === 'victory'
+    ) {
+      this.vacuumFloorLoots();
+      this.bossCleared = true;
+      this.chapter = 5;
+      const dMeta = DIFFICULTY_META[this.difficulty];
+      const baseReward = this.dungeonKind === 'volcano' ? 760 : this.dungeonKind === 'crypt' ? 620 : 550;
+      const rewardGold = Math.round(baseReward * dMeta.rewardMult);
+      this.townGold += rewardGold;
+      this.inventory.materials.chaosCore += Math.round(3 * dMeta.rewardMult);
+      this.inventory.materials.runeStone += Math.round(3 * dMeta.rewardMult);
+      const bossDrop = generateDungeonLoot(true, this.difficulty, Math.random, this.heroClass);
+      if (this.inventory.backpack.length < 24) this.inventory.backpack.push(bossDrop);
+      else if (this.inventory.stash.length < 64) this.inventory.stash.push(bossDrop);
+      this.persistProgress();
+      this.mode = 'victory';
+      this.pushHud();
+      return;
+    }
+
+    this.renderDungeonWorld(unscaledDt);
+  }
+
+  private spawnFloorEquipLoot(x: number, y: number, item: EquipItem): void {
+    const colorHex =
+      item.rarity === 'starlight' ? 0x38bdf8 : item.rarity === 'legendary' ? 0xf59e0b : 0xc084fc;
+    const beamHeight = item.rarity === 'starlight' ? 320 : item.rarity === 'legendary' ? 275 : 220;
+    const rar = RARITY_META[item.rarity];
+    const labelObj = this.add
+      .text(Math.round(x), Math.round(y - 34), `${item.name} +${item.enhance}`, {
+        fontFamily: '"PingFang SC", "Microsoft YaHei", sans-serif',
+        fontSize: '12px',
+        fontStyle: 'bold',
+        color: rar.color,
+        backgroundColor: '#110d1ce6',
+        padding: { x: 8, y: 3 },
+      })
+      .setOrigin(0.5)
+      .setDepth(955);
+
+    this.floorLoots.push({
+      uid: this.floorLootSeq++,
+      kind: 'equip',
+      x,
+      y,
+      equip: item,
+      colorHex,
+      beamHeight,
+      labelObj,
+      age: 0,
+    });
+  }
+
+  private spawnFloorMaterialLoot(x: number, y: number, key: MaterialKey, count: number): void {
+    const meta = MATERIAL_META[key];
+    const colorHex =
+      key === 'sunstone' ? 0xfb923c : key === 'soulCrystal' ? 0xc084fc : key === 'chaosCore' ? 0xf472b6 : 0x34d399;
+    const labelObj = this.add
+      .text(Math.round(x), Math.round(y - 26), `${meta.label} ×${count}`, {
+        fontFamily: '"PingFang SC", "Microsoft YaHei", sans-serif',
+        fontSize: '11px',
+        fontStyle: 'bold',
+        color: meta.color,
+        backgroundColor: '#110d1cd8',
+        padding: { x: 6, y: 2 },
+      })
+      .setOrigin(0.5)
+      .setDepth(950);
+
+    this.floorLoots.push({
+      uid: this.floorLootSeq++,
+      kind: 'material',
+      x,
+      y,
+      material: { key, count },
+      colorHex,
+      beamHeight: 135,
+      labelObj,
+      age: 0,
+    });
+  }
+
+  private collectFloorLoot(fl: FloorLoot): void {
+    fl.labelObj.destroy();
+    if (fl.kind === 'equip' && fl.equip) {
+      const it = fl.equip;
+      if (this.inventory.backpack.length < 24) {
+        this.inventory.backpack.push(it);
+      } else if (this.inventory.stash.length < 64) {
+        this.inventory.stash.push(it);
+      }
+      arcadeSound.playPickup(true);
+      this.spawnFloatText(
+        fl.x,
+        fl.y - 52,
+        `拾取【${it.name} +${it.enhance}】`,
+        RARITY_META[it.rarity].color,
+        true,
+      );
+    } else if (fl.kind === 'material' && fl.material) {
+      const m = fl.material;
+      this.inventory.materials[m.key] += m.count;
+      arcadeSound.playPickup(false);
+      this.spawnFloatText(
+        fl.x,
+        fl.y - 44,
+        `+${MATERIAL_META[m.key].label} ×${m.count}`,
+        MATERIAL_META[m.key].color,
+        false,
+      );
+    }
+    this.persistProgress();
+  }
+
+  private vacuumFloorLoots(): void {
+    for (const fl of this.floorLoots) {
+      this.collectFloorLoot(fl);
+    }
+    this.floorLoots = [];
+  }
+
+  private clearFloorLoots(): void {
+    for (const fl of this.floorLoots) fl.labelObj.destroy();
+    this.floorLoots = [];
+  }
+
+  private updateAndRenderFloorLoots(dt: number, px: number, py: number, g: Phaser.GameObjects.Graphics): void {
+    const remaining: FloorLoot[] = [];
+    for (const fl of this.floorLoots) {
+      fl.age += dt;
+      const dist = Math.hypot(px - fl.x, py - fl.y);
+      // Wait 0.45s so the player sees the dramatic sky pillar burst before auto-magnet scoop!
+      if (fl.age > 0.45 && dist < 115) {
+        this.collectFloorLoot(fl);
+        continue;
+      }
+      const pulse = 0.72 + Math.sin(this.animClock * 7 + fl.uid) * 0.25;
+      // Glowing ground rune pool
+      g.fillStyle(fl.colorHex, 0.26 * pulse);
+      g.fillEllipse(fl.x, fl.y, fl.kind === 'equip' ? 68 : 42, fl.kind === 'equip' ? 22 : 14);
+      g.lineStyle(2.5, fl.colorHex, 0.9 * pulse);
+      g.strokeEllipse(fl.x, fl.y, fl.kind === 'equip' ? 68 : 42, fl.kind === 'equip' ? 22 : 14);
+      // Tall DNF/Diablo sky light pillar!
+      const bw = fl.kind === 'equip' ? 26 : 14;
+      g.fillStyle(fl.colorHex, 0.24 * pulse);
+      g.fillRect(fl.x - bw / 2, fl.y - fl.beamHeight, bw, fl.beamHeight);
+      g.fillStyle(0xffffff, 0.72 * pulse);
+      g.fillRect(fl.x - (fl.kind === 'equip' ? 4 : 2), fl.y - fl.beamHeight, fl.kind === 'equip' ? 8 : 4, fl.beamHeight);
+      // Floating crystal/chest orb at base
+      g.fillStyle(fl.colorHex, 1);
+      g.fillCircle(fl.x, fl.y - 10 + Math.sin(this.animClock * 5 + fl.uid) * 3, fl.kind === 'equip' ? 9 : 6);
+      remaining.push(fl);
+    }
+    this.floorLoots = remaining;
+  }
+
+  private spawnAfterimage(
+    x: number,
+    y: number,
+    tex: string,
+    flipX: boolean,
+    scaleX: number,
+    scaleY: number,
+    tint: number,
+    depth: number,
+    startAlpha = 0.52,
+    maxLife = 0.22,
+  ): void {
+    const img = this.add
+      .image(Math.round(x), Math.round(y), tex)
+      .setOrigin(0.5, 0.94)
+      .setFlipX(flipX)
+      .setScale(scaleX, scaleY)
+      .setTint(tint)
+      .setAlpha(startAlpha)
+      .setDepth(depth);
+    this.afterimages.push({ sprite: img, life: 0, maxLife, startAlpha });
+  }
+
+  private updateAfterimages(dt: number): void {
+    const next: Afterimage[] = [];
+    for (const af of this.afterimages) {
+      af.life += dt;
+      if (af.life >= af.maxLife) {
+        af.sprite.destroy();
+        continue;
+      }
+      const ratio = 1 - af.life / af.maxLife;
+      af.sprite.setAlpha(af.startAlpha * ratio * ratio);
+      next.push(af);
+    }
+    this.afterimages = next;
+  }
+
+  private clearAfterimages(): void {
+    for (const af of this.afterimages) af.sprite.destroy();
+    this.afterimages = [];
+  }
+
+  private clearFloatTexts(): void {
+    for (const ft of this.floatTexts) ft.obj.destroy();
+    this.floatTexts = [];
+  }
+
+  private handleDungeonEvents(events: SimEvent[]): void {
+    for (const ev of events) {
+      if (ev.type === 'skill_cast') {
+        const isMage = this.heroClass === 'mage';
+        const px = simXToScreen(this.run.player.x);
+        const py = simYToScreen(this.run.player.y);
+        const facing = this.run.player.facing;
+        const heavy = ev.skillId === 'atk3' || ev.skillId === 'draw_sword' || ev.skillId === 'dark_tempest';
+        if (ev.skillId === 'dark_tempest') {
+          arcadeSound.playSkill(true);
+          this.feel.triggerFlash(isMage ? 0.42 : 0.36);
+          this.feel.addTrauma(isMage ? 0.72 : 0.56);
+          this.feel.zoomBoost = Math.max(this.feel.zoomBoost, isMage ? 0.08 : 0.065);
+          this.slashes.push({
+            x: px,
+            y: py - 62,
+            facing,
+            vfx: isMage ? 'meteor_starfall' : 'tempest_domain',
+            life: 0,
+            maxLife: isMage ? 1.65 : 0.92,
+          });
+          if (isMage) {
+            this.spawnSparks(px + facing * 120, py - 80, 0xf97316, 18);
+            this.spawnSparks(px + facing * 120, py - 95, 0xe879f9, 14);
+          }
+        } else if (ev.skillId === 'draw_sword') {
+          arcadeSound.playSkill(isMage);
+          this.feel.addTrauma(isMage ? 0.45 : 0.34);
+          this.feel.zoomBoost = Math.max(this.feel.zoomBoost, isMage ? 0.055 : 0.045);
+          if (isMage) {
+            this.feel.triggerFlash(0.24);
+            this.spawnSparks(px + facing * 64, py - 56, 0xfde047, 14);
+            this.spawnSparks(px + facing * 80, py - 56, 0xf97316, 12);
+          }
+          this.slashes.push({
+            x: px,
+            y: py - 54,
+            facing,
+            vfx: isMage ? 'solar_cannon_beam' : 'draw_flash',
+            life: 0,
+            maxLife: isMage ? 0.72 : 0.3,
+          });
+        } else if (ev.skillId === 'wave_sword') {
+          arcadeSound.playSkill(false);
+          this.feel.addTrauma(isMage ? 0.3 : 0.24);
+          if (isMage) {
+            this.feel.triggerFlash(0.16);
+            this.spawnSparks(px, py - 56, 0x38bdf8, 12);
+            this.spawnSparks(px + facing * 48, py - 56, 0xfef08a, 10);
+          }
+          this.slashes.push({
+            x: px,
+            y: py - 50,
+            facing,
+            vfx: isMage ? 'thunder_barrier' : 'shield_dome',
+            life: 0,
+            maxLife: isMage ? 0.58 : 0.34,
+          });
+        } else if (ev.skillId === 'dash_slash') {
+          arcadeSound.playSkill(false);
+          if (isMage) {
+            this.feel.addTrauma(0.28);
+            this.feel.triggerFlash(0.18);
+            this.spawnSparks(px, py - 38, 0x67e8f9, 16);
+            this.spawnSparks(px, py - 48, 0xe0f2fe, 10);
+          }
+          this.slashes.push({
+            x: px,
+            y: py - 46,
+            facing,
+            vfx: isMage ? 'frost_nova' : 'dash_streak',
+            life: 0,
+            maxLife: isMage ? 0.68 : 0.24,
+          });
+        } else {
+          arcadeSound.playSlash(heavy);
+          if (isMage && ev.skillId === 'upper') {
+            this.feel.addTrauma(0.24);
+            this.spawnSparks(px + facing * 195, py - 58, 0x38bdf8, 12);
+            this.spawnSparks(px + facing * 195, py - 74, 0xfde047, 8);
+          } else if (isMage) {
+            this.spawnSparks(px + facing * 46, py - 58, heavy ? 0xe879f9 : 0x38bdf8, heavy ? 10 : 5);
+          }
+          this.slashes.push({
+            x: px + (isMage && ev.skillId === 'upper' ? facing * 195 : 0),
+            y: py - 54,
+            facing,
+            vfx:
+              isMage && ev.skillId === 'upper'
+                ? 'mage_star_pillar'
+                : isMage
+                  ? heavy
+                    ? 'mage_cast_heavy'
+                    : 'mage_cast_circle'
+                  : ev.skillId === 'upper'
+                    ? 'upper_arc'
+                    : heavy
+                      ? 'slash_heavy'
+                      : 'slash_light',
+            life: 0,
+            maxLife: isMage && ev.skillId === 'upper' ? 0.48 : isMage ? (heavy ? 0.32 : 0.22) : heavy ? 0.24 : 0.18,
+          });
+        }
+      } else if (ev.type === 'hit') {
+        const sx = simXToScreen(ev.x);
+        const sy = simYToScreen(ev.y) - simZToScreen(ev.z) - 56;
+        if (ev.target === 'player') {
+          arcadeSound.playHit(false, true);
+          this.feel.addTrauma(0.32);
+          this.hitFlares.push({ x: sx, y: sy, color: 0xfb7185, radius: 44, life: 0, maxLife: 0.18 });
+          this.spawnFloatText(sx, sy, `-${ev.damage}`, '#fb7185', true);
+          this.spawnSparks(sx, sy, 0xfb7185, 10);
+        } else {
+          const isMage = this.heroClass === 'mage';
+          arcadeSound.playHit(Boolean(ev.crit), Boolean(ev.crit || ev.armorBroken));
+          this.feel.trigger(ev.tier);
+          this.hitFlares.push({
+            x: sx,
+            y: sy,
+            color: ev.armorBroken ? 0xfacc15 : isMage ? (ev.crit ? 0xe879f9 : 0x38bdf8) : ev.crit ? 0xfef08a : 0xffffff,
+            radius: ev.armorBroken ? 88 : ev.crit ? (isMage ? 74 : 62) : isMage ? 48 : 38,
+            life: 0,
+            maxLife: ev.crit || ev.armorBroken ? 0.24 : 0.16,
+          });
+          if (ev.armorBroken) {
+            this.feel.triggerFlash(0.28);
+            this.spawnFloatText(sx, sy - 26, '破盾!!', '#fde047', true);
+          }
+          this.spawnFloatText(
+            sx + (Math.random() - 0.5) * 24,
+            sy,
+            ev.crit ? `暴击 ${ev.damage}!` : `${ev.damage}`,
+            ev.crit ? '#fde047' : isMage ? '#e0f2fe' : '#ffffff',
+            Boolean(ev.crit),
+          );
+          if (isMage) {
+            this.spawnSparks(sx, sy, ev.crit ? 0xe879f9 : 0x38bdf8, ev.crit ? 14 : 8);
+            this.spawnSparks(sx, sy, 0xfde047, ev.crit ? 8 : 4);
+          } else {
+            this.spawnSparks(sx, sy, ev.crit ? 0xfde047 : 0xf43f5e, ev.crit ? 14 : 7);
+          }
+        }
+      } else if (ev.type === 'enemy_die') {
+        const sx = simXToScreen(ev.x);
+        const groundY = simYToScreen(ev.y);
+        const sy = groundY - 48;
+        this.spawnSparks(sx, sy, ev.isBoss ? 0xfacc15 : 0xc084fc, ev.isBoss ? 34 : 14);
+        if (ev.isBoss) {
+          arcadeSound.playBossKo();
+          this.feel.triggerBossKo();
+        }
+
+        // Record Bounty Quest progress on every kill!
+        const completedBounties = recordBountyKill(this.bounties, ev.enemyType, ev.isBoss, this.difficulty);
+        if (completedBounties.length > 0) {
+          hudOverlay.showBanner(`✦ 悬赏达成：【${completedBounties[0]}】可回城按 V 领奖！`);
+          this.persistProgress();
+        }
+
+        // Real EXP + Gold + Glowing Sky-Beam Equipment & Material Drops (matched to active class!)
+        const loot = rollMonsterLootDrop(ev.enemyKind, this.difficulty, Math.random, this.heroClass);
+        this.townGold += loot.gold;
+        this.run.player.gold = this.townGold;
+        this.spawnFloatText(sx, sy - 18, `+${loot.exp} EXP  +${loot.gold} G`, '#fef08a', false);
+
+        const expRes = grantExperience(this.heroLevel, this.heroExp, this.statPoints, loot.exp);
+        this.heroLevel = expRes.level;
+        this.heroExp = expRes.exp;
+        this.statPoints = expRes.statPoints;
+        if (expRes.leveledUp > 0) {
+          this.syncPlayerStatsToRun(true);
+          arcadeSound.playPickup(true);
+          this.feel.triggerFlash(0.24);
+          hudOverlay.showBanner(`✦ 升级！Lv.${this.heroLevel} · 获得 +${expRes.leveledUp * 3} 点自由属性点（按 C 分配）`);
+          this.persistProgress();
+        }
+
+        loot.equips.forEach((eq, idx) => {
+          const offsetX = (idx - (loot.equips.length - 1) / 2) * 74 + (Math.random() - 0.5) * 24;
+          this.spawnFloorEquipLoot(
+            Phaser.Math.Clamp(sx + offsetX, 110, WORLD_W - 110),
+            Phaser.Math.Clamp(groundY + (Math.random() - 0.5) * 24, 625, 910),
+            eq,
+          );
+        });
+        if (loot.material) {
+          this.spawnFloorMaterialLoot(
+            Phaser.Math.Clamp(sx + 46, 110, WORLD_W - 110),
+            Phaser.Math.Clamp(groundY + 14, 625, 910),
+            loot.material.key,
+            loot.material.count,
+          );
+        }
+      } else if (ev.type === 'pickup') {
+        arcadeSound.playPickup(ev.kind === 'epic_blade');
+        this.spawnFloatText(
+          simXToScreen(this.run.player.x),
+          simYToScreen(this.run.player.y) - 82,
+          ev.labelZh,
+          ev.kind === 'epic_blade' ? '#fde047' : ev.kind === 'potion' ? '#4ade80' : '#fcd34d',
+          ev.kind === 'epic_blade',
+        );
+      } else if (ev.type === 'starfall_proc') {
+        const sx = simXToScreen(ev.x);
+        const sy = simYToScreen(ev.y) - 48;
+        this.slashes.push({ x: sx, y: sy, facing: 1, vfx: 'starfall_bolt', life: 0, maxLife: 0.36 });
+        this.spawnFloatText(sx, sy - 34, `✦ 星辉落雷 ${ev.damage}!`, '#67e8f9', true);
+      } else if (ev.type === 'lifesteal') {
+        const sx = simXToScreen(ev.x);
+        const sy = simYToScreen(ev.y) - 94;
+        this.spawnFloatText(sx, sy, `+${ev.amount} 吸血`, '#4ade80', false);
+      } else if (ev.type === 'jump') {
+        arcadeSound.playJump();
+      }
+    }
+  }
+
+  private renderDungeonWorld(dt: number): void {
+    const p = this.run.player;
+    const px = simXToScreen(p.x);
+    const py = simYToScreen(p.y);
+    const pz = simZToScreen(p.z);
+
+    // Smooth camera follow + trauma shake + subtle impact zoom punch!
+    const cam = this.cameras.main;
+    const wantX = Phaser.Math.Clamp(px - VIEW_W / 2, 0, WORLD_W - VIEW_W);
+    const wantY = Phaser.Math.Clamp(py - VIEW_H * 0.62, 0, WORLD_H - VIEW_H);
+    cam.scrollX = cam.scrollX + (wantX - cam.scrollX) * Math.min(1, dt * 7) + this.feel.offsetX * 1.4;
+    cam.scrollY = cam.scrollY + (wantY - cam.scrollY) * Math.min(1, dt * 7) + this.feel.offsetY * 1.4;
+    cam.setZoom(1 + this.feel.zoomBoost);
+    this.flashRect.setAlpha(this.feel.screenFlashAlpha);
+
+    const g = this.groundFx;
+    g.clear();
+
+    // Enemy red telegraph warnings + Boss summoning dark-moon rune circles!
+    for (const e of this.run.enemies) {
+      const tel = e.telegraph;
+      if (!tel || e.state === 'dead') continue;
+      const tx = simXToScreen(tel.x);
+      const ty = simYToScreen(tel.y);
+      const prog = Math.min(1, tel.progress);
+      const rx = Math.max(48, tel.radius * 1.65);
+      const ry = Math.max(18, tel.radius * 0.62);
+      const isBossNova = e.kind === 'boss' && e.attackPattern === 'boss_nova';
+      g.fillStyle(isBossNova ? 0x9333ea : 0xf43f5e, 0.16 + prog * 0.28);
+      g.fillEllipse(tx, ty, rx * 2, ry * 2);
+      g.lineStyle(isBossNova ? 4 : 3, isBossNova ? 0xe879f9 : 0xfb7185, 0.92);
+      g.strokeEllipse(tx, ty, rx * 2, ry * 2);
+      g.fillStyle(isBossNova ? 0xd946ef : 0xf43f5e, 0.34);
+      g.fillEllipse(tx, ty, rx * 2 * prog, ry * 2 * prog);
+      if (isBossNova) {
+        // Rotating dark-moon summoning sigil ring under Malakor's feet!
+        g.lineStyle(2.5, 0xf43f5e, 0.9);
+        g.strokeEllipse(tx, ty, rx * 1.45, ry * 1.45);
+      }
+    }
+
+    // Player shadow & super-armor ring
+    const shScale = Math.max(0.45, 1 - p.z / 280);
+    g.fillStyle(0x000000, 0.48);
+    g.fillEllipse(px, py + 4, 64 * shScale, 18 * shScale);
+    if (p.superArmor) {
+      g.lineStyle(3, 0x60a5fa, 0.95);
+      g.strokeEllipse(px, py + 3, 82, 26);
+    }
+
+    // Drops (Coins, Potions, Boss Epic Golden Beam)
+    for (const d of this.run.drops) {
+      const dx = simXToScreen(d.x);
+      const dy = simYToScreen(d.y);
+      const dz = simZToScreen(d.z);
+      g.fillStyle(0x000000, 0.4);
+      g.fillEllipse(dx, dy + 2, 24, 8);
+      if (d.kind === 'epic_blade') {
+        g.fillStyle(0xfacc15, 0.24 + Math.sin(this.animClock * 9) * 0.1);
+        g.fillRect(dx - 18, dy - dz - 280, 36, 286);
+        g.fillStyle(0xfef9c3, 0.85);
+        g.fillRect(dx - 5, dy - dz - 280, 10, 284);
+        g.fillStyle(0xf59e0b, 1);
+        g.fillCircle(dx, dy - dz - 8, 10);
+      } else if (d.kind === 'potion') {
+        g.fillStyle(0x22c55e, 1);
+        g.fillCircle(dx, dy - dz - 8, 8);
+      } else {
+        g.fillStyle(0xfbbf24, 1);
+        g.fillCircle(dx, dy - dz - 6, 6);
+      }
+    }
+
+    // Render & auto-magnet pickup real glowing sky-beam Equipment & Material drops!
+    this.updateAndRenderFloorLoots(dt, px, py, g);
+
+    // Hero HD Hand-Painted Sprite with real Dual-Class support (Knight / Starlight Mage)!
+    const attacking = p.state === 'attack';
+    const running = p.state === 'run' && p.z <= 1;
+    const isMage = this.heroClass === 'mage';
+    const walkFrames = isMage ? MAGE_WALK_FRAMES : WALK_FRAMES;
+    let heroTex = isMage ? 'mage_idle' : 'hero_idle';
+    let heroTilt = 0;
+    let heroScaleX = HERO_DUNGEON_SCALE;
+    let heroScaleY = HERO_DUNGEON_SCALE;
+
+    if (attacking) {
+      const sk = p.activeSkill;
+      if (isMage) {
+        heroTex = 'mage_cast';
+        heroScaleX = HERO_DUNGEON_SCALE * 1.05;
+      } else if (sk === 'wave_sword') {
+        heroTex = 'hero_guard';
+      } else if (sk === 'atk2' || sk === 'upper' || sk === 'air_slash') {
+        heroTex = 'hero_atk_2';
+      } else if (sk === 'atk3' || sk === 'draw_sword') {
+        heroTex = 'hero_atk_3';
+        heroScaleX = HERO_DUNGEON_SCALE * 1.06;
+      } else if (sk === 'dark_tempest') {
+        const flurry = ['hero_atk_2', 'hero_atk_3', 'hero_atk_1'] as const;
+        heroTex = flurry[Math.floor(this.animClock * 16) % flurry.length];
+        heroScaleX = HERO_DUNGEON_SCALE * 1.08;
+      } else {
+        heroTex = 'hero_atk_1';
+      }
+
+      if (sk === 'dash_slash' || sk === 'draw_sword' || sk === 'dark_tempest') {
+        this.afterimageAcc += dt;
+        if (this.afterimageAcc >= 0.036) {
+          this.afterimageAcc = 0;
+          const afTint = sk === 'dark_tempest' ? 0xe879f9 : sk === 'draw_sword' ? 0xfde047 : 0x38bdf8;
+          this.spawnAfterimage(
+            px,
+            py - pz,
+            heroTex,
+            p.facing < 0,
+            heroScaleX,
+            heroScaleY,
+            afTint,
+            Math.round(py) - 2,
+            0.58,
+            0.24,
+          );
+        }
+      }
+    } else if (running) {
+      const spd = Math.max(190, Math.hypot(p.vx, p.vy) * 1.25);
+      this.walkCyclePhase += (spd / 32) * dt;
+      const fIdx = Math.floor(this.walkCyclePhase) % walkFrames.length;
+      heroTex = walkFrames[fIdx];
+      heroTilt = p.facing * 3.0;
+      const stepStep = Math.floor(this.walkCyclePhase);
+      if (stepStep !== this.lastFootstepIdx) {
+        this.lastFootstepIdx = stepStep;
+        if (fIdx === 0 || fIdx === 2) {
+          this.spawnFootstepDust(px, py, p.facing, this.dungeonKind === 'trials');
+        }
+      }
+    } else if (p.z > 1) {
+      heroTex = walkFrames[0];
+      heroTilt = p.facing * -4;
+    } else {
+      heroScaleY = HERO_DUNGEON_SCALE * (1 + Math.sin(this.animClock * 2.8) * 0.012);
+    }
+
+    this.heroSprite
+      .setTexture(heroTex)
+      .setPosition(Math.round(px), Math.round(py - pz))
+      .setFlipX(p.facing < 0)
+      .setAngle(heroTilt)
+      .setScale(heroScaleX, heroScaleY)
+      .setDepth(Math.round(py));
+    if (p.flashTimer > 0) {
+      this.heroSprite.setTint(0xff4d6d).setTintMode(Phaser.TintModes.FILL);
+    } else if (p.superArmor) {
+      this.heroSprite.setTint(0xdbeafe);
+    } else {
+      this.heroSprite.clearTint();
+    }
+
+    this.updateAfterimages(dt);
+    this.renderHeroAura(px, py - pz);
+
+    // Enemy HD Animated Sprites (walk cycle + telegraph windup + strike + Boss Nova/Charge VFX!)
+    const bars = this.enemyBars;
+    bars.clear();
+    const aliveUids = new Set<number>();
+    for (const e of this.run.enemies) {
+      aliveUids.add(e.uid);
+      const ex = simXToScreen(e.x);
+      const ey = simYToScreen(e.y);
+      const ez = simZToScreen(e.z);
+      const eShadow = Math.max(0.45, 1 - e.z / 280) * e.scale;
+      g.fillStyle(0x000000, 0.44);
+      g.fillEllipse(ex, ey + 4, 58 * eShadow, 17 * eShadow);
+      if (e.superArmor && e.armor > 0 && e.state !== 'dead') {
+        g.lineStyle(3, 0xfacc15, 0.88);
+        g.strokeEllipse(ex, ey + 3, 76 * e.scale, 24 * e.scale);
+      }
+
+      const tex = this.resolveEnemySpriteKey(e);
+      let spr = this.enemySprites.get(e.uid);
+      if (!spr) {
+        spr = this.add.image(ex, ey, tex).setOrigin(0.5, 0.94);
+        this.enemySprites.set(e.uid, spr);
+      } else {
+        spr.setTexture(tex);
+      }
+
+      const baseScale = e.kind === 'boss' ? 0.84 : e.kind === 'elite' ? 0.72 : 0.64;
+      const isSwinging = e.state === 'attack' && e.windupTimer >= e.windupDuration;
+      const wasSwinging = this.enemyWasSwinging.get(e.uid) ?? false;
+      this.enemyWasSwinging.set(e.uid, isSwinging);
+
+      // Trigger Boss / Elite impact VFX right at the moment windup transitions into strike!
+      if (isSwinging && !wasSwinging) {
+        if (e.kind === 'boss' && e.attackPattern === 'boss_nova') {
+          this.feel.addTrauma(0.55);
+          this.feel.triggerFlash(0.28);
+          this.slashes.push({
+            x: ex,
+            y: ey - 54,
+            facing: e.facing,
+            vfx: 'boss_nova_burst',
+            life: 0,
+            maxLife: 0.62,
+          });
+        } else if (e.kind === 'boss') {
+          this.feel.addTrauma(0.32);
+          this.slashes.push({
+            x: ex,
+            y: ey - 62,
+            facing: e.facing,
+            vfx: 'boss_cleave_arc',
+            life: 0,
+            maxLife: 0.34,
+          });
+        } else if (e.kind === 'elite') {
+          this.slashes.push({
+            x: ex,
+            y: ey - 52,
+            facing: e.facing,
+            vfx: 'slash_heavy',
+            life: 0,
+            maxLife: 0.24,
+          });
+        }
+      }
+
+      // Boss Dark/Spectral/Magma Charge leaves elemental afterimages!
+      if (e.kind === 'boss' && e.state === 'attack' && e.attackPattern === 'boss_charge' && Math.random() < 0.38) {
+        const chargeTex =
+          e.type === 'boss_wraith' ? 'wraith_charge' : e.type === 'boss_golem' ? 'golem_charge' : 'boss_charge';
+        const chargeTint =
+          e.type === 'boss_wraith' ? 0x38bdf8 : e.type === 'boss_golem' ? 0xf97316 : 0xc084fc;
+        this.spawnAfterimage(
+          ex,
+          ey - ez,
+          chargeTex,
+          e.facing > 0,
+          baseScale,
+          baseScale,
+          chargeTint,
+          Math.round(ey) - 3,
+          0.45,
+          0.22,
+        );
+      }
+
+      const hoverOffset = e.kind === 'boss' && e.state !== 'attack' && e.state !== 'dead' ? Math.sin(this.animClock * 3.5) * 6 : 0;
+      const eBreath = e.state === 'run' || e.state === 'attack' ? 1 : 1 + Math.sin(this.animClock * 2.6 + e.uid) * 0.012;
+      const hurtLean = e.state === 'hurt' ? (e.facing > 0 ? -9 : 9) : 0;
+
+      spr
+        .setPosition(Math.round(ex), Math.round(ey - ez - hoverOffset))
+        .setFlipX(e.facing > 0)
+        .setScale(baseScale, baseScale * eBreath)
+        .setDepth(Math.round(ey))
+        .setAlpha(e.state === 'dead' ? Math.max(0.15, 1 - e.hurtTimer * 1.6) : 1)
+        .setAngle(e.state === 'down' || e.state === 'dead' ? (e.facing > 0 ? -70 : 70) : hurtLean);
+
+      if (e.flashTimer > 0) {
+        spr.setTint(0xffffff).setTintMode(Phaser.TintModes.FILL);
+      } else if (e.slowTimer > 0) {
+        spr.setTint(0x7dd3fc);
+      } else if (e.enraged) {
+        spr.setTint(0xff99aa);
+      } else {
+        spr.clearTint();
+      }
+
+      if (e.state !== 'dead' && e.kind !== 'boss') {
+        const bw = e.kind === 'elite' ? 78 : 58;
+        const bx = Math.round(ex - bw / 2);
+        const by = Math.round(ey - ez - (e.kind === 'elite' ? 154 : 112));
+        bars.fillStyle(0x120a0d, 0.88);
+        bars.fillRect(bx - 2, by - 2, bw + 4, e.maxArmor > 0 ? 12 : 8);
+        bars.fillStyle(e.kind === 'elite' ? 0xf97316 : 0xe11d48, 1);
+        bars.fillRect(bx, by, Math.round(bw * (e.hp / e.maxHp)), 5);
+        if (e.maxArmor > 0) {
+          bars.fillStyle(0xfacc15, 1);
+          bars.fillRect(bx, by + 6, Math.round(bw * (e.armor / e.maxArmor)), 3);
+        }
+      }
+    }
+    for (const [uid, spr] of this.enemySprites.entries()) {
+      if (!aliveUids.has(uid)) {
+        spr.destroy();
+        this.enemySprites.delete(uid);
+        this.enemyWasSwinging.delete(uid);
+      }
+    }
+
+    this.renderDungeonVfx(dt);
+  }
+
+  private resolveEnemySpriteKey(e: EnemyState): string {
+    const walkFrame = Math.floor(this.animClock * (e.kind === 'elite' ? 5.2 : 7.5) + e.uid) % 2;
+    if (e.kind === 'boss') {
+      const prefix =
+        e.type === 'boss_wraith' ? 'wraith' : e.type === 'boss_golem' ? 'golem' : 'boss';
+      if (e.state === 'attack') {
+        if (e.attackPattern === 'boss_charge') return `${prefix}_charge`;
+        if (e.attackPattern === 'boss_nova' && e.windupTimer < e.windupDuration) return `${prefix}_cast`;
+        return e.windupTimer < e.windupDuration * 0.75 ? `${prefix}_cast` : `${prefix}_cleave`;
+      }
+      return `${prefix}_hover`;
+    }
+    if (e.kind === 'elite') {
+      if (e.state === 'attack') {
+        return e.windupTimer < e.windupDuration ? 'knight_windup' : 'knight_attack';
+      }
+      if (e.state === 'run') return walkFrame === 0 ? 'knight_walk_0' : 'knight_walk_1';
+      return 'enemy_knight';
+    }
+    // Goblin
+    if (e.state === 'attack') {
+      return e.windupTimer < e.windupDuration ? 'goblin_windup' : 'goblin_attack';
+    }
+    if (e.state === 'run') return walkFrame === 0 ? 'goblin_walk_0' : 'goblin_walk_1';
+    return 'enemy_goblin';
+  }
+
+  private renderDungeonVfx(dt: number): void {
+    const v = this.vfxLayer;
+    v.clear();
+    this.renderDustPuffs(dt, v);
+
+    for (const pr of this.run.projectiles) {
+      const x = simXToScreen(pr.x);
+      const y = simYToScreen(pr.y) - simZToScreen(pr.z);
+      const dir = pr.vx >= 0 ? 1 : -1;
+      if (pr.style === 'dark_wave') {
+        v.fillStyle(0x38bdf8, 0.3);
+        v.fillEllipse(x - dir * 14, y, 76, 86);
+        v.lineStyle(8, 0x67e8f9, 0.95);
+        v.beginPath();
+        v.arc(x - dir * 16, y, 42, dir > 0 ? -1.15 : Math.PI - 1.15, dir > 0 ? 1.15 : Math.PI + 1.15, false);
+        v.strokePath();
+        v.lineStyle(3, 0xffffff, 1);
+        v.beginPath();
+        v.arc(x - dir * 12, y, 38, dir > 0 ? -0.9 : Math.PI - 0.9, dir > 0 ? 0.9 : Math.PI + 0.9, false);
+        v.strokePath();
+      } else if (pr.style === 'arcane_bolt') {
+        // Radiant spinning Starlight Comet + multi-layer cyan/violet plasma tail + orbiting magic motes!
+        const spin = this.animClock * 16 + pr.uid;
+        // Layered comet wake
+        v.fillStyle(0x6366f1, 0.24);
+        v.fillEllipse(x - dir * 42, y, 108, 34);
+        v.fillStyle(0x38bdf8, 0.45);
+        v.fillEllipse(x - dir * 28, y, 76, 22);
+        v.fillStyle(0xe879f9, 0.72);
+        v.fillEllipse(x - dir * 16, y, 48, 12);
+        // Outer halo ring
+        v.lineStyle(2.5, 0x67e8f9, 0.9);
+        v.strokeCircle(x, y, 22 + Math.sin(spin) * 3);
+        // Spinning 4-point arcane star core
+        const rOut = 24;
+        v.lineStyle(4, 0xfef08a, 0.95);
+        v.beginPath();
+        for (let k = 0; k < 4; k++) {
+          const ang = spin + (k * Math.PI) / 2;
+          v.moveTo(x, y);
+          v.lineTo(x + Math.cos(ang) * rOut, y + Math.sin(ang) * rOut);
+        }
+        v.strokePath();
+        // Blinding core + orbiting crystals
+        v.fillStyle(0xffffff, 1);
+        v.fillCircle(x, y, 10);
+        for (let k = 0; k < 3; k++) {
+          const ang = -spin * 1.3 + (k * Math.PI * 2) / 3;
+          v.fillStyle(k === 0 ? 0xfde047 : 0x67e8f9, 0.92);
+          v.fillCircle(x - dir * 10 + Math.cos(ang) * 24, y + Math.sin(ang) * 18, 3.5);
+        }
+      } else if (pr.style === 'lightning_chain') {
+        // Sleek Celestial Thunder Lance & Plasma Comet (replaces chunky polyline!)
+        const pulse = Math.sin(this.animClock * 36 + pr.uid) * 4;
+        // Soft sapphire-violet plasma wake
+        v.fillStyle(0x2563eb, 0.24);
+        v.fillEllipse(x - dir * 56, y, 170, 36 + pulse);
+        v.fillStyle(0x38bdf8, 0.48);
+        v.fillEllipse(x - dir * 36, y, 126, 20);
+        // Tapered radiant lance core
+        v.fillStyle(0xffffff, 0.98);
+        v.beginPath();
+        v.moveTo(x + dir * 34, y);
+        v.lineTo(x - dir * 18, y - 9);
+        v.lineTo(x - dir * 110, y);
+        v.lineTo(x - dir * 18, y + 9);
+        v.closePath();
+        v.fillPath();
+        // Delicate twin high-voltage crackling plasma tendrils coiling around the spear
+        for (const sign of [-1, 1]) {
+          v.lineStyle(2.2, sign > 0 ? 0xe0f2fe : 0xc084fc, 0.92);
+          v.beginPath();
+          for (let k = 0; k <= 8; k++) {
+            const frac = k / 8;
+            const lx = x + dir * 24 - dir * frac * 128;
+            const ly =
+              y +
+              sign *
+                (Math.sin(frac * Math.PI * 3 - this.animClock * 28 + pr.uid) * (12 * (1 - frac * 0.4)) +
+                  Math.cos(k * 2.7 + this.animClock * 40) * 4);
+            if (k === 0) v.moveTo(lx, ly);
+            else v.lineTo(lx, ly);
+          }
+          v.strokePath();
+        }
+        // Crisp starlight shock halo at the spear tip
+        v.lineStyle(2.5, 0x67e8f9, 0.9);
+        v.strokeEllipse(x + dir * 6, y, 14, 38 + pulse);
+        v.fillStyle(0xfef08a, 0.95);
+        v.fillCircle(x + dir * 16, y, 6);
+      } else if (pr.style === 'star_beam') {
+        // Colossal Fiery Solar Plasma Wave riding the Star Cannon!
+        const pulse = Math.sin(this.animClock * 28) * 6;
+        v.fillStyle(0xe11d48, 0.28);
+        v.fillEllipse(x - dir * 70, y, 270, 94 + pulse);
+        v.fillStyle(0xf97316, 0.48);
+        v.fillEllipse(x - dir * 56, y, 230, 62 + pulse * 0.6);
+        v.fillStyle(0xfde047, 0.85);
+        v.fillEllipse(x - dir * 42, y, 195, 34);
+        v.fillStyle(0xffffff, 1);
+        v.fillEllipse(x - dir * 30, y, 165, 16);
+        // Energy shock rings around the plasma head
+        v.lineStyle(4, 0xfef08a, 0.9);
+        v.strokeEllipse(x + dir * 12, y, 26, 78 + pulse);
+        v.lineStyle(3, 0xe879f9, 0.8);
+        v.strokeEllipse(x - dir * 38, y, 20, 62);
+      } else {
+        v.lineStyle(4, 0xd946ef, 0.95);
+        v.beginPath();
+        v.moveTo(x - dir * 24, y);
+        v.lineTo(x + dir * 18, y);
+        v.strokePath();
+      }
+    }
+
+    const nextSlashes: SlashEffect[] = [];
+    for (const s of this.slashes) {
+      s.life += dt;
+      if (s.life >= s.maxLife) continue;
+      const t = s.life / s.maxLife;
+      const a = 1 - t;
+      const dir = s.facing;
+
+      if (s.vfx === 'tempest_domain') {
+        // Dramatic Awakening Dark-Moon Sword Storm: 8 orbiting blades + sky pillars!
+        v.lineStyle(6, 0xe879f9, a * 0.95);
+        v.strokeEllipse(s.x, s.y + 62, 400 + t * 90, 156 + t * 24);
+        v.lineStyle(3, 0xfde047, a * 0.9);
+        v.strokeEllipse(s.x, s.y + 62, 320 + t * 50, 120 + t * 14);
+        v.fillStyle(0x581c87, a * 0.28);
+        v.fillEllipse(s.x, s.y + 62, 380, 148);
+        for (let i = 0; i < 8; i++) {
+          const ang = this.animClock * 13 + (Math.PI * 2 * i) / 8;
+          const bx = s.x + Math.cos(ang) * (155 + Math.sin(t * 10 + i) * 18);
+          const by = s.y + 42 + Math.sin(ang) * 56;
+          // Sky sword beam
+          v.fillStyle(i % 2 === 0 ? 0xfde047 : 0xe879f9, a * 0.25);
+          v.fillRect(bx - 6, by - 160, 12, 175);
+          // Flashing blade cross
+          v.lineStyle(6, i % 2 === 0 ? 0xfbbf24 : 0xf43f5e, a);
+          v.beginPath();
+          v.moveTo(bx - 30, by - 40);
+          v.lineTo(bx + 30, by + 40);
+          v.strokePath();
+          v.lineStyle(2.5, 0xffffff, a);
+          v.beginPath();
+          v.moveTo(bx - 22, by - 30);
+          v.lineTo(bx + 22, by + 30);
+          v.strokePath();
+        }
+      } else if (s.vfx === 'mage_cast_circle' || s.vfx === 'mage_cast_heavy') {
+        // Mage U / Left-Click Arcane Casting Sigil: Rotating starlight magic circle in front of staff!
+        const isHeavy = s.vfx === 'mage_cast_heavy';
+        const cx = s.x + dir * 44;
+        const cy = s.y - 6;
+        const r = (isHeavy ? 46 : 32) * (0.65 + t * 0.55);
+        const rot = this.animClock * 9;
+        v.fillStyle(isHeavy ? 0xc084fc : 0x38bdf8, a * 0.25);
+        v.fillEllipse(cx, cy, r * 0.65, r * 2.1);
+        v.lineStyle(isHeavy ? 4.5 : 3, isHeavy ? 0xe879f9 : 0x67e8f9, a);
+        v.strokeEllipse(cx, cy, r * 0.62, r * 2.0);
+        v.lineStyle(2, 0xfef08a, a * 0.95);
+        v.strokeEllipse(cx, cy, r * 0.38, r * 1.35);
+        // 4-point burst flash at center of casting ring
+        const fl = (isHeavy ? 34 : 22) * (1 - t * 0.4);
+        v.lineStyle(3, 0xffffff, a);
+        v.beginPath();
+        v.moveTo(cx - fl * 0.5, cy);
+        v.lineTo(cx + fl * 1.2 * dir, cy);
+        v.moveTo(cx, cy - fl);
+        v.lineTo(cx, cy + fl);
+        v.strokePath();
+        // Orbiting rune nodes
+        for (let i = 0; i < (isHeavy ? 6 : 4); i++) {
+          const ang = rot + (i * Math.PI * 2) / (isHeavy ? 6 : 4);
+          v.fillStyle(0xfde047, a);
+          v.fillCircle(cx + Math.cos(ang) * r * 0.32, cy + Math.sin(ang) * r, isHeavy ? 3.8 : 2.8);
+        }
+      } else if (s.vfx === 'mage_star_pillar') {
+        // Mage I 升空星爆: Rotating Sapphire-Gold Ground Mandala + Twin-Helix Sky Starlight Vortex Pillar!
+        const gy = s.y + 42;
+        const ringR = 115 + t * 48;
+        const beamW = (1 - t * 0.35) * 66;
+        // Ground rune mandala
+        v.fillStyle(0x1d4ed8, a * 0.34);
+        v.fillEllipse(s.x, gy, ringR * 2, ringR * 0.72);
+        v.lineStyle(5, 0x38bdf8, a);
+        v.strokeEllipse(s.x, gy, ringR * 2, ringR * 0.72);
+        v.lineStyle(3, 0xfde047, a * 0.95);
+        v.strokeEllipse(s.x, gy, ringR * 1.45, ringR * 0.52);
+        // 6-point star on ground
+        v.lineStyle(2.5, 0xe0f2fe, a * 0.85);
+        for (let i = 0; i < 6; i++) {
+          const a1 = this.animClock * 4 + (i * Math.PI) / 3;
+          const a2 = a1 + (Math.PI * 2) / 3;
+          v.beginPath();
+          v.moveTo(s.x + Math.cos(a1) * ringR * 0.92, gy + Math.sin(a1) * ringR * 0.33);
+          v.lineTo(s.x + Math.cos(a2) * ringR * 0.92, gy + Math.sin(a2) * ringR * 0.33);
+          v.strokePath();
+        }
+        // Sky-piercing layered vortex beam
+        v.fillStyle(0x38bdf8, a * 0.35);
+        v.fillRect(s.x - beamW, gy - 440, beamW * 2, 446);
+        v.fillStyle(0xc084fc, a * 0.45);
+        v.fillRect(s.x - beamW * 0.58, gy - 440, beamW * 1.16, 446);
+        v.fillStyle(0xffffff, a * 0.96);
+        v.fillRect(s.x - beamW * 0.22, gy - 440, beamW * 0.44, 444);
+        // Twin-helix energy ribbons spiraling skyward!
+        for (const phase of [0, Math.PI]) {
+          v.lineStyle(5, phase === 0 ? 0xfde047 : 0x67e8f9, a);
+          v.beginPath();
+          for (let step = 0; step <= 14; step++) {
+            const frac = step / 14;
+            const hx = s.x + Math.sin(frac * Math.PI * 4 - this.animClock * 18 + phase) * (beamW * 0.95);
+            const hy = gy - frac * 420;
+            if (step === 0) v.moveTo(hx, hy);
+            else v.lineTo(hx, hy);
+          }
+          v.strokePath();
+        }
+      } else if (s.vfx === 'frost_nova') {
+        // Mage H 冰霜新星: Huge 6-Point Crystalline Snowflake Mandala + 12 Jagged Sapphire Ice Spires + Blizzard Burst!
+        const gy = s.y + 44;
+        const r = 95 + t * 235;
+        // Frosted icy floor mist
+        v.fillStyle(0x0284c7, a * 0.28);
+        v.fillEllipse(s.x, gy, r * 2.15, r * 0.84);
+        v.fillStyle(0x67e8f9, a * 0.22);
+        v.fillEllipse(s.x, gy, r * 1.55, r * 0.6);
+        // Double expanding frost shock rings
+        v.lineStyle(8, 0x38bdf8, a * 0.95);
+        v.strokeEllipse(s.x, gy, r * 2.1, r * 0.82);
+        v.lineStyle(3.5, 0xffffff, a);
+        v.strokeEllipse(s.x, gy, r * 1.85, r * 0.72);
+        // 6-point snowflake geometric mandala inscribed on the ground
+        v.lineStyle(4, 0xe0f2fe, a * 0.9);
+        for (let i = 0; i < 6; i++) {
+          const ang = (Math.PI * i) / 3 + t * 0.4;
+          const x2 = s.x + Math.cos(ang) * r * 0.95;
+          const y2 = gy + Math.sin(ang) * r * 0.37;
+          v.beginPath();
+          v.moveTo(s.x, gy);
+          v.lineTo(x2, y2);
+          v.strokePath();
+          // Snowflake barbs
+          const mx = s.x + Math.cos(ang) * r * 0.62;
+          const my = gy + Math.sin(ang) * r * 0.24;
+          v.beginPath();
+          v.moveTo(mx, my);
+          v.lineTo(mx + Math.cos(ang + 0.6) * 28, my + Math.sin(ang + 0.6) * 14);
+          v.moveTo(mx, my);
+          v.lineTo(mx + Math.cos(ang - 0.6) * 28, my + Math.sin(ang - 0.6) * 14);
+          v.strokePath();
+        }
+        // 12 tall jagged sapphire-white ice crystal spires erupting skyward!
+        for (let i = 0; i < 12; i++) {
+          const ang = (Math.PI * 2 * i) / 12 + 0.15;
+          const dist = r * (i % 2 === 0 ? 0.88 : 0.56);
+          const ix = s.x + Math.cos(ang) * dist;
+          const iy = gy + Math.sin(ang) * dist * 0.38;
+          const spireH = (i % 2 === 0 ? 96 : 64) * Math.min(1, t * 4.5);
+          const spireW = i % 2 === 0 ? 15 : 10;
+          // Translucent crystal body triangle
+          v.fillStyle(i % 2 === 0 ? 0x38bdf8 : 0xbae6fd, a * 0.72);
+          v.beginPath();
+          v.moveTo(ix - spireW, iy + 4);
+          v.lineTo(ix, iy - spireH);
+          v.lineTo(ix + spireW, iy + 4);
+          v.closePath();
+          v.fillPath();
+          // Crisp white crystal ridge highlight
+          v.lineStyle(2.5, 0xffffff, a);
+          v.beginPath();
+          v.moveTo(ix - spireW * 0.6, iy + 2);
+          v.lineTo(ix, iy - spireH);
+          v.lineTo(ix + spireW * 0.4, iy + 2);
+          v.strokePath();
+        }
+      } else if (s.vfx === 'thunder_barrier') {
+        // Mage J 雷霆魔盾 (Redesigned!): Translucent Starlight Aegis Sphere + Ground Thunder Mandala + 3 Sky-Striking Judgement Bolts!
+        const gy = s.y + 44;
+        const r = 74 + Math.sin(Math.min(1, t) * Math.PI * 0.65) * 32;
+        const cy = s.y - 6;
+
+        // 1) Rotating sapphire-gold thunder rune ring on the ground
+        v.fillStyle(0x1d4ed8, a * 0.22);
+        v.fillEllipse(s.x, gy, r * 2.5, r * 0.85);
+        v.lineStyle(4, 0x38bdf8, a * 0.92);
+        v.strokeEllipse(s.x, gy, r * 2.45, r * 0.84);
+        v.lineStyle(2, 0xfef08a, a * 0.85);
+        v.strokeEllipse(s.x, gy, r * 1.75, r * 0.6);
+
+        // 2) Luminous crystalline mana dome (soft inner gradient + crisp rim + glass specular crescent!)
+        v.fillStyle(0x38bdf8, a * 0.14);
+        v.fillCircle(s.x, cy, r);
+        v.fillStyle(0xc084fc, a * 0.12);
+        v.fillCircle(s.x, cy, r * 0.78);
+        v.lineStyle(5, 0x38bdf8, a * 0.45);
+        v.strokeCircle(s.x, cy, r + 3);
+        v.lineStyle(2.5, 0xe0f2fe, a * 0.96);
+        v.strokeCircle(s.x, cy, r);
+        // Glassy specular arc highlight on top-left of sphere
+        v.lineStyle(4, 0xffffff, a * 0.85);
+        v.beginPath();
+        v.arc(s.x, cy, r * 0.84, -2.55, -1.65, false);
+        v.strokePath();
+        // Diagonal orbiting starlight energy rings around the dome
+        v.lineStyle(2.5, 0xfde047, a * 0.85);
+        v.strokeEllipse(s.x, cy, r * 2.15, r * 0.56);
+        v.lineStyle(2, 0x67e8f9, a * 0.78);
+        v.strokeEllipse(s.x, cy, r * 0.62, r * 2.05);
+
+        // 3) 3 sleek vertical sky-to-ground judgement lightning strikes around the Mage!
+        const offsets = [-86, 0, 86];
+        for (let b = 0; b < 3; b++) {
+          const bx = s.x + offsets[b] * (0.7 + t * 0.5);
+          const by = gy + (b === 1 ? -8 : 10);
+          const boltAlpha = a * (b === 1 ? 1.0 : 0.82);
+          // Soft luminous vertical lightning sheath
+          v.fillStyle(0x38bdf8, boltAlpha * 0.22);
+          v.fillRect(bx - 12, by - 360, 24, 360);
+          // Crisp delicate jagged sky-bolt path
+          v.lineStyle(4, 0x67e8f9, boltAlpha * 0.85);
+          v.beginPath();
+          v.moveTo(bx + Math.sin(b * 4 + this.animClock * 20) * 14, by - 350);
+          for (let seg = 1; seg <= 6; seg++) {
+            const frac = seg / 6;
+            const jitterX = seg === 6 ? 0 : Math.sin(seg * 3.7 + b * 2.1 + this.animClock * 32) * 18;
+            v.lineTo(bx + jitterX, by - 350 * (1 - frac));
+          }
+          v.strokePath();
+          v.lineStyle(1.8, 0xffffff, boltAlpha);
+          v.beginPath();
+          v.moveTo(bx + Math.sin(b * 4 + this.animClock * 20) * 14, by - 350);
+          for (let seg = 1; seg <= 6; seg++) {
+            const frac = seg / 6;
+            const jitterX = seg === 6 ? 0 : Math.sin(seg * 3.7 + b * 2.1 + this.animClock * 32) * 18;
+            v.lineTo(bx + jitterX, by - 350 * (1 - frac));
+          }
+          v.strokePath();
+          // Ground impact electric ring
+          v.lineStyle(2.5, 0xfef08a, boltAlpha * 0.9);
+          v.strokeEllipse(bx, by, 44 * (0.6 + t * 0.7), 16 * (0.6 + t * 0.7));
+        }
+      } else if (s.vfx === 'solar_cannon_beam') {
+        // Mage K 烈焰星射线: Giant Vertical Magic Summoning Array + 880px Full-Screen Solar Laser Cannon + Dual Energy Helices!
+        const originX = s.x + dir * 52;
+        const originY = s.y - 6;
+        const beamLen = 880 * Math.min(1, t * 6.5);
+        const endX = originX + dir * beamLen;
+        const thickness = (1 - Math.pow(t, 2.2)) * 1.15;
+        const pulse = 1 + Math.sin(this.animClock * 45) * 0.12;
+
+        // 1) Rotating golden-magenta vertical summoning array at cannon muzzle
+        const mR = 54 * (0.85 + Math.sin(t * Math.PI) * 0.35);
+        v.fillStyle(0xf97316, a * 0.35);
+        v.fillEllipse(originX, originY, mR * 0.7, mR * 2.4);
+        v.lineStyle(5, 0xfde047, a);
+        v.strokeEllipse(originX, originY, mR * 0.65, mR * 2.25);
+        v.lineStyle(3, 0xe879f9, a * 0.95);
+        v.strokeEllipse(originX + dir * 22, originY, mR * 0.45, mR * 1.65);
+        v.lineStyle(2.5, 0xffffff, a);
+        v.strokeEllipse(originX + dir * 48, originY, mR * 0.35, mR * 1.25);
+
+        // 2) Multi-layer colossal full-screen horizontal laser beam
+        const bxMin = Math.min(originX, endX);
+        const bW = Math.abs(endX - originX);
+        const hOuter = 96 * thickness * pulse;
+        const hMid = 56 * thickness * pulse;
+        const hCore = 22 * thickness;
+        v.fillStyle(0xe11d48, a * 0.32);
+        v.fillRect(bxMin, originY - hOuter * 0.5, bW, hOuter);
+        v.fillStyle(0xf97316, a * 0.58);
+        v.fillRect(bxMin, originY - hMid * 0.5, bW, hMid);
+        v.fillStyle(0xfde047, a * 0.9);
+        v.fillRect(bxMin, originY - hMid * 0.3, bW, hMid * 0.6);
+        v.fillStyle(0xffffff, a);
+        v.fillRect(bxMin, originY - hCore * 0.5, bW, hCore);
+
+        // 3) Dual sinusoidal swirling starlight energy helices coiling down the laser!
+        for (const phase of [0, Math.PI]) {
+          v.lineStyle(5.5, phase === 0 ? 0xfef08a : 0xe879f9, a * 0.95);
+          v.beginPath();
+          for (let step = 0; step <= 20; step++) {
+            const frac = step / 20;
+            const hx = originX + dir * beamLen * frac;
+            const hy = originY + Math.sin(frac * Math.PI * 5 - this.animClock * 26 + phase) * (hMid * 0.62);
+            if (step === 0) v.moveTo(hx, hy);
+            else v.lineTo(hx, hy);
+          }
+          v.strokePath();
+        }
+
+        // 4) Blinding starburst muzzle flare + periodic compression rings along the barrel
+        v.fillStyle(0xffffff, a);
+        v.fillCircle(originX, originY, 30 * thickness);
+        for (let k = 1; k <= 4; k++) {
+          const rx = originX + dir * (k * 195);
+          if (Math.abs(rx - originX) < beamLen) {
+            v.lineStyle(3.5, k % 2 === 0 ? 0xe879f9 : 0xfde047, a * 0.85);
+            v.strokeEllipse(rx, originY, 22, hOuter * 0.95);
+          }
+        }
+      } else if (s.vfx === 'meteor_starfall') {
+        // Mage L 觉醒·陨星天降: Twilight Darkened Sky + Colossal Celestial Hexagram + 10 Blazing Apocalypse Meteors!
+        const cx = s.x + dir * 130;
+        const gy = s.y + 56;
+        const skyAlpha = Math.sin(Math.min(1, t) * Math.PI) * 0.44;
+        // 1) Dramatic twilight indigo-violet sky darkening across the arena so fire & starlight POP!
+        v.fillStyle(0x16072b, skyAlpha);
+        v.fillRect(0, 0, WORLD_W, WORLD_H);
+
+        // 2) Colossal rotating double-ring celestial hexagram summoning circle on the ground!
+        const cr = 270 + t * 50;
+        v.fillStyle(0x4c1d95, a * 0.36);
+        v.fillEllipse(cx, gy, cr * 2.1, cr * 0.78);
+        v.lineStyle(6, 0xe879f9, a * 0.95);
+        v.strokeEllipse(cx, gy, cr * 2.05, cr * 0.76);
+        v.lineStyle(4, 0xfde047, a);
+        v.strokeEllipse(cx, gy, cr * 1.68, cr * 0.62);
+        v.lineStyle(2.5, 0x38bdf8, a * 0.9);
+        v.strokeEllipse(cx, gy, cr * 1.12, cr * 0.42);
+        // Rotating hexagram star inscribed in the celestial circle
+        const starRot = this.animClock * 1.8;
+        v.lineStyle(3.5, 0xfef08a, a * 0.88);
+        for (let tri = 0; tri < 2; tri++) {
+          v.beginPath();
+          for (let i = 0; i <= 3; i++) {
+            const ang = starRot + tri * (Math.PI / 3) + (i * Math.PI * 2) / 3;
+            const sx2 = cx + Math.cos(ang) * cr * 0.94;
+            const sy2 = gy + Math.sin(ang) * cr * 0.35;
+            if (i === 0) v.moveTo(sx2, sy2);
+            else v.lineTo(sx2, sy2);
+          }
+          v.strokePath();
+        }
+
+        // 3) 10 colossal blazing meteors streaking diagonally down in waves with fire trails & crater explosions!
+        for (let i = 0; i < 10; i++) {
+          const delay = i * 0.055;
+          const localT = (t - delay) / 0.48;
+          if (localT < 0) continue;
+          const tx = cx + ((i % 5) - 2) * 112 + (i >= 5 ? 48 : -24);
+          const ty = gy + (i % 3 === 0 ? -38 : i % 3 === 1 ? 8 : 42);
+          const isBig = i === 4 || i === 9;
+
+          if (localT < 1) {
+            // Descending meteor with multi-layered crimson/orange/violet flame tail!
+            const ease = localT * localT;
+            const mx = tx - dir * 240 * (1 - ease);
+            const my = ty - 460 * (1 - ease);
+            const tailDx = -dir * (isBig ? 120 : 84);
+            const tailDy = -(isBig ? 230 : 165);
+            v.lineStyle(isBig ? 34 : 22, 0xe11d48, a * 0.42);
+            v.beginPath();
+            v.moveTo(mx + tailDx, my + tailDy);
+            v.lineTo(mx, my);
+            v.strokePath();
+            v.lineStyle(isBig ? 20 : 13, 0xf97316, a * 0.85);
+            v.beginPath();
+            v.moveTo(mx + tailDx * 0.78, my + tailDy * 0.78);
+            v.lineTo(mx, my);
+            v.strokePath();
+            v.lineStyle(isBig ? 9 : 6, 0xfef08a, a);
+            v.beginPath();
+            v.moveTo(mx + tailDx * 0.45, my + tailDy * 0.45);
+            v.lineTo(mx, my);
+            v.strokePath();
+            // Blazing molten meteor sphere + violet starlight corona
+            v.fillStyle(0xe879f9, a * 0.45);
+            v.fillCircle(mx, my, isBig ? 42 : 28);
+            v.fillStyle(0xf97316, a * 0.92);
+            v.fillCircle(mx, my, isBig ? 28 : 19);
+            v.fillStyle(0xffffff, a);
+            v.fillCircle(mx, my, isBig ? 15 : 10);
+          } else {
+            // Impact explosion shockwave + sky-high fiery starlight eruption plume!
+            const imp = Math.min(1, (localT - 1) / 0.85);
+            const ia = (1 - imp) * a;
+            if (ia > 0.02) {
+              const exR = (isBig ? 160 : 112) * (0.45 + imp * 0.95);
+              // Fiery crater burst
+              v.fillStyle(0xf97316, ia * 0.42);
+              v.fillEllipse(tx, ty, exR * 2, exR * 0.72);
+              v.lineStyle(isBig ? 9 : 6, 0xfde047, ia);
+              v.strokeEllipse(tx, ty, exR * 2, exR * 0.72);
+              v.lineStyle(4, 0xe879f9, ia * 0.95);
+              v.strokeEllipse(tx, ty, exR * 1.45, exR * 0.52);
+              // Skyward flame & starlight eruption column
+              const colW = (isBig ? 56 : 36) * (1 - imp * 0.5);
+              const colH = (isBig ? 340 : 235) * (0.5 + imp * 0.5);
+              v.fillStyle(0xf97316, ia * 0.36);
+              v.fillRect(tx - colW, ty - colH, colW * 2, colH);
+              v.fillStyle(0xfef08a, ia * 0.65);
+              v.fillRect(tx - colW * 0.45, ty - colH * 0.9, colW * 0.9, colH * 0.9);
+              v.fillStyle(0xffffff, ia * 0.9);
+              v.fillRect(tx - colW * 0.18, ty - colH * 0.8, colW * 0.36, colH * 0.8);
+            }
+          }
+        }
+      } else if (s.vfx === 'starfall_bolt') {
+        // 8pc Starlight Set Bonus Proc: sky-piercing sapphire-gold starlight blade!
+        v.fillStyle(0x38bdf8, a * 0.42);
+        v.fillRect(s.x - 18, s.y - 280, 36, 310);
+        v.fillStyle(0xffffff, a * 0.95);
+        v.fillRect(s.x - 6, s.y - 280, 12, 306);
+        v.lineStyle(4, 0xfde047, a);
+        v.strokeEllipse(s.x, s.y + 28, 96 * (0.6 + t * 0.7), 34 * (0.6 + t * 0.7));
+      } else if (s.vfx === 'shield_dome') {
+        // Knight J 圣盾霸体: Sacred Golden-Sapphire Paladin Aegis + Glowing Cross Sigil + Expanding Shock Ring!
+        const r = 68 + t * 76;
+        const gy = s.y + 42;
+        v.fillStyle(0x38bdf8, a * 0.15);
+        v.fillCircle(s.x, s.y - 4, r);
+        v.lineStyle(5, 0xfde047, a * 0.92);
+        v.strokeCircle(s.x, s.y - 4, r);
+        v.lineStyle(2.5, 0xe0f2fe, a);
+        v.strokeCircle(s.x, s.y - 4, r * 0.84);
+        // Specular crescent & sacred paladin cross emblem inside shield
+        v.lineStyle(4, 0xffffff, a * 0.85);
+        v.beginPath();
+        v.arc(s.x, s.y - 4, r * 0.76, -2.5, -1.5, false);
+        v.strokePath();
+        const cr = 34 * (1 - t * 0.25);
+        v.lineStyle(4, 0xfef08a, a * 0.9);
+        v.beginPath();
+        v.moveTo(s.x, s.y - 4 - cr);
+        v.lineTo(s.x, s.y - 4 + cr);
+        v.moveTo(s.x - cr * 0.72, s.y - 10);
+        v.lineTo(s.x + cr * 0.72, s.y - 10);
+        v.strokePath();
+        // Sacred floor halo
+        v.lineStyle(3.5, 0xfbbf24, a * 0.85);
+        v.strokeEllipse(s.x, gy, r * 2.1, r * 0.72);
+      } else if (s.vfx === 'boss_nova_burst') {
+        // Malakor Dark-Moon Nova explosion: crimson-violet twin shockwaves + 6 lightning pillars!
+        const r = 110 + t * 240;
+        v.fillStyle(0x7e22ce, a * 0.28);
+        v.fillEllipse(s.x, s.y + 48, r * 2, r * 0.85);
+        v.lineStyle(9, 0xd946ef, a);
+        v.strokeEllipse(s.x, s.y + 48, r * 2, r * 0.85);
+        v.lineStyle(5, 0xf43f5e, a);
+        v.strokeEllipse(s.x, s.y + 48, r * 1.55, r * 0.65);
+        for (let i = 0; i < 6; i++) {
+          const ang = (Math.PI * 2 * i) / 6 + t * 1.4;
+          const px2 = s.x + Math.cos(ang) * (r * 0.72);
+          const py2 = s.y + 48 + Math.sin(ang) * (r * 0.3);
+          v.fillStyle(0xe879f9, a * 0.45);
+          v.fillRect(px2 - 9, py2 - 220, 18, 224);
+          v.fillStyle(0xffffff, a * 0.85);
+          v.fillRect(px2 - 3, py2 - 220, 6, 220);
+        }
+      } else if (s.vfx === 'boss_cleave_arc') {
+        // Malakor colossal dark-moon crescent cleave!
+        v.lineStyle(16, 0xa855f7, a * 0.9);
+        v.beginPath();
+        v.arc(s.x + dir * 24, s.y, 136, dir > 0 ? -1.35 : Math.PI - 1.35, dir > 0 ? 1.25 : Math.PI + 1.25, false);
+        v.strokePath();
+        v.lineStyle(6, 0xf43f5e, a);
+        v.beginPath();
+        v.arc(s.x + dir * 28, s.y, 126, dir > 0 ? -1.15 : Math.PI - 1.15, dir > 0 ? 1.05 : Math.PI + 1.05, false);
+        v.strokePath();
+        v.lineStyle(3, 0xffffff, a);
+        v.beginPath();
+        v.arc(s.x + dir * 32, s.y, 118, dir > 0 ? -0.9 : Math.PI - 0.9, dir > 0 ? 0.9 : Math.PI + 0.9, false);
+        v.strokePath();
+      } else if (s.vfx === 'draw_flash') {
+        v.fillStyle(0xfef08a, a * 0.35);
+        v.fillEllipse(s.x + dir * 88, s.y, 280 * (0.7 + t * 0.4), 52);
+        v.lineStyle(10, 0xfbbf24, a);
+        v.beginPath();
+        v.moveTo(s.x - dir * 26, s.y);
+        v.lineTo(s.x + dir * 240, s.y - 6);
+        v.strokePath();
+        v.lineStyle(3, 0xffffff, a);
+        v.beginPath();
+        v.moveTo(s.x - dir * 16, s.y);
+        v.lineTo(s.x + dir * 235, s.y - 6);
+        v.strokePath();
+      } else if (s.vfx === 'upper_arc') {
+        v.lineStyle(9, 0x67e8f9, a);
+        v.beginPath();
+        v.arc(s.x + dir * 32, s.y + 12, 64, dir > 0 ? -1.4 : Math.PI - 0.1, dir > 0 ? 0.5 : Math.PI + 1.4, false);
+        v.strokePath();
+      } else {
+        const col = s.vfx === 'slash_heavy' ? 0xfbbf24 : s.vfx === 'dash_streak' ? 0x22d3ee : 0xf43f5e;
+        v.lineStyle(s.vfx === 'slash_heavy' ? 10 : 7, col, a);
+        v.beginPath();
+        v.arc(s.x + dir * 24, s.y + 4, s.vfx === 'slash_heavy' ? 78 : 62, dir > 0 ? -1.1 : Math.PI - 1.1, dir > 0 ? 1.05 : Math.PI + 1.05, false);
+        v.strokePath();
+        v.lineStyle(3, 0xffffff, a);
+        v.beginPath();
+        v.arc(s.x + dir * 28, s.y + 4, s.vfx === 'slash_heavy' ? 72 : 56, dir > 0 ? -0.9 : Math.PI - 0.9, dir > 0 ? 0.9 : Math.PI + 0.9, false);
+        v.strokePath();
+      }
+      nextSlashes.push(s);
+    }
+    this.slashes = nextSlashes;
+
+    // Crisp 4-point Hit-Impact Cross Flares + Shock Rings
+    const nextFlares: HitFlare[] = [];
+    for (const fl of this.hitFlares) {
+      fl.life += dt;
+      if (fl.life >= fl.maxLife) continue;
+      const t = fl.life / fl.maxLife;
+      const a = 1 - t;
+      const r = fl.radius * (0.45 + t * 0.85);
+      v.lineStyle(3.5, fl.color, a * 0.95);
+      v.strokeCircle(fl.x, fl.y, r * 0.65);
+      v.lineStyle(5 * a + 1.5, 0xffffff, a);
+      v.beginPath();
+      v.moveTo(fl.x - r, fl.y);
+      v.lineTo(fl.x + r, fl.y);
+      v.moveTo(fl.x, fl.y - r * 0.72);
+      v.lineTo(fl.x, fl.y + r * 0.72);
+      v.strokePath();
+      nextFlares.push(fl);
+    }
+    this.hitFlares = nextFlares;
+
+    const nextSparks: Spark[] = [];
+    for (const sp of this.sparks) {
+      sp.life += dt;
+      if (sp.life >= sp.maxLife) continue;
+      sp.vy += 460 * dt;
+      sp.x += sp.vx * dt;
+      sp.y += sp.vy * dt;
+      v.fillStyle(sp.color, 1 - sp.life / sp.maxLife);
+      v.fillCircle(sp.x, sp.y, sp.size);
+      nextSparks.push(sp);
+    }
+    this.sparks = nextSparks;
+
+    const nextTexts: FloatingText[] = [];
+    for (const ft of this.floatTexts) {
+      ft.life += dt;
+      if (ft.life >= ft.maxLife) {
+        ft.obj.destroy();
+        continue;
+      }
+      ft.obj.y += ft.vy * dt;
+      ft.vy *= Math.pow(0.18, dt);
+      ft.obj.setAlpha(1 - Math.pow(ft.life / ft.maxLife, 2));
+      nextTexts.push(ft);
+    }
+    this.floatTexts = nextTexts;
+  }
+
+  private renderAmbientPetals(dt: number): void {
+    const g = this.petalLayer;
+    g.clear();
+    const isFiery = this.mode === 'dungeon' && (this.dungeonKind === 'trials' || this.dungeonKind === 'volcano');
+    const isCrypt = this.mode === 'dungeon' && this.dungeonKind === 'crypt';
+    for (const pt of this.petals) {
+      pt.x += (pt.vx + Math.sin(this.animClock * 2 + pt.phase) * 12) * dt;
+      pt.y += (isFiery || isCrypt ? -pt.vy * 0.7 : pt.vy) * dt;
+      if (pt.x < -10) pt.x = WORLD_W + 10;
+      if (pt.y > WORLD_H + 10) pt.y = -10;
+      if (pt.y < -10) pt.y = WORLD_H + 10;
+      const col = isFiery ? 0xf97316 : isCrypt ? 0x67e8f9 : pt.color;
+      g.fillStyle(col, isFiery || isCrypt ? 0.62 : 0.65);
+      g.fillEllipse(pt.x, pt.y, pt.size * 1.5, pt.size);
+    }
+  }
+
+  private spawnFloatText(x: number, y: number, text: string, color: string, large: boolean): void {
+    const obj = this.add
+      .text(Math.round(x), Math.round(y), text, {
+        fontFamily: '"PingFang SC", "Microsoft YaHei", sans-serif',
+        fontSize: large ? '22px' : '17px',
+        fontStyle: 'bold',
+        color,
+        stroke: '#12080d',
+        strokeThickness: 5,
+      })
+      .setOrigin(0.5)
+      .setDepth(960);
+    this.floatTexts.push({ obj, vy: large ? -76 : -54, life: 0, maxLife: large ? 0.9 : 0.62 });
+  }
+
+  private spawnSparks(x: number, y: number, color: number, count: number): void {
+    for (let i = 0; i < count; i++) {
+      const ang = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.5;
+      const spd = 90 + Math.random() * 210;
+      this.sparks.push({
+        x,
+        y,
+        vx: Math.cos(ang) * spd,
+        vy: Math.sin(ang) * spd - 50,
+        color,
+        size: 2.5 + Math.random() * 3.5,
+        life: 0,
+        maxLife: 0.24 + Math.random() * 0.24,
+      });
+    }
+  }
+
+  private pushHud(): void {
+    const ch = CHAPTERS[Math.min(this.chapter, CHAPTERS.length - 1)];
+    const p = this.run.player;
+    const stats = computeHeroStats(this.inventory, this.weaponPlus, this.alloc);
+    const expNeed = expForNextLevel(this.heroLevel);
+    const expPct = Math.min(99, Math.floor((this.heroExp / Math.max(1, expNeed)) * 100));
+    const dMeta = DIFFICULTY_META[this.difficulty];
+    const boss =
+      this.mode === 'dungeon'
+        ? this.run.enemies.find((e) => e.kind === 'boss' && e.state !== 'dead') ?? null
+        : null;
+
+    const minimapDots: MinimapDot[] = [];
+    if (this.mode === 'town') {
+      for (const a of TOWN_ACTORS) {
+        minimapDots.push({ nx: a.x / WORLD_W, ny: a.y / WORLD_H, color: a.dotColor, radius: 4 });
+      }
+      minimapDots.push({ nx: this.townX / WORLD_W, ny: this.townY / WORLD_H, color: '#ffffff', radius: 5 });
+    } else if (this.mode === 'dungeon') {
+      for (const e of this.run.enemies) {
+        if (e.state === 'dead') continue;
+        minimapDots.push({
+          nx: e.x / STAGE.corridor.roomWidth,
+          ny: simYToScreen(e.y) / WORLD_H,
+          color: e.kind === 'boss' ? '#f43f5e' : '#fb923c',
+          radius: e.kind === 'boss' ? 5.5 : 3.5,
+        });
+      }
+      minimapDots.push({
+        nx: p.x / STAGE.corridor.roomWidth,
+        ny: simYToScreen(p.y) / WORLD_H,
+        color: '#ffffff',
+        radius: 4.5,
+      });
+    }
+
+    hudOverlay.render({
+      screen: this.mode,
+      heroClass: this.heroClass,
+      locationZh:
+        this.mode === 'town'
+          ? '安息镇'
+          : this.dungeonKind === 'trials'
+            ? `暗月试炼殿·${dMeta.labelZh}`
+            : this.dungeonKind === 'crypt'
+              ? `紫藤古墓·${dMeta.labelZh}`
+              : this.dungeonKind === 'volcano'
+                ? `炽焰矿坑·${dMeta.labelZh}`
+                : `晨风原野·${dMeta.labelZh}`,
+      chapterTitle: ch.title,
+      chapterObj: ch.objective,
+      chapterHint: ch.hint,
+      level: this.heroLevel,
+      hp: Math.ceil(p.hp),
+      maxHp: p.maxHp,
+      mp: Math.floor(p.mp),
+      maxMp: p.maxMp,
+      hpPotions: this.hpPotions,
+      mpPotions: this.mpPotions,
+      gold: this.townGold,
+      weaponPlus: this.weaponPlus,
+      combatPower: stats.combatPower,
+      bagCount: this.inventory.backpack.length,
+      statPoints: this.statPoints,
+      claimableBounties: countClaimableBounties(this.bounties),
+      expPct,
+      hasSave: this.hasSave,
+      saveSummary: `Lv.${this.heroLevel} · 战力 ${stats.combatPower}`,
+      hitCount: p.hitCount,
+      maxCombo: p.maxCombo,
+      score: p.score,
+      kills: this.run.kills,
+      elapsedSec: Math.floor(this.run.elapsedSec),
+      grade: computeGrade(this.run),
+      cooldowns: {
+        s1: p.cooldowns.dash_slash,
+        s2: p.cooldowns.wave_sword,
+        s3: p.cooldowns.draw_sword,
+        s4: p.cooldowns.dark_tempest,
+      },
+      shakeOn: this.feel.options.shakeStrength > 0,
+      muted: arcadeSound.muted,
+      minimapDots,
+      boss: boss
+        ? {
+            nameZh: `${boss.nameZh}  [战力 ${computeEnemyCombatPower(
+              boss.maxHp,
+              Math.round(
+                (boss.type === 'boss_golem' ? 198 : boss.type === 'boss_wraith' ? 168 : 150) *
+                  this.run.difficultyAtkMult *
+                  (boss.enraged ? 1.25 : 1),
+              ),
+              boss.maxArmor,
+            )}]${boss.enraged ? ' 🔥狂暴' : ''}`,
+            hp: Math.ceil(boss.hp),
+            maxHp: boss.maxHp,
+            hpBars: boss.hpBars,
+            armor: Math.ceil(boss.armor),
+            maxArmor: boss.maxArmor,
+            enraged: boss.enraged,
+          }
+        : null,
+    });
+  }
+}

@@ -1,0 +1,411 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  claimBountyReward,
+  countClaimableBounties,
+  createInitialBountyState,
+  recordBountyKill,
+} from '../src/core/bounty.ts';
+import { GameFeelController } from '../src/core/feel.ts';
+import {
+  canEquipForClass,
+  computeHeroStats,
+  createStarterInventory,
+  DIFFICULTY_META,
+  enhanceEquipment,
+  equipFromBackpack,
+  generateDungeonLoot,
+  grantExperience,
+  moveBackpackToStash,
+  moveStashToBackpack,
+  rollMonsterLootDrop,
+  sellBackpackItems,
+  syncActiveClassEquipment,
+  unequipSlot,
+  type EquipSlot,
+} from '../src/core/rpg.ts';
+import {
+  loadSaveDefensive,
+  SAVE_PRIMARY_KEY,
+  SAVE_VERSION,
+  validateAndMigrateSave,
+  writeSaveAtomic,
+  type SaveSnapshotV1,
+  type StorageAdapter,
+} from '../src/core/save.ts';
+import { createRunState, enterRoom, stepSimulation } from '../src/core/simulation.ts';
+import type { InputSnapshot } from '../src/core/types.ts';
+
+function idleInput(): InputSnapshot {
+  return {
+    left: false,
+    right: false,
+    up: false,
+    down: false,
+    jumpPressed: false,
+    attackPressed: false,
+    upperPressed: false,
+    qPressed: false,
+    wPressed: false,
+    ePressed: false,
+    rPressed: false,
+  };
+}
+
+test('GameFeelController overlapping hit-stops restore cleanly and trauma decays to 0 during freeze', () => {
+  const feel = new GameFeelController();
+  feel.trigger('medium'); // 48ms stop + 0.36 trauma
+  assert.equal(feel.timeScale, 0);
+
+  // Advance 30ms, then fire a larger hit-stop (105ms)
+  let simDt = feel.step(0.03);
+  assert.equal(simDt, 0);
+  feel.trigger('large');
+  assert.equal(feel.timeScale, 0);
+
+  // Step 120ms real time -> hit-stop must end and return to 1.0
+  for (let i = 0; i < 6; i++) {
+    simDt = feel.step(0.025);
+  }
+  assert.equal(feel.timeScale, 1);
+  assert.ok(simDt > 0);
+
+  // Step 1.0s real time -> trauma must reach 0 and camera shake offset must snap to (0, 0)
+  for (let i = 0; i < 40; i++) {
+    feel.step(0.025);
+  }
+  assert.equal(feel.currentTrauma, 0);
+  assert.equal(feel.offsetX, 0);
+  assert.equal(feel.offsetY, 0);
+});
+
+test('2.5D Y-plane depth gating blocks hits on distant lane and connects on same lane', () => {
+  const run = createRunState(true);
+  // Keep only 1 goblin positioned at same X, far Y
+  run.enemies = [run.enemies[0]];
+  run.enemies[0].x = run.player.x + 30;
+  run.enemies[0].y = run.player.y + 60; // outside rangeY (24)
+  const startHp = run.enemies[0].hp;
+
+  stepSimulation(run, { ...idleInput(), attackPressed: true }, 0.016, () => 0.5);
+  for (let i = 0; i < 12; i++) {
+    stepSimulation(run, idleInput(), 0.016, () => 0.5);
+  }
+  assert.equal(run.enemies[0].hp, startHp, 'Enemy on distant Y lane must not be hit');
+
+  // Now move enemy to same Y lane and execute Moon Uppercut (launcher!)
+  run.enemies[0].x = run.player.x + 30;
+  run.enemies[0].y = run.player.y + 4;
+  stepSimulation(run, { ...idleInput(), upperPressed: true }, 0.016, () => 0.5);
+  for (let i = 0; i < 12; i++) {
+    stepSimulation(run, idleInput(), 0.016, () => 0.5);
+  }
+  assert.ok(run.enemies[0].hp < startHp, 'Enemy on same Y lane must take damage');
+  assert.ok(run.enemies[0].z > 10, 'Uppercut must launch enemy into the air (Z > 0)');
+});
+
+test('Clearing all waves opens portal and walking into portal advances to Room 2', () => {
+  const run = createRunState(true);
+  assert.equal(run.roomIndex, 0);
+  // Clear wave 1 & wave 2
+  run.enemies = [];
+  stepSimulation(run, idleInput(), 0.016);
+  assert.equal(run.waveIndex, 1, 'Wave 2 should spawn after Wave 1 cleared');
+  assert.ok(run.enemies.length > 0);
+
+  run.enemies = [];
+  stepSimulation(run, idleInput(), 0.016);
+  assert.equal(run.portalOpen, true, 'Portal should open after all waves in Room 1 cleared');
+
+  // Walk to portal
+  run.player.x = 975;
+  run.player.y = 266;
+  stepSimulation(run, idleInput(), 0.016);
+  assert.equal(run.roomIndex, 1, 'Entering portal must advance to Room 2');
+});
+
+
+test('RPG equipment system starts balanced, restores exact stats on unequip, and activates tier-2 aura on high-tier sets', () => {
+  const inv = createStarterInventory();
+  const starterStats = computeHeroStats(inv, 0);
+  assert.ok(starterStats.combatPower >= 250 && starterStats.combatPower <= 700, `Starter power should be balanced for Normal (~300-650), got ${starterStats.combatPower}`);
+  assert.equal(starterStats.auraTier, 0, 'Fresh starter gear should not immediately trigger endgame aura');
+
+  // Equip all compatible knight backpack starter items, then unequip them and assert exact stat restoration!
+  const beforeEquip = computeHeroStats(inv, 0, { str: 0, vit: 0, agi: 0 }, 'knight');
+  const equippedSlots: EquipSlot[] = [];
+  for (const item of [...inv.backpack]) {
+    if (canEquipForClass(item, 'knight')) {
+      assert.ok(equipFromBackpack(inv, item.uid, 'knight'));
+      equippedSlots.push(item.slot);
+    } else {
+      // Strictly block cross-class equipping!
+      assert.equal(equipFromBackpack(inv, item.uid, 'knight'), null, 'Knight must not equip Mage items');
+    }
+  }
+  const afterEquip = computeHeroStats(inv, 0, { str: 0, vit: 0, agi: 0 }, 'knight');
+  assert.ok(afterEquip.combatPower > beforeEquip.combatPower);
+  for (const slot of equippedSlots) {
+    assert.equal(unequipSlot(inv, slot, 'knight'), true);
+  }
+  const afterUnequip = computeHeroStats(inv, 0, { str: 0, vit: 0, agi: 0 }, 'knight');
+  assert.equal(afterUnequip.maxHp, beforeEquip.maxHp, 'Unequipping must restore exact maxHp');
+  assert.equal(afterUnequip.atkPower, beforeEquip.atkPower, 'Unequipping must restore exact atkPower');
+  assert.equal(afterUnequip.combatPower, beforeEquip.combatPower, 'Unequipping must restore exact combatPower');
+
+  // Verify Mage has its own separate loadout with Staff & Robe and cannot wear Knight gear!
+  const mageEq = syncActiveClassEquipment(inv, 'mage');
+  assert.equal(mageEq.weapon?.heroClass, 'mage');
+  assert.equal(mageEq.weapon?.iconKey, 'equip_mage_weapon');
+  assert.equal(mageEq.armor?.iconKey, 'equip_mage_armor');
+  const knightItemInBag = inv.backpack.find((i) => i.heroClass === 'knight')!;
+  assert.equal(equipFromBackpack(inv, knightItemInBag.uid, 'mage'), null, 'Mage must not equip Knight gear');
+  syncActiveClassEquipment(inv, 'knight');
+
+  // Equip a full 8-piece Inferno Starlight set -> must activate tier-2 radiant aura and 8pc set bonuses!
+  const slots: EquipSlot[] = ['weapon', 'helmet', 'armor', 'gloves', 'boots', 'necklace', 'ring', 'cape'];
+  for (const slot of slots) {
+    const it = generateDungeonLoot(true, 'inferno', () => 0.05);
+    it.slot = slot;
+    inv.equipped[slot] = it;
+  }
+  const gearedStats = computeHeroStats(inv, 0);
+  assert.ok(gearedStats.maxHp > 1300, `Expected maxHp > 1300 after equipping Inferno set, got ${gearedStats.maxHp}`);
+  assert.equal(gearedStats.auraTier, 2, 'Equipping Starlight set must activate tier-2 double aura');
+  assert.ok(gearedStats.combatPower >= 2200, `Expected endgame power >= 2200, got ${gearedStats.combatPower}`);
+
+  // Enhance equipped weapon by +1
+  const weapon = inv.equipped.weapon!;
+  const beforeEnh = weapon.enhance;
+  inv.materials.sunstone = 20;
+  inv.materials.soulCrystal = 20;
+  inv.materials.chaosCore = 10;
+  const res = enhanceEquipment(inv, weapon, 2000);
+  assert.equal(res.ok, true);
+  assert.equal(weapon.enhance, beforeEnh + 1);
+
+  // Stash round-trip
+  const stashUid = inv.stash[0].uid;
+  assert.equal(moveStashToBackpack(inv, stashUid), true);
+  assert.equal(moveBackpackToStash(inv, stashUid), true);
+
+  // One-click sell weak gear protects upgrades & pays out gold + sunstones!
+  const weakJunk = generateDungeonLoot(false, 'normal', () => 0.95, 'knight');
+  weakJunk.enhance = 0;
+  inv.backpack.push(weakJunk);
+  const sellRes = sellBackpackItems(inv, 'knight', 'weak');
+  assert.ok(sellRes.soldCount >= 1);
+  assert.ok(sellRes.goldEarned > 0);
+  assert.ok(sellRes.sunstoneEarned >= 1);
+});
+
+
+test('Save system atomic round-trip, backup corruption fallback, and newer-version refusal', () => {
+  const mem = new Map<string, string>();
+  const storage: StorageAdapter = {
+    getItem: (k) => mem.get(k) ?? null,
+    setItem: (k, v) => {
+      mem.set(k, v);
+    },
+    removeItem: (k) => {
+      mem.delete(k);
+    },
+  };
+
+  const snap1: SaveSnapshotV1 = {
+    version: SAVE_VERSION,
+    savedAt: 1000,
+    chapter: 2,
+    heroLevel: 21,
+    heroExp: 320,
+    statPoints: 4,
+    alloc: { str: 2, vit: 1, agi: 0 },
+    townGold: 888,
+    hpPotions: 6,
+    mpPotions: 4,
+    weaponPlus: 1,
+    wildsCleared: true,
+    bossCleared: false,
+    chestOpened: true,
+    difficulty: 'abyss',
+    inventory: createStarterInventory(),
+  };
+
+  assert.equal(writeSaveAtomic(storage, snap1), true);
+  const snap2: SaveSnapshotV1 = { ...snap1, townGold: 1500, heroLevel: 22 };
+  assert.equal(writeSaveAtomic(storage, snap2), true);
+
+  const loaded = loadSaveDefensive(storage);
+  assert.equal(loaded.restoredFromBackup, false);
+  assert.equal(loaded.snapshot?.townGold, 1500);
+  assert.equal(loaded.snapshot?.heroLevel, 22);
+
+  // Corrupt primary save -> must seamlessly restore snap1 from backup!
+  storage.setItem(SAVE_PRIMARY_KEY, '{"version": 1, "townGold": ');
+  const recovered = loadSaveDefensive(storage);
+  assert.equal(recovered.restoredFromBackup, true);
+  assert.equal(recovered.snapshot?.townGold, 888);
+
+  // Newer version save -> must be refused cleanly without half-loading!
+  storage.setItem(SAVE_PRIMARY_KEY, JSON.stringify({ ...snap2, version: SAVE_VERSION + 9 }));
+  const refused = loadSaveDefensive(storage);
+  assert.equal(refused.snapshot, null);
+  assert.ok(refused.error?.includes('高于当前游戏版本'));
+});
+
+test('EXP leveling awards +3 stat points, stat allocation scales hero power, and Inferno boss drops 3 beams', () => {
+  const lvRes = grantExperience(1, 0, 0, 600);
+  assert.ok(lvRes.leveledUp >= 2);
+  assert.equal(lvRes.statPoints, lvRes.leveledUp * 3);
+
+  const inv = createStarterInventory();
+  const base = computeHeroStats(inv, 0, { str: 0, vit: 0, agi: 0 });
+  const allocated = computeHeroStats(inv, 0, { str: 3, vit: 2, agi: 2 });
+  assert.equal(allocated.maxHp, base.maxHp + 76);
+  assert.equal(allocated.maxMp, base.maxMp + 20);
+  assert.ok(allocated.atkPower > base.atkPower);
+  assert.ok(allocated.combatPower > base.combatPower);
+
+  const infernoBossLoot = rollMonsterLootDrop('boss', 'inferno', () => 0.2);
+  assert.equal(infernoBossLoot.equips.length, 3);
+  assert.equal(infernoBossLoot.equips[0].rarity, 'starlight');
+  assert.ok(infernoBossLoot.gold >= Math.round(420 * DIFFICULTY_META.inferno.rewardMult));
+});
+
+
+test('Bounty board tracks boss kills, claims rewards cleanly, migrates v1 saves, and new boss rooms spawn correctly', () => {
+  const bState = createInitialBountyState();
+  const ready1 = recordBountyKill(bState, 'boss_wraith', true, 'abyss');
+  assert.ok(ready1.includes('净化紫藤古墓 · 亡灵圣骑'));
+  assert.ok(ready1.includes('深渊 / 炼狱领主征服者'));
+  assert.equal(countClaimableBounties(bState), 2);
+
+  const reward = claimBountyReward(bState, 'bounty_crypt_boss', () => 0.15);
+  assert.equal(reward.ok, true);
+  assert.equal(reward.gold, 680);
+  assert.ok(reward.equip && reward.equip.rarity === 'starlight');
+  assert.equal(countClaimableBounties(bState), 1);
+
+  // V1 -> V2 save migration seamlessly initializes bounties
+  const migrated = validateAndMigrateSave({
+    version: 1,
+    heroLevel: 20,
+    townGold: 500,
+    inventory: createStarterInventory(),
+  });
+  assert.equal(migrated.snapshot?.version, SAVE_VERSION);
+  assert.ok(migrated.snapshot?.bounties);
+
+  // Room 3 (Wisteria Crypt) & Room 4 (Molten Cavern) spawn their respective waves & bosses
+  const run = createRunState(true);
+  enterRoom(run, 3);
+  run.enemies = [];
+  stepSimulation(run, idleInput(), 0.016);
+  assert.ok(run.enemies.some((e) => e.type === 'boss_wraith'));
+
+  enterRoom(run, 4);
+  run.enemies = [];
+  stepSimulation(run, idleInput(), 0.016);
+  assert.ok(run.enemies.some((e) => e.type === 'boss_golem'));
+});
+
+
+test('8-piece Set Bonuses (lifesteal, CDR, frost slow, starfall proc) and Arcane Mage ranged skills work end-to-end', () => {
+  const inv = createStarterInventory();
+  const slots: EquipSlot[] = ['weapon', 'helmet', 'armor', 'gloves', 'boots', 'necklace', 'ring', 'cape'];
+  for (const slot of slots) {
+    const it = generateDungeonLoot(true, 'inferno', () => 0.05);
+    it.slot = slot;
+    inv.equipped[slot] = it;
+  }
+  const stats = computeHeroStats(inv, 0);
+  assert.equal(stats.setBonus.pieceCount, 8);
+  assert.equal(stats.setBonus.lifestealPct, 0.035);
+  assert.equal(stats.setBonus.cooldownReduction, 0.18);
+  assert.equal(stats.setBonus.frostSlowEnabled, true);
+  assert.equal(stats.setBonus.starfallProcChance, 0.35);
+
+  const run = createRunState(true);
+  run.player.heroClass = 'mage';
+  run.player.maxHp = 1800;
+  run.player.hp = 1200;
+  run.player.atkPower = 2.0;
+  run.player.critRateBonus = 0.85;
+  run.player.cooldownReduction = 0.18;
+  run.player.lifestealPct = 0.035;
+  run.player.frostSlowEnabled = true;
+  run.player.starfallProcChance = 1.0;
+
+  // Position enemy cleanly downrange on same lane
+  run.enemies = [run.enemies[0]];
+  run.enemies[0].hp = 9999;
+  run.enemies[0].maxHp = 9999;
+  run.enemies[0].x = run.player.x + 120;
+  run.enemies[0].y = run.player.y;
+
+  // Mage basic attack shoots ranged arcane_bolt and triggers 2pc lifesteal + 6pc frost slow + 8pc starfall!
+  stepSimulation(run, { ...idleInput(), attackPressed: true }, 0.016, () => 0.1);
+  let sawArcaneBolt = false;
+  let sawStarfall = false;
+  let sawLifesteal = false;
+  for (let i = 0; i < 30; i++) {
+    const evs = stepSimulation(run, idleInput(), 0.016, () => 0.1);
+    if (run.projectiles.some((pr) => pr.style === 'arcane_bolt')) sawArcaneBolt = true;
+    if (evs.some((e) => e.type === 'starfall_proc')) sawStarfall = true;
+    if (evs.some((e) => e.type === 'lifesteal')) sawLifesteal = true;
+  }
+  assert.equal(sawArcaneBolt, true, 'Mage basic attack must launch ranged arcane_bolt');
+  assert.equal(sawStarfall, true, '8pc Starlight set must proc starfall bonus strike on crit');
+  assert.equal(sawLifesteal, true, '2pc Starlight set must trigger lifesteal heal on crit');
+  assert.ok(run.enemies[0].slowTimer > 0, '6pc Starlight set must apply frost slow debuff');
+  assert.ok(run.player.hp > 1200, 'Lifesteal must increase player HP');
+
+  // Verify 4pc CDR reduces cooldown on skill cast
+  stepSimulation(run, { ...idleInput(), wPressed: true }, 0.016, () => 0.1);
+  assert.ok(run.player.cooldowns.wave_sword < 4.5, '4pc CDR must reduce skill cooldown');
+
+  // Verify v2 -> v3 save migration defaults heroClass cleanly
+  const mig = validateAndMigrateSave({
+    version: 2,
+    heroLevel: 26,
+    townGold: 999,
+    inventory: inv,
+  });
+  assert.equal(mig.snapshot?.version, SAVE_VERSION);
+  assert.equal(mig.snapshot?.heroClass, 'knight');
+});
+
+test('Projectile damage scales linearly with atkPower (no atkPower^2 bug) and Inferno boss cannot be one-shotted', () => {
+  const measureStarBeamDamage = (atkPower: number): number => {
+    const run = createRunState(true);
+    run.player.heroClass = 'mage';
+    run.player.atkPower = atkPower;
+    run.player.critRateBonus = -1; // disable crit for deterministic check
+    run.enemies = [run.enemies[0]];
+    run.enemies[0].hp = 50000;
+    run.enemies[0].maxHp = 50000;
+    run.enemies[0].x = run.player.x + 120;
+    run.enemies[0].y = run.player.y;
+
+    stepSimulation(run, { ...idleInput(), ePressed: true }, 0.016, () => 0.5);
+    for (let i = 0; i < 40; i++) {
+      stepSimulation(run, idleInput(), 0.016, () => 0.5);
+    }
+    return 50000 - run.enemies[0].hp;
+  };
+
+  const dmg1 = measureStarBeamDamage(1.0);
+  const dmg4 = measureStarBeamDamage(4.0);
+  const ratio = dmg4 / dmg1;
+  assert.ok(
+    ratio >= 3.8 && ratio <= 4.2,
+    `Projectile damage must scale linearly (~4x) with atkPower, not quadratically (~16x)! Got ratio=${ratio.toFixed(2)} (dmg1=${dmg1}, dmg4=${dmg4})`,
+  );
+
+  // Even a maxed Inferno mage (atkPower=4.0) should deal < 5% of Inferno Golem HP (22,080) per K cast!
+  const infernoGolemHp = Math.round(4600 * DIFFICULTY_META.inferno.hpMult);
+  assert.ok(
+    dmg4 < infernoGolemHp * 0.05,
+    `Inferno boss must survive sustained combat (dmg4=${dmg4}, infernoGolemHp=${infernoGolemHp})`,
+  );
+});

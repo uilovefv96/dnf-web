@@ -1,0 +1,293 @@
+export type FeedbackTier = 'small' | 'medium' | 'large';
+export type HeroClassId = 'knight' | 'mage';
+
+export type SkillId =
+  | 'atk1'
+  | 'atk2'
+  | 'atk3'
+  | 'air_slash'
+  | 'upper'
+  | 'dash_slash'
+  | 'wave_sword'
+  | 'draw_sword'
+  | 'dark_tempest';
+
+export interface SkillDef {
+  id: SkillId;
+  nameZh: string;
+  key: string;
+  mpCost: number;
+  cooldown: number;
+  duration: number;
+  activeStart: number;
+  activeEnd: number;
+  cancelStart: number;
+  damage: number;
+  critChance: number;
+  rangeX: number;
+  rangeY: number;
+  offsetX: number;
+  knockbackX: number;
+  launchVz: number;
+  hitstun: number;
+  superArmor: boolean;
+  armorBreak: number;
+  tier: FeedbackTier;
+  vfx: string;
+  moveSpeedX: number;
+  multiHitInterval?: number;
+  spawnsProjectile?: boolean;
+}
+
+export type EnemyTypeId =
+  | 'goblin'
+  | 'skeleton_archer'
+  | 'elite_knight'
+  | 'boss_malakor'
+  | 'boss_wraith'
+  | 'boss_golem';
+
+export interface EnemyDef {
+  id: EnemyTypeId;
+  nameZh: string;
+  kind: 'minion' | 'ranged' | 'elite' | 'boss';
+  maxHp: number;
+  hpBars?: number;
+  maxArmor: number;
+  speed: number;
+  damage: number;
+  attackRangeX: number;
+  attackRangeY: number;
+  attackWindup: number;
+  attackCooldown: number;
+  goldDrop: number;
+  score: number;
+  scale: number;
+}
+
+export interface RoomWaveSpawn {
+  type: EnemyTypeId;
+  x: number;
+  y: number;
+}
+
+export interface RoomDef {
+  id: string;
+  nameZh: string;
+  theme: 'ruins' | 'altar' | 'throne';
+  isBossRoom?: boolean;
+  waves: RoomWaveSpawn[][];
+}
+
+export interface StageConfig {
+  corridor: {
+    minY: number;
+    maxY: number;
+    roomWidth: number;
+  };
+  rooms: RoomDef[];
+}
+
+export type ActorState = 'idle' | 'run' | 'jump' | 'attack' | 'hurt' | 'down' | 'dead';
+
+export interface PlayerState {
+  heroClass: HeroClassId;
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  facing: 1 | -1;
+  state: ActorState;
+  hp: number;
+  maxHp: number;
+  mp: number;
+  maxMp: number;
+  gold: number;
+  score: number;
+  level: number;
+  atkPower: number;
+  critRateBonus: number;
+  cooldownReduction: number;
+  lifestealPct: number;
+  frostSlowEnabled: boolean;
+  starfallProcChance: number;
+  activeSkill: SkillId | null;
+  skillTimer: number;
+  comboStep: 0 | 1 | 2;
+  comboResetTimer: number;
+  hitTargets: Record<number, number>;
+  projectileSpawned: boolean;
+  cooldowns: Record<SkillId, number>;
+  invulnTimer: number;
+  hurtTimer: number;
+  flashTimer: number;
+  superArmor: boolean;
+  hitCount: number;
+  maxCombo: number;
+  comboTimer: number;
+  bufferedAction: SkillId | 'jump' | null;
+  bufferTimer: number;
+}
+
+export interface EnemyTelegraph {
+  kind: 'circle' | 'line';
+  x: number;
+  y: number;
+  radius: number;
+  length: number;
+  facing: 1 | -1;
+  progress: number; // 0..1
+}
+
+export interface EnemyState {
+  uid: number;
+  type: EnemyTypeId;
+  nameZh: string;
+  kind: EnemyDef['kind'];
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  facing: 1 | -1;
+  state: ActorState;
+  hp: number;
+  maxHp: number;
+  hpBars: number;
+  armor: number;
+  maxArmor: number;
+  armorRegenTimer: number;
+  scale: number;
+  aiTimer: number;
+  attackCooldown: number;
+  windupTimer: number;
+  windupDuration: number;
+  attackPattern: 'melee' | 'ranged' | 'boss_charge' | 'boss_nova';
+  hasHitCurrentSwing: boolean;
+  hurtTimer: number;
+  flashTimer: number;
+  slowTimer: number;
+  juggleHits: number;
+  downTimer: number;
+  telegraph: EnemyTelegraph | null;
+  superArmor: boolean;
+  enraged: boolean;
+}
+
+export interface ProjectileState {
+  uid: number;
+  owner: 'player' | 'enemy';
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  damage: number;
+  critChance: number;
+  knockbackX: number;
+  launchVz: number;
+  armorBreak: number;
+  radiusX: number;
+  radiusY: number;
+  life: number;
+  maxLife: number;
+  piercing: boolean;
+  hitIds: number[];
+  style: 'dark_wave' | 'shadow_arrow' | 'arcane_bolt' | 'lightning_chain' | 'star_beam';
+}
+
+export interface DropState {
+  uid: number;
+  kind: 'gold' | 'potion' | 'epic_blade';
+  x: number;
+  y: number;
+  z: number;
+  vz: number;
+  vx: number;
+  value: number;
+  labelZh: string;
+  life: number;
+}
+
+export type SimEvent =
+  | {
+      type: 'hit';
+      x: number;
+      y: number;
+      z: number;
+      damage: number;
+      crit: boolean;
+      tier: FeedbackTier;
+      vfx: string;
+      target: 'enemy' | 'player';
+      armorBroken?: boolean;
+    }
+  | {
+      type: 'skill_cast';
+      skillId: SkillId;
+      x: number;
+      y: number;
+      z: number;
+      facing: 1 | -1;
+      vfx: string;
+    }
+  | {
+      type: 'enemy_die';
+      x: number;
+      y: number;
+      isBoss: boolean;
+      enemyKind: EnemyDef['kind'];
+      enemyType: EnemyTypeId;
+      nameZh: string;
+    }
+  | {
+      type: 'pickup';
+      kind: DropState['kind'];
+      x: number;
+      y: number;
+      labelZh: string;
+    }
+  | {
+      type: 'room_clear';
+      roomIndex: number;
+      isFinal: boolean;
+    }
+  | {
+      type: 'room_enter';
+      roomIndex: number;
+      roomNameZh: string;
+      isBossRoom: boolean;
+    }
+  | {
+      type: 'starfall_proc';
+      x: number;
+      y: number;
+      damage: number;
+    }
+  | {
+      type: 'lifesteal';
+      x: number;
+      y: number;
+      amount: number;
+    }
+  | {
+      type: 'jump' | 'land';
+      x: number;
+      y: number;
+    };
+
+export interface InputSnapshot {
+  left: boolean;
+  right: boolean;
+  up: boolean;
+  down: boolean;
+  jumpPressed: boolean;
+  attackPressed: boolean;
+  upperPressed: boolean;
+  qPressed: boolean;
+  wPressed: boolean;
+  ePressed: boolean;
+  rPressed: boolean;
+}

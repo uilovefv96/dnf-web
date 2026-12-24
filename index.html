@@ -1,0 +1,302 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>安息镇物语 · 裂空圣剑 (HD 2.5D ARPG)</title>
+  </head>
+  <body>
+    <div id="game-shell">
+      <div id="stage-frame">
+        <div id="game"></div>
+
+        <div id="hud-layer">
+          <!-- Top-left Ornate Quest Panel -->
+          <div id="hud-quest" class="ornate-panel hidden">
+            <div class="quest-emblem">✦</div>
+            <div class="quest-text">
+              <div id="quest-title" class="quest-title">序章 · 安息镇的异象</div>
+              <div id="quest-obj" class="quest-obj">与炼金师·澄月交谈</div>
+              <div id="quest-hint" class="quest-hint">WASD/左键移动 · H/J/K/L 技能 · I 装备背包</div>
+            </div>
+          </div>
+
+          <!-- Top-center Boss Multi-Bar Display -->
+          <div id="hud-boss" class="hidden">
+            <div class="boss-header">
+              <span id="boss-name">暗月领主 · 马拉科尔</span>
+              <span id="boss-bars-count">×5</span>
+            </div>
+            <div class="boss-hp-track">
+              <div id="boss-hp-under" class="boss-hp-fill"></div>
+              <div id="boss-hp-top" class="boss-hp-fill"></div>
+            </div>
+            <div class="boss-armor-track">
+              <div id="boss-armor-fill" class="boss-armor-fill"></div>
+            </div>
+          </div>
+
+          <!-- Top-right Compass Minimap & Location -->
+          <div id="hud-minimap-wrap" class="hidden">
+            <div id="hud-minimap">
+              <canvas id="minimap-canvas" width="116" height="116"></canvas>
+              <div class="minimap-ring"></div>
+            </div>
+            <div id="location-plate">安息镇</div>
+            <div class="quick-toggles">
+              <div id="hud-class-tabs" class="class-tabs">
+                <button id="btn-cls-knight" class="class-tab active" data-set-class="knight">⚔圣骑</button>
+                <button id="btn-cls-mage" class="class-tab" data-set-class="mage">✦法师</button>
+              </div>
+              <button id="btn-bounty" class="mini-btn bounty-mini">悬赏<span id="bounty-mini-dot" class="bounty-dot hidden">0</span></button>
+              <button id="btn-town" class="mini-btn hidden">回安息镇</button>
+              <button id="btn-mute" class="mini-btn">音效:开</button>
+              <button id="btn-shake" class="mini-btn">震动:开</button>
+            </div>
+          </div>
+
+          <!-- Right-side DNF Combo Readout -->
+          <div id="hud-combo" class="hidden">
+            <div id="combo-num">12</div>
+            <div id="combo-rank">SSS COMBO!</div>
+          </div>
+
+          <!-- Center Stage Announcement Banner -->
+          <div id="stage-banner" class="hidden"></div>
+
+          <!-- Bottom Ornate Golden Action Bar (matching reference layout!) -->
+          <div id="hud-bottom" class="hidden">
+            <div class="portrait-medallion">
+              <img id="hero-portrait-img" src="./assets/portraits/hero_portrait.png" alt="主角头像" />
+              <div id="hero-level-badge">20 级</div>
+            </div>
+
+            <div class="vitals-col">
+              <div class="vital-bar hp-bar">
+                <div id="hp-fill" class="vital-fill"></div>
+                <span id="hp-label" class="vital-text">720 / 720</span>
+              </div>
+              <div class="vital-bar mp-bar">
+                <div id="mp-fill" class="vital-fill"></div>
+                <span id="mp-label" class="vital-text">240 / 240</span>
+              </div>
+            </div>
+
+            <div class="ornate-gem">◆</div>
+
+            <div class="skill-slots">
+              <button class="skill-slot" data-skill="1" title="H 疾风剑气">
+                <img src="./assets/icons/icon_skill_1.png" alt="疾风剑气" />
+                <span class="slot-key">H</span>
+                <span class="slot-cd" id="cd-1"></span>
+              </button>
+              <button class="skill-slot" data-skill="2" title="J 圣盾霸体">
+                <img src="./assets/icons/icon_skill_2.png" alt="圣盾霸体" />
+                <span class="slot-key">J</span>
+                <span class="slot-cd" id="cd-2"></span>
+              </button>
+              <button class="skill-slot" data-skill="3" title="K 裂空圣光斩">
+                <img src="./assets/icons/icon_skill_3.png" alt="裂空圣光斩" />
+                <span class="slot-key">K</span>
+                <span class="slot-cd" id="cd-3"></span>
+              </button>
+              <button class="skill-slot" data-skill="4" title="L 觉醒·暗月剑阵">
+                <img src="./assets/icons/icon_skill_4.png" alt="暗月剑阵" />
+                <span class="slot-key">L</span>
+                <span class="slot-cd" id="cd-4"></span>
+              </button>
+            </div>
+
+            <div class="potion-slots">
+              <button class="skill-slot potion" data-potion="hp" title="Q 生命药水 (+220 HP)">
+                <img src="./assets/icons/icon_hp_potion.png" alt="生命药水" />
+                <span class="slot-key">Q</span>
+                <span class="slot-count" id="hp-potion-count">6</span>
+              </button>
+              <button class="skill-slot potion" data-potion="mp" title="E 魔力药水 (+90 MP)">
+                <img src="./assets/icons/icon_mp_potion.png" alt="魔力药水" />
+                <span class="slot-key">E</span>
+                <span class="slot-count" id="mp-potion-count">4</span>
+              </button>
+            </div>
+
+            <div class="ornate-gem">◆</div>
+
+            <!-- C / I / B Ornate RPG Panel Buttons (matching reference right cluster!) -->
+            <div class="menu-slots">
+              <button id="btn-open-char" class="skill-slot menu-btn" title="C 角色与属性加点">
+                <img src="./assets/icons/equip_helmet.png" alt="角色" />
+                <span class="slot-key">C</span>
+                <span class="slot-count hidden" id="stat-pts-badge">0</span>
+              </button>
+              <button id="btn-open-bag" class="skill-slot menu-btn" title="I 装备与背包">
+                <img src="./assets/icons/equip_armor.png" alt="背包" />
+                <span class="slot-key">I</span>
+                <span class="slot-count" id="bag-badge-count">8</span>
+              </button>
+              <button id="btn-open-smith" class="skill-slot menu-btn" title="B 铁匠铺强化">
+                <img src="./assets/icons/equip_weapon.png" alt="铁匠铺" />
+                <span class="slot-key">B</span>
+              </button>
+            </div>
+
+            <div class="status-pills">
+              <div class="stat-pill"><span class="stat-k">战力</span><span id="stat-weapon" class="stat-v">160</span></div>
+              <div class="stat-pill"><span class="stat-k">金币</span><span id="stat-gold" class="stat-v">120 G</span></div>
+              <div class="stat-pill exp-pill">✦ 经验 <span id="stat-exp">65%</span></div>
+            </div>
+          </div>
+
+          <!-- JRPG Portrait Dialogue Box -->
+          <div id="dialogue-modal" class="hidden">
+            <div class="dlg-portrait-wrap">
+              <img id="dlg-portrait" src="./assets/portraits/alchemist_portrait.png" alt="立绘" />
+            </div>
+            <div class="dlg-content">
+              <div id="dlg-speaker" class="dlg-speaker">炼金师 · 澄月</div>
+              <div id="dlg-text" class="dlg-text"></div>
+              <div id="dlg-actions" class="dlg-actions"></div>
+            </div>
+          </div>
+
+          <!-- Ornate RPG Modals Backdrop (Inventory / Stash / Blacksmith) -->
+          <div id="rpg-modal-backdrop" class="hidden">
+            <!-- Modal 1: 装备与背包 (C / I) -->
+            <div id="modal-inventory" class="rpg-modal hidden">
+              <div class="rpg-modal-header">
+                <div class="smith-gold-top class-tabs modal-class-tabs">
+                  <button id="btn-inv-cls-knight" class="class-tab active" data-set-class="knight">⚔ 银锋圣骑</button>
+                  <button id="btn-inv-cls-mage" class="class-tab" data-set-class="mage">✦ 星穹法师</button>
+                </div>
+                <span class="rpg-modal-title">装备与背包</span>
+                <button class="rpg-close-btn" data-close-rpg>✕</button>
+              </div>
+              <div class="inv-layout">
+                <div class="inv-left-pane">
+                  <div class="inv-paperdoll">
+                    <div id="inv-left-slots" class="slot-col"></div>
+                    <div id="inv-hero-preview" class="hero-preview-stage">
+                      <div class="preview-aura-ring"></div>
+                      <img id="inv-hero-sprite" src="./assets/sprites/hero_idle.png" alt="主角立绘" />
+                      <div class="preview-power"><span id="inv-class-name">银锋圣骑</span> · 战力 <strong id="inv-power-val">160</strong></div>
+                    </div>
+                    <div id="inv-right-slots" class="slot-col"></div>
+                  </div>
+                  <div id="inv-set-bonus" class="set-bonus-strip"></div>
+                  <div class="inv-bag-bar">
+                    <span id="inv-bag-count">背包 8 / 24</span>
+                    <div class="inv-bag-actions">
+                      <button id="btn-sell-weak" class="mini-sell-btn" title="卖出比当前穿戴弱的装备与非星辉闲置装（自动保留升级装）">🪙 卖弱装</button>
+                      <button id="btn-sell-all" class="mini-sell-btn danger" title="一键售卖背包内全部装备（已穿戴与储藏箱安全不受影响）">🧹 卖全包</button>
+                      <button id="btn-equip-all" class="mini-gold-btn">✦ 一键全装</button>
+                    </div>
+                  </div>
+                  <div id="inv-bag-grid" class="rpg-grid cols-8"></div>
+                </div>
+                <div class="inv-right-pane">
+                  <div class="pane-subtitle">随身物资</div>
+                  <div id="inv-supplies-list" class="supplies-list"></div>
+                </div>
+              </div>
+              <div class="rpg-modal-footer">
+                <span>品质 <em class="c-star">✦ 星辉</em> &gt; <em class="c-leg">传说</em> &gt; <em class="c-epic">卓越</em> &gt; <em class="c-rare">精良</em> &gt; <em class="c-com">普通</em></span>
+                <span>▲ 绿色=比身上好　▼ 红色=比身上差　左键点击穿戴 / 卸下</span>
+              </div>
+            </div>
+
+            <!-- Modal 2: 储藏箱 -->
+            <div id="modal-stash" class="rpg-modal hidden">
+              <div class="rpg-modal-header">
+                <span class="rpg-modal-title">储藏箱</span>
+                <button class="rpg-close-btn" data-close-rpg>✕</button>
+              </div>
+              <div class="stash-layout">
+                <div class="stash-col left">
+                  <div id="stash-bag-title" class="pane-subtitle">背包 8 / 24</div>
+                  <div id="stash-bag-grid" class="rpg-grid cols-6"></div>
+                  <div id="stash-power-val" class="stash-hint-power">战力 160</div>
+                  <div class="stash-tips">
+                    点背包里的装备 → 存进箱子<br />
+                    点箱子里的装备 → 取回背包<br />
+                    穿戴请按 I 打开背包操作
+                  </div>
+                </div>
+                <div class="stash-col right">
+                  <div id="stash-box-title" class="pane-subtitle">储藏箱 2 / 64</div>
+                  <div id="stash-box-grid" class="rpg-grid cols-8"></div>
+                </div>
+              </div>
+              <div class="rpg-modal-footer">
+                <span>品质 <em class="c-star">✦ 星辉</em> &gt; <em class="c-leg">传说</em> &gt; <em class="c-epic">卓越</em> &gt; <em class="c-rare">精良</em> &gt; <em class="c-com">普通</em></span>
+                <span>按 Esc 关闭</span>
+              </div>
+            </div>
+
+            <!-- Modal 3: 铁匠铺 -->
+            <div id="modal-blacksmith" class="rpg-modal hidden">
+              <div class="rpg-modal-header">
+                <span id="smith-gold-val" class="smith-gold-top">金币 120 G</span>
+                <span class="rpg-modal-title">铁匠铺</span>
+                <button class="rpg-close-btn" data-close-rpg>✕</button>
+              </div>
+              <div class="smith-layout">
+                <div class="smith-left">
+                  <div class="pane-subtitle">身上装备</div>
+                  <div id="smith-equipped-row" class="rpg-grid cols-8"></div>
+                  <div id="smith-bag-title" class="pane-subtitle" style="margin-top: 12px">背包 8 / 24</div>
+                  <div id="smith-bag-grid" class="rpg-grid cols-8"></div>
+                  <div id="smith-mat-bar" class="smith-mat-bar"></div>
+                </div>
+                <div class="smith-right">
+                  <div class="smith-tabs">
+                    <button id="smith-tab-enhance" class="smith-tab active">装备强化</button>
+                    <button id="smith-tab-reroll" class="smith-tab">律石重随</button>
+                  </div>
+                  <div id="smith-detail" class="smith-detail"></div>
+                </div>
+              </div>
+              <div class="rpg-modal-footer">
+                <span>材料数量为 持有 / 需求 · 可直接强化身上穿戴的星辉装备</span>
+                <span>按 Esc 关闭</span>
+              </div>
+            </div>
+
+            <!-- Modal 4: 委托悬赏板 (V) -->
+            <div id="modal-bounty" class="rpg-modal hidden">
+              <div class="rpg-modal-header">
+                <span id="bounty-summary-top" class="smith-gold-top">可领取 0 项</span>
+                <span class="rpg-modal-title">委托悬赏板</span>
+                <button class="rpg-close-btn" data-close-rpg>✕</button>
+              </div>
+              <div id="bounty-list" class="bounty-list"></div>
+              <div class="rpg-modal-footer">
+                <span>✦ 完成紫藤古墓、炽焰矿坑与深渊讨伐可赢取大量金币、混元核与高阶星辉装备！</span>
+                <span>按 V / Esc 关闭</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Title / Victory / Defeat Screen Overlay -->
+          <div id="full-overlay">
+            <div class="overlay-card">
+              <div class="overlay-badge">HD 2.5D 奇幻动作 RPG</div>
+              <h1 id="overlay-title">安息镇物语 · 裂空圣剑</h1>
+              <p id="overlay-desc">
+                阳光与紫藤笼罩的边境石城「安息镇」正面临暗月裂隙的侵蚀。<br />
+                漫步超大可卷动全景石城，按 <strong>I</strong> 打开背包穿戴 <strong>+12 星辉神装</strong> 激活圣盾双光环，踏入晨风原野与试炼回廊讨伐暗月领主！<br /><br />
+                <strong>主城：</strong>WASD / 鼠标点击移动（Shift 疾跑）· 悬停 NPC 亮光圈 · C/I 装备背包 · B 铁匠铺<br />
+                <strong>战斗：</strong>WASD 纵深走位 · U/左键三段连斩 · I 上挑浮空 · Space 跳跃 · H/J/K/L 技能 · Q/E 药水
+              </p>
+              <div class="overlay-actions">
+                <button id="overlay-cta" class="gold-cta">踏入安息镇</button>
+                <button id="overlay-reset" class="ghost-cta hidden">重新开始（清除存档）</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div id="item-tooltip" class="hidden"></div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

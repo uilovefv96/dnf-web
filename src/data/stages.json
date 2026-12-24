@@ -1,0 +1,91 @@
+{
+  "corridor": {
+    "minY": 205,
+    "maxY": 324,
+    "roomWidth": 1020
+  },
+  "rooms": [
+    {
+      "id": "room_1",
+      "nameZh": "第一区域 · 幽暗遗迹入口",
+      "theme": "ruins",
+      "waves": [
+        [
+          { "type": "goblin", "x": 520, "y": 245 },
+          { "type": "goblin", "x": 610, "y": 295 },
+          { "type": "goblin", "x": 690, "y": 255 }
+        ],
+        [
+          { "type": "goblin", "x": 420, "y": 235 },
+          { "type": "goblin", "x": 760, "y": 290 },
+          { "type": "skeleton_archer", "x": 850, "y": 255 }
+        ]
+      ]
+    },
+    {
+      "id": "room_2",
+      "nameZh": "第二区域 · 血月祭坛长廊",
+      "theme": "altar",
+      "waves": [
+        [
+          { "type": "goblin", "x": 520, "y": 240 },
+          { "type": "skeleton_archer", "x": 780, "y": 230 },
+          { "type": "skeleton_archer", "x": 800, "y": 302 }
+        ],
+        [
+          { "type": "elite_knight", "x": 680, "y": 265 },
+          { "type": "goblin", "x": 560, "y": 298 },
+          { "type": "skeleton_archer", "x": 860, "y": 255 }
+        ]
+      ]
+    },
+    {
+      "id": "room_3",
+      "nameZh": "最终区域 · 暗黑王座殿堂",
+      "theme": "throne",
+      "isBossRoom": true,
+      "waves": [
+        [
+          { "type": "boss_malakor", "x": 740, "y": 265 },
+          { "type": "goblin", "x": 620, "y": 230 },
+          { "type": "goblin", "x": 640, "y": 304 }
+        ]
+      ]
+    },
+    {
+      "id": "room_crypt",
+      "nameZh": "秘境 · 紫藤古墓幽冥回廊",
+      "theme": "crypt",
+      "isBossRoom": true,
+      "waves": [
+        [
+          { "type": "elite_knight", "x": 620, "y": 245 },
+          { "type": "skeleton_archer", "x": 790, "y": 295 },
+          { "type": "goblin", "x": 540, "y": 290 }
+        ],
+        [
+          { "type": "boss_wraith", "x": 760, "y": 265 },
+          { "type": "skeleton_archer", "x": 640, "y": 228 },
+          { "type": "skeleton_archer", "x": 660, "y": 308 }
+        ]
+      ]
+    },
+    {
+      "id": "room_volcano",
+      "nameZh": "秘境 · 炽焰矿坑熔核深渊",
+      "theme": "volcano",
+      "isBossRoom": true,
+      "waves": [
+        [
+          { "type": "elite_knight", "x": 590, "y": 240 },
+          { "type": "elite_knight", "x": 730, "y": 300 },
+          { "type": "goblin", "x": 500, "y": 270 }
+        ],
+        [
+          { "type": "boss_golem", "x": 755, "y": 266 },
+          { "type": "elite_knight", "x": 610, "y": 232 }
+        ]
+      ]
+    }
+  ]
+}

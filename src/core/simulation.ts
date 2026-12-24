@@ -1,0 +1,1156 @@
+import enemiesJson from '../data/enemies.json' with { type: 'json' };
+import skillsJson from '../data/skills.json' with { type: 'json' };
+import stagesJson from '../data/stages.json' with { type: 'json' };
+import type {
+  DropState,
+  EnemyDef,
+  EnemyState,
+  EnemyTypeId,
+  InputSnapshot,
+  PlayerState,
+  ProjectileState,
+  RoomDef,
+  SimEvent,
+  SkillDef,
+  SkillId,
+  StageConfig,
+} from './types';
+
+export const SKILLS = skillsJson as Record<SkillId, SkillDef>;
+export const ENEMIES = enemiesJson as Record<EnemyTypeId, EnemyDef>;
+export const STAGE = stagesJson as StageConfig;
+
+const GRAVITY = 980;
+const PLAYER_SPEED_X = 215;
+const PLAYER_SPEED_Y = 148;
+const PLAYER_JUMP_VZ = 370;
+const BUFFER_WINDOW = 0.16;
+
+export interface WorldRunState {
+  phase: 'title' | 'playing' | 'victory' | 'defeat';
+  roomIndex: number;
+  waveIndex: number;
+  portalOpen: boolean;
+  elapsedSec: number;
+  damageTaken: number;
+  kills: number;
+  difficultyHpMult: number;
+  difficultyAtkMult: number;
+  player: PlayerState;
+  enemies: EnemyState[];
+  projectiles: ProjectileState[];
+  drops: DropState[];
+  nextUid: number;
+  events: SimEvent[];
+}
+
+function emptyCooldowns(): Record<SkillId, number> {
+  return {
+    atk1: 0,
+    atk2: 0,
+    atk3: 0,
+    air_slash: 0,
+    upper: 0,
+    dash_slash: 0,
+    wave_sword: 0,
+    draw_sword: 0,
+    dark_tempest: 0,
+  };
+}
+
+export function createRunState(startInPlaying = false): WorldRunState {
+  const run: WorldRunState = {
+    phase: startInPlaying ? 'playing' : 'title',
+    roomIndex: 0,
+    waveIndex: 0,
+    portalOpen: false,
+    elapsedSec: 0,
+    damageTaken: 0,
+    kills: 0,
+    difficultyHpMult: 1.0,
+    difficultyAtkMult: 1.0,
+    player: {
+      heroClass: 'knight',
+      x: 140,
+      y: 266,
+      z: 0,
+      vx: 0,
+      vy: 0,
+      vz: 0,
+      facing: 1,
+      state: 'idle',
+      hp: 260,
+      maxHp: 260,
+      mp: 100,
+      maxMp: 100,
+      gold: 0,
+      score: 0,
+      level: 1,
+      atkPower: 1.0,
+      critRateBonus: 0,
+      cooldownReduction: 0,
+      lifestealPct: 0,
+      frostSlowEnabled: false,
+      starfallProcChance: 0,
+      activeSkill: null,
+      skillTimer: 0,
+      comboStep: 0,
+      comboResetTimer: 0,
+      hitTargets: {},
+      projectileSpawned: false,
+      cooldowns: emptyCooldowns(),
+      invulnTimer: 0,
+      hurtTimer: 0,
+      flashTimer: 0,
+      superArmor: false,
+      hitCount: 0,
+      maxCombo: 0,
+      comboTimer: 0,
+      bufferedAction: null,
+      bufferTimer: 0,
+    },
+    enemies: [],
+    projectiles: [],
+    drops: [],
+    nextUid: 1,
+    events: [],
+  };
+
+  if (startInPlaying) {
+    enterRoom(run, 0);
+  }
+  return run;
+}
+
+export function getCurrentRoom(run: WorldRunState): RoomDef {
+  return STAGE.rooms[Math.min(run.roomIndex, STAGE.rooms.length - 1)];
+}
+
+export function computeGrade(run: WorldRunState): 'SSS' | 'SS' | 'S' | 'A' | 'B' {
+  const pts =
+    run.player.score +
+    run.player.maxCombo * 60 -
+    run.damageTaken * 4 -
+    Math.floor(run.elapsedSec * 5);
+  if (pts >= 3600) return 'SSS';
+  if (pts >= 2800) return 'SS';
+  if (pts >= 2000) return 'S';
+  if (pts >= 1200) return 'A';
+  return 'B';
+}
+
+export function enterRoom(run: WorldRunState, roomIndex: number): void {
+  run.roomIndex = roomIndex;
+  run.waveIndex = 0;
+  run.portalOpen = false;
+  run.enemies = [];
+  run.projectiles = [];
+  run.drops = [];
+  run.player.x = 120;
+  run.player.y = 266;
+  run.player.z = 0;
+  run.player.vx = 0;
+  run.player.vy = 0;
+  run.player.vz = 0;
+  run.player.facing = 1;
+  if (run.player.state === 'attack' || run.player.state === 'hurt') {
+    run.player.state = 'idle';
+    run.player.activeSkill = null;
+  }
+
+  const room = getCurrentRoom(run);
+  spawnWave(run, room, 0);
+  run.events.push({
+    type: 'room_enter',
+    roomIndex,
+    roomNameZh: room.nameZh,
+    isBossRoom: Boolean(room.isBossRoom),
+  });
+}
+
+function spawnWave(run: WorldRunState, room: RoomDef, waveIdx: number): void {
+  const wave = room.waves[waveIdx];
+  if (!wave) return;
+  for (const sp of wave) {
+    const def = ENEMIES[sp.type];
+    const clampedY = clamp(sp.y, STAGE.corridor.minY, STAGE.corridor.maxY);
+    run.enemies.push({
+      uid: run.nextUid++,
+      type: def.id,
+      nameZh: def.nameZh,
+      kind: def.kind,
+      x: sp.x,
+      y: clampedY,
+      z: 0,
+      vx: 0,
+      vy: 0,
+      vz: 0,
+      facing: -1,
+      state: 'idle',
+      hp: Math.round(def.maxHp * run.difficultyHpMult),
+      maxHp: Math.round(def.maxHp * run.difficultyHpMult),
+      hpBars: def.hpBars ?? 1,
+      armor: Math.round(def.maxArmor * Math.pow(run.difficultyHpMult, 0.65)),
+      maxArmor: Math.round(def.maxArmor * Math.pow(run.difficultyHpMult, 0.65)),
+      armorRegenTimer: 0,
+      scale: def.scale,
+      aiTimer: 0.25 + (run.nextUid % 4) * 0.12,
+      attackCooldown: 0.75 + (run.nextUid % 3) * 0.25,
+      windupTimer: 0,
+      windupDuration: def.attackWindup,
+      attackPattern: def.kind === 'ranged' ? 'ranged' : 'melee',
+      hasHitCurrentSwing: false,
+      hurtTimer: 0,
+      flashTimer: 0,
+      slowTimer: 0,
+      juggleHits: 0,
+      downTimer: 0,
+      telegraph: null,
+      superArmor: def.maxArmor > 0,
+      enraged: false,
+    });
+  }
+}
+
+export function bufferInputs(run: WorldRunState, input: InputSnapshot): void {
+  if (run.phase !== 'playing') return;
+  const p = run.player;
+  let desired: SkillId | 'jump' | null = null;
+  if (input.rPressed) desired = 'dark_tempest';
+  else if (input.ePressed) desired = 'draw_sword';
+  else if (input.wPressed) desired = 'wave_sword';
+  else if (input.qPressed) desired = 'dash_slash';
+  else if (input.upperPressed) desired = 'upper';
+  else if (input.attackPressed) desired = p.z > 6 ? 'air_slash' : 'atk1';
+  else if (input.jumpPressed) desired = 'jump';
+
+  if (desired) {
+    p.bufferedAction = desired;
+    p.bufferTimer = BUFFER_WINDOW;
+  }
+}
+
+export function stepSimulation(
+  run: WorldRunState,
+  input: InputSnapshot,
+  dt: number,
+  rng: () => number = Math.random
+): SimEvent[] {
+  run.events = [];
+  if (run.phase !== 'playing' || dt <= 0) return run.events;
+
+  run.elapsedSec += dt;
+  bufferInputs(run, input);
+
+  stepPlayer(run, input, dt, rng);
+  stepProjectiles(run, dt, rng);
+  stepEnemies(run, dt, rng);
+  stepDrops(run, dt);
+  checkRoomProgression(run);
+
+  return run.events;
+}
+
+function canExecuteAction(p: PlayerState, action: SkillId | 'jump'): boolean {
+  if (p.state === 'dead' || p.state === 'hurt') return false;
+  if (action === 'jump') {
+    return p.z <= 0 && (p.state === 'idle' || p.state === 'run');
+  }
+  const actualId: SkillId =
+    action === 'atk1' ? resolveBasicComboSkill(p) : action;
+  const def = SKILLS[actualId];
+  if (p.cooldowns[actualId] > 0) return false;
+  if (p.mp < def.mpCost) return false;
+
+  if (p.state === 'idle' || p.state === 'run') return true;
+  if (p.state === 'jump') {
+    return actualId === 'air_slash' || actualId === 'dash_slash';
+  }
+  if (p.state === 'attack' && p.activeSkill) {
+    const cur = SKILLS[p.activeSkill];
+    // Allow smooth DNF cancel from basic attacks into next combo hit or special skills!
+    const inCancelWindow = p.skillTimer >= cur.cancelStart;
+    if (!inCancelWindow) return false;
+    if (actualId !== p.activeSkill) return true;
+    return false;
+  }
+  return false;
+}
+
+function resolveBasicComboSkill(p: PlayerState): SkillId {
+  if (p.z > 6) return 'air_slash';
+  if (p.activeSkill === 'atk1') return 'atk2';
+  if (p.activeSkill === 'atk2') return 'atk3';
+  if (p.comboResetTimer > 0 && p.comboStep === 1) return 'atk2';
+  if (p.comboResetTimer > 0 && p.comboStep === 2) return 'atk3';
+  return 'atk1';
+}
+
+function startPlayerSkill(run: WorldRunState, requested: SkillId): void {
+  const p = run.player;
+  const skillId: SkillId = requested === 'atk1' ? resolveBasicComboSkill(p) : requested;
+  const def = SKILLS[skillId];
+  p.mp = Math.max(0, p.mp - def.mpCost);
+  const cdr = Math.min(0.45, Math.max(0, p.cooldownReduction));
+  p.cooldowns[skillId] = Number((def.cooldown * (1 - cdr)).toFixed(2));
+  p.state = 'attack';
+  p.activeSkill = skillId;
+  p.skillTimer = 0;
+  p.hitTargets = {};
+  p.projectileSpawned = false;
+  p.superArmor = def.superArmor;
+
+  if (skillId === 'atk1') {
+    p.comboStep = 1;
+    p.comboResetTimer = 0.55;
+  } else if (skillId === 'atk2') {
+    p.comboStep = 2;
+    p.comboResetTimer = 0.58;
+  } else if (skillId === 'atk3') {
+    p.comboStep = 0;
+    p.comboResetTimer = 0;
+  }
+
+  run.events.push({
+    type: 'skill_cast',
+    skillId,
+    x: p.x,
+    y: p.y,
+    z: p.z,
+    facing: p.facing,
+    vfx: def.vfx,
+  });
+}
+
+function stepPlayer(
+  run: WorldRunState,
+  input: InputSnapshot,
+  dt: number,
+  rng: () => number
+): void {
+  const p = run.player;
+
+  // Timers & passive MP regen
+  p.mp = Math.min(p.maxMp, p.mp + 7.5 * dt);
+  for (const key of Object.keys(p.cooldowns) as SkillId[]) {
+    if (p.cooldowns[key] > 0) p.cooldowns[key] = Math.max(0, p.cooldowns[key] - dt);
+  }
+  if (p.invulnTimer > 0) p.invulnTimer = Math.max(0, p.invulnTimer - dt);
+  if (p.flashTimer > 0) p.flashTimer = Math.max(0, p.flashTimer - dt);
+  if (p.comboResetTimer > 0) {
+    p.comboResetTimer = Math.max(0, p.comboResetTimer - dt);
+    if (p.comboResetTimer === 0) p.comboStep = 0;
+  }
+  if (p.comboTimer > 0) {
+    p.comboTimer = Math.max(0, p.comboTimer - dt);
+    if (p.comboTimer === 0) p.hitCount = 0;
+  }
+  if (p.bufferTimer > 0) {
+    p.bufferTimer = Math.max(0, p.bufferTimer - dt);
+    if (p.bufferTimer === 0) p.bufferedAction = null;
+  }
+
+  // Consume buffered action when legal
+  if (p.bufferedAction && canExecuteAction(p, p.bufferedAction)) {
+    const act = p.bufferedAction;
+    p.bufferedAction = null;
+    p.bufferTimer = 0;
+    if (act === 'jump') {
+      p.state = 'jump';
+      p.vz = PLAYER_JUMP_VZ;
+      run.events.push({ type: 'jump', x: p.x, y: p.y });
+    } else {
+      // Allow turning into held direction right before executing a skill
+      if (input.left && !input.right) p.facing = -1;
+      else if (input.right && !input.left) p.facing = 1;
+      startPlayerSkill(run, act);
+    }
+  }
+
+  const moveX = (input.right ? 1 : 0) - (input.left ? 1 : 0);
+  const moveY = (input.down ? 1 : 0) - (input.up ? 1 : 0);
+
+  if (p.state === 'hurt') {
+    p.hurtTimer -= dt;
+    p.vx *= Math.pow(0.08, dt);
+    p.vy = 0;
+    if (p.hurtTimer <= 0) {
+      p.state = p.z > 0 ? 'jump' : 'idle';
+    }
+  } else if (p.state === 'attack' && p.activeSkill) {
+    const def = SKILLS[p.activeSkill];
+    const isMage = p.heroClass === 'mage';
+    p.skillTimer += dt;
+
+    // Movement during active skill (Mage hops gracefully back on H Frost Nova!)
+    if (p.skillTimer >= def.activeStart * 0.5 && p.skillTimer <= def.activeEnd) {
+      if (isMage && p.activeSkill === 'dash_slash') {
+        p.vx = -p.facing * 170;
+      } else if (isMage && (p.activeSkill === 'atk1' || p.activeSkill === 'atk2' || p.activeSkill === 'atk3')) {
+        p.vx = p.facing * 15;
+      } else {
+        p.vx = p.facing * def.moveSpeedX;
+      }
+    } else {
+      p.vx *= Math.pow(0.02, dt);
+    }
+    p.vy = 0;
+
+    // Ranged projectile skills (Knight wave_sword OR Mage Arcane Bolt / Lightning Chain / Flame Star Beam!)
+    const mageShoots =
+      isMage &&
+      (p.activeSkill === 'atk1' ||
+        p.activeSkill === 'atk2' ||
+        p.activeSkill === 'atk3' ||
+        p.activeSkill === 'air_slash' ||
+        p.activeSkill === 'wave_sword' ||
+        p.activeSkill === 'draw_sword');
+
+    if ((def.spawnsProjectile || mageShoots) && !p.projectileSpawned && p.skillTimer >= def.activeStart) {
+      p.projectileSpawned = true;
+      const style: ProjectileState['style'] = !isMage
+        ? 'dark_wave'
+        : p.activeSkill === 'wave_sword'
+          ? 'lightning_chain'
+          : p.activeSkill === 'draw_sword'
+            ? 'star_beam'
+            : 'arcane_bolt';
+      const speed =
+        style === 'star_beam' ? 680 : style === 'lightning_chain' ? 580 : style === 'arcane_bolt' ? 540 : 430;
+      const radX = style === 'star_beam' ? 78 : style === 'lightning_chain' ? 52 : style === 'arcane_bolt' ? 28 : 30;
+      const radY = style === 'star_beam' ? 52 : style === 'lightning_chain' ? 44 : 28;
+      const dmgMult = isMage && p.activeSkill === 'draw_sword' ? 1.25 : 1.0;
+
+      if (isMage && p.activeSkill === 'atk3') {
+        // Mage 3rd combo hit: 3-bolt spread Starlight Arcane Salvo!
+        // NOTE: Store base skill damage ONLY — applyHitToEnemy multiplies by p.atkPower once!
+        const offsets = [
+          { dy: -16, spd: speed * 0.94, dmg: 0.52 },
+          { dy: 0, spd: speed * 1.08, dmg: 0.64 },
+          { dy: 16, spd: speed * 0.94, dmg: 0.52 },
+        ];
+        for (const o of offsets) {
+          run.projectiles.push({
+            uid: run.nextUid++,
+            owner: 'player',
+            x: p.x + p.facing * 28,
+            y: clamp(p.y + o.dy, STAGE.corridor.minY, STAGE.corridor.maxY),
+            z: p.z + 20,
+            vx: p.facing * o.spd,
+            damage: Math.max(1, Math.round(def.damage * o.dmg)),
+            critChance: def.critChance + 0.04,
+            knockbackX: def.knockbackX,
+            launchVz: def.launchVz,
+            armorBreak: def.armorBreak,
+            radiusX: radX,
+            radiusY: radY,
+            life: 0,
+            maxLife: 0.85,
+            piercing: false,
+            hitIds: [],
+            style: 'arcane_bolt',
+          });
+        }
+      } else {
+        // Store base skill damage ONLY so projectiles never double-multiply p.atkPower!
+        run.projectiles.push({
+          uid: run.nextUid++,
+          owner: 'player',
+          x: p.x + p.facing * 28,
+          y: p.y,
+          z: p.z + 18,
+          vx: p.facing * speed,
+          damage: Math.max(1, Math.round(def.damage * dmgMult)),
+          critChance: def.critChance,
+          knockbackX: def.knockbackX,
+          launchVz: def.launchVz,
+          armorBreak: def.armorBreak,
+          radiusX: radX,
+          radiusY: radY,
+          life: 0,
+          maxLife: style === 'arcane_bolt' ? 0.82 : style === 'star_beam' ? 0.75 : 0.98,
+          piercing: style !== 'arcane_bolt',
+          hitIds: [],
+          style,
+        });
+      }
+    }
+
+    // Active hitbox evaluation (Knight melee OR Mage AoE Nova / Star Pillar / Meteor Starfall!)
+    if (!def.spawnsProjectile && !mageShoots && p.skillTimer >= def.activeStart && p.skillTimer <= def.activeEnd) {
+      const effOffsetX =
+        isMage && p.activeSkill === 'upper'
+          ? 135
+          : isMage && p.activeSkill === 'dash_slash'
+            ? 24
+            : def.offsetX;
+      const effRangeX =
+        isMage && p.activeSkill === 'dash_slash'
+          ? 240
+          : isMage && p.activeSkill === 'dark_tempest'
+            ? 340
+            : def.rangeX;
+      const effRangeY =
+        isMage && (p.activeSkill === 'dash_slash' || p.activeSkill === 'dark_tempest')
+          ? Math.max(def.rangeY, 72)
+          : def.rangeY;
+      const boxCenterX = p.x + p.facing * effOffsetX;
+      for (const enemy of run.enemies) {
+        if (enemy.state === 'dead') continue;
+        if (enemy.downTimer > 0 && def.launchVz <= 0) continue;
+        const lastHitAt = p.hitTargets[enemy.uid];
+        if (lastHitAt !== undefined) {
+          if (!def.multiHitInterval || p.skillTimer - lastHitAt < def.multiHitInterval) {
+            continue;
+          }
+        }
+        const dx = Math.abs(enemy.x - boxCenterX);
+        const dy = Math.abs(enemy.y - p.y);
+        const dz = Math.abs(enemy.z - p.z);
+        if (dx <= effRangeX * 0.5 + 16 * enemy.scale && dy <= effRangeY && dz <= 72) {
+          p.hitTargets[enemy.uid] = p.skillTimer;
+          applyHitToEnemy(run, enemy, def, rng);
+        }
+      }
+    }
+
+    if (p.skillTimer >= def.duration) {
+      p.activeSkill = null;
+      p.superArmor = false;
+      p.state = p.z > 0 ? 'jump' : 'idle';
+    }
+  } else if (p.state !== 'dead') {
+    if (moveX !== 0) p.facing = moveX > 0 ? 1 : -1;
+    let nx = moveX;
+    let ny = moveY;
+    if (nx !== 0 && ny !== 0) {
+      nx *= 0.7071;
+      ny *= 0.7071;
+    }
+    p.vx = nx * PLAYER_SPEED_X;
+    p.vy = ny * PLAYER_SPEED_Y;
+    if (p.z <= 0) {
+      p.state = nx !== 0 || ny !== 0 ? 'run' : 'idle';
+    }
+  }
+
+  // Integrate X / Y / Z
+  p.x = clamp(p.x + p.vx * dt, 30, STAGE.corridor.roomWidth - 30);
+  p.y = clamp(p.y + p.vy * dt, STAGE.corridor.minY, STAGE.corridor.maxY);
+
+  if (p.z > 0 || p.vz > 0) {
+    // Slightly gentler gravity during mid-air slash for crisp anime air hangtime
+    const gScale = p.state === 'attack' && p.activeSkill === 'air_slash' ? 0.45 : 1.0;
+    p.vz -= GRAVITY * gScale * dt;
+    p.z += p.vz * dt;
+    if (p.z <= 0) {
+      p.z = 0;
+      p.vz = 0;
+      if (p.state === 'jump') p.state = 'idle';
+      run.events.push({ type: 'land', x: p.x, y: p.y });
+    }
+  }
+}
+
+function applyHitToEnemy(
+  run: WorldRunState,
+  enemy: EnemyState,
+  def: Pick<
+    SkillDef,
+    'damage' | 'critChance' | 'knockbackX' | 'launchVz' | 'hitstun' | 'armorBreak' | 'tier' | 'vfx'
+  >,
+  rng: () => number
+): void {
+  const p = run.player;
+  const effCrit = Math.min(0.95, def.critChance + p.critRateBonus);
+  const crit = rng() < effCrit;
+  const variance = 0.92 + rng() * 0.16;
+  const rawDamage = def.damage * p.atkPower * (crit ? 1.55 : 1.0) * variance;
+  const finalDamage = Math.max(1, Math.round(rawDamage));
+
+  enemy.hp = Math.max(0, enemy.hp - finalDamage);
+  enemy.flashTimer = 0.09;
+  if (p.frostSlowEnabled) {
+    enemy.slowTimer = Math.max(enemy.slowTimer, 2.4);
+  }
+  p.hitCount += 1;
+  p.maxCombo = Math.max(p.maxCombo, p.hitCount);
+  p.comboTimer = 2.6;
+  p.mp = Math.min(p.maxMp, p.mp + 2.5);
+  p.score += crit ? 25 : 12;
+
+  // 2pc Set Bonus: Lifesteal on critical hit (capped at 4% maxHp per crit so sustain never makes you immortal!)
+  if (crit && p.lifestealPct > 0 && p.hp > 0 && p.hp < p.maxHp) {
+    const cap = Math.max(18, Math.round(p.maxHp * 0.04));
+    const heal = Math.min(cap, Math.max(12, Math.round(finalDamage * p.lifestealPct)));
+    p.hp = Math.min(p.maxHp, p.hp + heal);
+    run.events.push({ type: 'lifesteal', x: p.x, y: p.y, amount: heal });
+  }
+
+  // 8pc Set Bonus: Starfall Lightning Sword Proc on critical hit (+45% bonus damage)
+  if (crit && p.starfallProcChance > 0 && enemy.hp > 0 && rng() < p.starfallProcChance) {
+    const bonusDmg = Math.max(12, Math.round(finalDamage * 0.45));
+    enemy.hp = Math.max(0, enemy.hp - bonusDmg);
+    p.score += 35;
+    run.events.push({ type: 'starfall_proc', x: enemy.x, y: enemy.y, damage: bonusDmg });
+  }
+
+  let armorBroken = false;
+  if (enemy.armor > 0) {
+    enemy.armor = Math.max(0, enemy.armor - def.armorBreak);
+    enemy.armorRegenTimer = 3.2;
+    if (enemy.armor === 0) {
+      armorBroken = true;
+      enemy.superArmor = false;
+    }
+  }
+
+  const pushDir = enemy.x >= p.x ? 1 : -1;
+  const resistsFlinch = enemy.superArmor && enemy.armor > 0;
+
+  if (enemy.hp <= 0) {
+    enemy.state = 'dead';
+    enemy.telegraph = null;
+    enemy.vx = pushDir * 150;
+    enemy.vz = Math.max(enemy.vz, 210);
+    run.kills += 1;
+    const edef = ENEMIES[enemy.type];
+    p.score += edef.score;
+    spawnEnemyDrops(run, enemy);
+    run.events.push({
+      type: 'enemy_die',
+      x: enemy.x,
+      y: enemy.y,
+      isBoss: enemy.kind === 'boss',
+      enemyKind: enemy.kind,
+      enemyType: enemy.type,
+      nameZh: enemy.nameZh,
+    });
+  } else if (!resistsFlinch) {
+    enemy.state = 'hurt';
+    enemy.telegraph = null;
+    enemy.hurtTimer = Math.max(enemy.hurtTimer, def.hitstun);
+    enemy.vx = pushDir * def.knockbackX;
+    if (def.launchVz > 0) {
+      enemy.juggleHits += 1;
+      // Gravity scaling after repeated air juggles prevents infinite lock
+      const juggleDecay = Math.max(0.45, 1 - (enemy.juggleHits - 1) * 0.14);
+      enemy.vz = Math.max(enemy.vz, def.launchVz * juggleDecay);
+    } else if (enemy.z > 4) {
+      // Mid-air extension pop!
+      enemy.juggleHits += 1;
+      const juggleDecay = Math.max(0.4, 1 - (enemy.juggleHits - 1) * 0.14);
+      enemy.vz = Math.max(enemy.vz, 165 * juggleDecay);
+    }
+  }
+
+  run.events.push({
+    type: 'hit',
+    x: enemy.x,
+    y: enemy.y,
+    z: enemy.z + 24,
+    damage: finalDamage,
+    crit,
+    tier: armorBroken || crit ? 'large' : def.tier,
+    vfx: def.vfx,
+    target: 'enemy',
+    armorBroken,
+  });
+}
+
+function spawnEnemyDrops(run: WorldRunState, enemy: EnemyState): void {
+  const edef = ENEMIES[enemy.type];
+  const coins = enemy.kind === 'boss' ? 5 : enemy.kind === 'elite' ? 3 : 1;
+  for (let i = 0; i < coins; i++) {
+    run.drops.push({
+      uid: run.nextUid++,
+      kind: 'gold',
+      x: enemy.x + (i - (coins - 1) / 2) * 14,
+      y: clamp(enemy.y + (i % 2 === 0 ? -6 : 6), STAGE.corridor.minY, STAGE.corridor.maxY),
+      z: 16,
+      vz: 185 + i * 18,
+      vx: (i - (coins - 1) / 2) * 48,
+      value: Math.round(edef.goldDrop / coins),
+      labelZh: `+${Math.round(edef.goldDrop / coins)}G`,
+      life: 16,
+    });
+  }
+  if (enemy.kind === 'elite' || enemy.kind === 'ranged') {
+    run.drops.push({
+      uid: run.nextUid++,
+      kind: 'potion',
+      x: enemy.x + 12,
+      y: enemy.y,
+      z: 18,
+      vz: 210,
+      vx: 36,
+      value: 55,
+      labelZh: '生命精华 +55HP',
+      life: 18,
+    });
+  }
+  if (enemy.kind === 'boss') {
+    run.drops.push({
+      uid: run.nextUid++,
+      kind: 'epic_blade',
+      x: enemy.x,
+      y: enemy.y,
+      z: 24,
+      vz: 260,
+      vx: 0,
+      value: 1,
+      labelZh: '【史诗】+12 暗月魔剑',
+      life: 30,
+    });
+  }
+}
+
+function stepProjectiles(run: WorldRunState, dt: number, rng: () => number): void {
+  const p = run.player;
+  const alive: ProjectileState[] = [];
+
+  for (const proj of run.projectiles) {
+    proj.life += dt;
+    proj.x += proj.vx * dt;
+    if (
+      proj.life >= proj.maxLife ||
+      proj.x < -40 ||
+      proj.x > STAGE.corridor.roomWidth + 40
+    ) {
+      continue;
+    }
+
+    let consumed = false;
+    if (proj.owner === 'player') {
+      for (const enemy of run.enemies) {
+        if (enemy.state === 'dead' || proj.hitIds.includes(enemy.uid)) continue;
+        if (
+          Math.abs(enemy.x - proj.x) <= proj.radiusX + 14 * enemy.scale &&
+          Math.abs(enemy.y - proj.y) <= proj.radiusY
+        ) {
+          proj.hitIds.push(enemy.uid);
+          applyHitToEnemy(
+            run,
+            enemy,
+            {
+              damage: proj.damage,
+              critChance: proj.critChance,
+              knockbackX: proj.knockbackX,
+              launchVz: proj.launchVz,
+              hitstun: 0.42,
+              armorBreak: proj.armorBreak,
+              tier: 'medium',
+              vfx: 'wave_hit',
+            },
+            rng
+          );
+          if (!proj.piercing) {
+            consumed = true;
+            break;
+          }
+        }
+      }
+    } else {
+      if (
+        p.state !== 'dead' &&
+        p.invulnTimer <= 0 &&
+        Math.abs(p.x - proj.x) <= proj.radiusX + 12 &&
+        Math.abs(p.y - proj.y) <= proj.radiusY &&
+        p.z < 36
+      ) {
+        applyHitToPlayer(run, proj.damage, proj.vx >= 0 ? 1 : -1);
+        consumed = true;
+      }
+    }
+
+    if (!consumed) alive.push(proj);
+  }
+  run.projectiles = alive;
+}
+
+function applyHitToPlayer(run: WorldRunState, rawDamage: number, pushDir: 1 | -1): void {
+  const p = run.player;
+  if (p.invulnTimer > 0 || p.state === 'dead') return;
+  const damage = Math.max(1, Math.round(rawDamage * run.difficultyAtkMult));
+  p.hp = Math.max(0, p.hp - damage);
+  run.damageTaken += damage;
+  p.flashTimer = 0.14;
+  p.invulnTimer = p.superArmor ? 0.3 : 0.65;
+  p.hitCount = 0;
+
+  if (p.hp <= 0) {
+    p.state = 'dead';
+    p.activeSkill = null;
+    run.phase = 'defeat';
+  } else if (!p.superArmor) {
+    p.state = 'hurt';
+    p.activeSkill = null;
+    p.hurtTimer = 0.28;
+    p.vx = pushDir * 110;
+  }
+
+  run.events.push({
+    type: 'hit',
+    x: p.x,
+    y: p.y,
+    z: p.z + 24,
+    damage,
+    crit: false,
+    tier: 'medium',
+    vfx: 'enemy_hit',
+    target: 'player',
+  });
+}
+
+function stepEnemies(run: WorldRunState, dt: number, rng: () => number): void {
+  const p = run.player;
+  const remaining: EnemyState[] = [];
+
+  for (const e of run.enemies) {
+    const def = ENEMIES[e.type];
+    if (e.flashTimer > 0) e.flashTimer = Math.max(0, e.flashTimer - dt);
+    if (e.slowTimer > 0) e.slowTimer = Math.max(0, e.slowTimer - dt);
+    if (e.attackCooldown > 0) e.attackCooldown = Math.max(0, e.attackCooldown - dt);
+
+    // Boss enrage below 50% HP
+    if (e.kind === 'boss' && !e.enraged && e.hp > 0 && e.hp <= e.maxHp * 0.5) {
+      e.enraged = true;
+      e.armor = e.maxArmor;
+      e.superArmor = true;
+    }
+
+    // Regenerate Elite/Boss armor after break cooldown
+    if (e.maxArmor > 0 && e.armor === 0 && e.state !== 'dead') {
+      e.armorRegenTimer -= dt;
+      if (e.armorRegenTimer <= 0) {
+        e.armor = e.maxArmor;
+        e.superArmor = true;
+      }
+    }
+
+    // Gravity & Z physics
+    if (e.z > 0 || e.vz > 0) {
+      e.vz -= GRAVITY * dt;
+      e.z += e.vz * dt;
+      if (e.z <= 0) {
+        e.z = 0;
+        e.vz = 0;
+        if (e.state === 'hurt' && e.juggleHits >= 3) {
+          e.state = 'down';
+          e.downTimer = 0.55;
+          e.juggleHits = 0;
+        }
+      }
+    }
+
+    if (e.state === 'dead') {
+      e.x = clamp(e.x + e.vx * dt, 24, STAGE.corridor.roomWidth - 24);
+      e.vx *= Math.pow(0.06, dt);
+      e.hurtTimer += dt;
+      if (e.z <= 0 && e.hurtTimer > 0.55) {
+        continue; // Despawn after fall
+      }
+      remaining.push(e);
+      continue;
+    }
+
+    if (e.state === 'down') {
+      e.downTimer -= dt;
+      e.vx *= Math.pow(0.05, dt);
+      e.vy = 0;
+      if (e.downTimer <= 0) {
+        e.state = 'idle';
+      }
+    } else if (e.state === 'hurt') {
+      e.hurtTimer -= dt;
+      e.vx *= Math.pow(0.08, dt);
+      e.vy = 0;
+      if (e.hurtTimer <= 0 && e.z <= 0) {
+        e.state = 'idle';
+        e.juggleHits = 0;
+      }
+    } else if (e.state === 'attack') {
+      e.windupTimer += dt;
+      if (e.telegraph) {
+        e.telegraph.progress = Math.min(1, e.windupTimer / e.windupDuration);
+      }
+
+      const enrageDmgMult = e.enraged ? 1.25 : 1.0;
+
+      if (e.attackPattern === 'boss_charge') {
+        if (e.windupTimer >= e.windupDuration && e.windupTimer <= e.windupDuration + 0.34) {
+          e.vx = e.facing * 420;
+          if (
+            !e.hasHitCurrentSwing &&
+            Math.abs(p.x - e.x) <= 58 &&
+            Math.abs(p.y - e.y) <= 28 &&
+            p.z < 36
+          ) {
+            e.hasHitCurrentSwing = true;
+            applyHitToPlayer(run, Math.round(def.damage * 1.35 * enrageDmgMult), e.facing);
+          }
+        } else {
+          e.vx *= Math.pow(0.05, dt);
+        }
+        if (e.windupTimer >= e.windupDuration + 0.45) {
+          e.state = 'idle';
+          e.telegraph = null;
+          e.attackCooldown = e.enraged ? 0.95 : def.attackCooldown;
+        }
+      } else if (e.attackPattern === 'boss_nova') {
+        e.vx = 0;
+        e.vy = 0;
+        if (!e.hasHitCurrentSwing && e.windupTimer >= e.windupDuration) {
+          e.hasHitCurrentSwing = true;
+          const dist = Math.hypot(p.x - e.x, (p.y - e.y) * 1.45);
+          if (dist <= 112 && p.z < 46) {
+            applyHitToPlayer(run, Math.round(def.damage * 1.55 * enrageDmgMult), p.x >= e.x ? 1 : -1);
+          }
+        }
+        if (e.windupTimer >= e.windupDuration + 0.3) {
+          e.state = 'idle';
+          e.telegraph = null;
+          e.attackCooldown = e.enraged ? 1.05 : def.attackCooldown + 0.18;
+        }
+      } else if (e.attackPattern === 'ranged') {
+        e.vx = 0;
+        e.vy = 0;
+        if (!e.hasHitCurrentSwing && e.windupTimer >= e.windupDuration) {
+          e.hasHitCurrentSwing = true;
+          run.projectiles.push({
+            uid: run.nextUid++,
+            owner: 'enemy',
+            x: e.x + e.facing * 20,
+            y: e.y,
+            z: 20,
+            vx: e.facing * 290,
+            damage: Math.round(def.damage * enrageDmgMult),
+            critChance: 0,
+            knockbackX: 80,
+            launchVz: 0,
+            armorBreak: 0,
+            radiusX: 16,
+            radiusY: 16,
+            life: 0,
+            maxLife: 1.4,
+            piercing: false,
+            hitIds: [],
+            style: 'shadow_arrow',
+          });
+        }
+        if (e.windupTimer >= e.windupDuration + 0.25) {
+          e.state = 'idle';
+          e.telegraph = null;
+          e.attackCooldown = def.attackCooldown;
+        }
+      } else {
+        // Melee swing
+        e.vx = 0;
+        e.vy = 0;
+        if (!e.hasHitCurrentSwing && e.windupTimer >= e.windupDuration) {
+          e.hasHitCurrentSwing = true;
+          const hitX = e.x + e.facing * (def.attackRangeX * 0.55);
+          if (
+            Math.abs(p.x - hitX) <= def.attackRangeX * 0.6 &&
+            Math.abs(p.y - e.y) <= def.attackRangeY &&
+            p.z < 42
+          ) {
+            applyHitToPlayer(run, Math.round(def.damage * enrageDmgMult), e.facing);
+          }
+        }
+        if (e.windupTimer >= e.windupDuration + 0.24) {
+          e.state = 'idle';
+          e.telegraph = null;
+          e.attackCooldown = e.enraged ? def.attackCooldown * 0.78 : def.attackCooldown;
+        }
+      }
+    } else {
+      // Approach / flanking AI (stagger preferred side using uid so mobs surround player naturally)
+      const side = e.uid % 2 === 0 ? 1 : -1;
+      const desiredDistX =
+        e.kind === 'ranged' ? 185 : e.kind === 'boss' ? 74 : 42;
+      const targetX = p.x + side * desiredDistX;
+      const targetY = clamp(p.y + ((e.uid % 3) - 1) * 10, STAGE.corridor.minY, STAGE.corridor.maxY);
+
+      const dxToPlayer = p.x - e.x;
+      const dyToPlayer = p.y - e.y;
+      e.facing = dxToPlayer >= 0 ? 1 : -1;
+
+      const inRange =
+        Math.abs(dxToPlayer) <= def.attackRangeX &&
+        Math.abs(dyToPlayer) <= def.attackRangeY;
+
+      if (e.attackCooldown <= 0 && (inRange || (e.kind === 'boss' && Math.abs(dxToPlayer) < 220))) {
+        e.state = 'attack';
+        e.windupTimer = 0;
+        e.hasHitCurrentSwing = false;
+        e.vx = 0;
+        e.vy = 0;
+
+        if (e.kind === 'boss') {
+          const useNova = Math.abs(dxToPlayer) < 105 && rng() < 0.55;
+          if (useNova) {
+            e.attackPattern = 'boss_nova';
+            e.windupDuration = e.enraged ? 0.68 : 0.85;
+            e.telegraph = {
+              kind: 'circle',
+              x: e.x,
+              y: e.y,
+              radius: 108,
+              length: 0,
+              facing: e.facing,
+              progress: 0,
+            };
+          } else {
+            e.attackPattern = 'boss_charge';
+            e.windupDuration = e.enraged ? 0.56 : 0.72;
+            e.telegraph = {
+              kind: 'line',
+              x: e.x,
+              y: e.y,
+              radius: 26,
+              length: 210,
+              facing: e.facing,
+              progress: 0,
+            };
+          }
+        } else if (e.kind === 'ranged') {
+          e.attackPattern = 'ranged';
+          e.windupDuration = def.attackWindup;
+          e.telegraph = {
+            kind: 'line',
+            x: e.x,
+            y: e.y,
+            radius: 8,
+            length: 200,
+            facing: e.facing,
+            progress: 0,
+          };
+        } else {
+          e.attackPattern = 'melee';
+          e.windupDuration = def.attackWindup;
+          e.telegraph =
+            e.kind === 'elite'
+              ? {
+                  kind: 'line',
+                  x: e.x,
+                  y: e.y,
+                  radius: 20,
+                  length: 72,
+                  facing: e.facing,
+                  progress: 0,
+                }
+              : null;
+        }
+      } else {
+        const dx = targetX - e.x;
+        const dy = targetY - e.y;
+        const dist = Math.hypot(dx, dy);
+        const spd = (e.enraged ? def.speed * 1.2 : def.speed) * (e.slowTimer > 0 ? 0.65 : 1.0);
+        if (dist > 8) {
+          e.vx = (dx / dist) * spd;
+          e.vy = (dy / dist) * spd * 0.72;
+          e.state = 'run';
+        } else {
+          e.vx = 0;
+          e.vy = 0;
+          e.state = 'idle';
+        }
+      }
+    }
+
+    e.x = clamp(e.x + e.vx * dt, 32, STAGE.corridor.roomWidth - 32);
+    e.y = clamp(e.y + e.vy * dt, STAGE.corridor.minY, STAGE.corridor.maxY);
+    remaining.push(e);
+  }
+
+  run.enemies = remaining;
+}
+
+function stepDrops(run: WorldRunState, dt: number): void {
+  const p = run.player;
+  const kept: DropState[] = [];
+
+  for (const d of run.drops) {
+    d.life -= dt;
+    if (d.life <= 0) continue;
+    if (d.z > 0 || d.vz > 0) {
+      d.vz -= GRAVITY * 0.9 * dt;
+      d.z += d.vz * dt;
+      d.x = clamp(d.x + d.vx * dt, 30, STAGE.corridor.roomWidth - 30);
+      if (d.z <= 0) {
+        d.z = 0;
+        d.vz = 0;
+        d.vx = 0;
+      }
+    }
+
+    // Magnet pickup when player walks close
+    const dx = p.x - d.x;
+    const dy = p.y - d.y;
+    const dist = Math.hypot(dx, dy);
+    if (d.z <= 4 && dist < 80) {
+      d.x += (dx / Math.max(1, dist)) * 220 * dt;
+      d.y += (dy / Math.max(1, dist)) * 160 * dt;
+    }
+
+    if (d.z <= 8 && dist < 24) {
+      if (d.kind === 'gold') {
+        p.gold += d.value;
+        p.score += d.value;
+      } else if (d.kind === 'potion') {
+        p.hp = Math.min(p.maxHp, p.hp + d.value);
+        p.mp = Math.min(p.maxMp, p.mp + 25);
+      } else if (d.kind === 'epic_blade') {
+        p.atkPower += 0.25;
+        p.score += 1000;
+      }
+      run.events.push({
+        type: 'pickup',
+        kind: d.kind,
+        x: d.x,
+        y: d.y,
+        labelZh: d.labelZh,
+      });
+      continue;
+    }
+
+    kept.push(d);
+  }
+  run.drops = kept;
+}
+
+function checkRoomProgression(run: WorldRunState): void {
+  const living = run.enemies.some((e) => e.state !== 'dead');
+  if (living) return;
+
+  const room = getCurrentRoom(run);
+  if (run.waveIndex + 1 < room.waves.length) {
+    run.waveIndex += 1;
+    spawnWave(run, room, run.waveIndex);
+    return;
+  }
+
+  if (!run.portalOpen) {
+    run.portalOpen = true;
+    const isFinal = Boolean(room.isBossRoom) || run.roomIndex >= STAGE.rooms.length - 1;
+    run.events.push({ type: 'room_clear', roomIndex: run.roomIndex, isFinal });
+    if (isFinal) {
+      run.phase = 'victory';
+    }
+    return;
+  }
+
+  // Player enters right-side glowing dungeon portal to proceed to next room
+  if (
+    run.roomIndex < STAGE.rooms.length - 1 &&
+    run.player.x >= STAGE.corridor.roomWidth - 62 &&
+    Math.abs(run.player.y - 266) <= 44
+  ) {
+    enterRoom(run, run.roomIndex + 1);
+  }
+}
+
+function clamp(v: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, v));
+}
