@@ -414,7 +414,7 @@ function startPlayerSkill(run: WorldRunState, requested: SkillId): void {
     SKILL_CANCEL_RANK[prevSkill] >= 1;
   const def = SKILLS[skillId];
   p.mp = Math.max(0, p.mp - def.mpCost);
-  const cdr = Math.min(0.45, Math.max(0, p.cooldownReduction));
+  const cdr = Math.min(0.55, Math.max(0, p.cooldownReduction + (p.boons?.cdrBonus ?? 0)));
   p.cooldowns[skillId] = Number((def.cooldown * (1 - cdr)).toFixed(2));
   p.state = 'attack';
   p.activeSkill = skillId;
@@ -550,6 +550,17 @@ function stepPlayer(
       p.dodgeTimer = 0.25;
       p.invulnTimer = Math.max(p.invulnTimer, 0.26);
       p.perfectDodgeWindow = 0.22;
+      if (p.boons && p.boons.dodgeShockwaveRatio > 0) {
+        const burstDmg = Math.max(24, Math.round(42 * p.atkPower * p.boons.dodgeShockwaveRatio));
+        for (const enemy of run.enemies) {
+          if (enemy.state === 'dead') continue;
+          if (Math.hypot(enemy.x - p.x, (enemy.y - p.y) * 1.4) <= 165) {
+            enemy.hp = Math.max(0, enemy.hp - burstDmg);
+            enemy.flashTimer = 0.12;
+          }
+        }
+        run.events.push({ type: 'boon_burst', kind: 'thunder_dodge', x: p.x, y: p.y, damage: burstDmg });
+      }
       p.dodgeCooldown = Number((1.15 * (1 - cdr)).toFixed(2));
       let dx = moveX;
       let dy = moveY;
@@ -1061,7 +1072,7 @@ function stepPlayer(
       nx *= 0.7071;
       ny *= 0.7071;
     }
-    const speedMult = p.heroClass === 'assassin' ? 1.15 : 1.0;
+    const speedMult = (p.heroClass === 'assassin' ? 1.15 : 1.0) * (1 + (p.boons?.moveSpeedBonus ?? 0));
     p.vx = nx * PLAYER_SPEED_X * speedMult;
     p.vy = ny * PLAYER_SPEED_Y * speedMult;
     if (p.z <= 0) {
@@ -1123,16 +1134,37 @@ function applyHitToEnemy(
   const isGroggy = enemy.groggyTimer > 0;
   const isAirborne = enemy.z > 6;
   const isOtg = enemy.state === 'down';
-  const effCrit = Math.min(0.95, def.critChance + p.critRateBonus);
+  const b = p.boons;
+  const isSlowed = enemy.slowTimer > 0;
+  const comboCrit = b && p.hitCount >= 20 ? b.combo20CritBonus : 0;
+  const superCrit = b && b.superconductActive && isSlowed ? 0.25 : 0;
+  const effCrit = Math.min(0.95, def.critChance + p.critRateBonus + (b?.critRateBonus ?? 0) + comboCrit + superCrit);
   const crit = hasPerfectCounter || rng() < effCrit;
   const variance = 0.92 + rng() * 0.16;
   const perfectMult = hasPerfectCounter ? 1.35 : 1.0;
-  const counterMult = isCounterHit ? 1.25 + (p.counterBonusMult || 0) : 1.0;
+  const counterMult = isCounterHit ? 1.25 + (p.counterBonusMult || 0) + (b?.counterDmgBonus ?? 0) : 1.0;
   const groggyMult = isGroggy ? 1.5 : 1.0;
   const shiftMult = p.muscleShiftBuff ? 1.12 : 1.0;
+  const boonDmgMult =
+    (b?.damageMult ?? 1.0) *
+    (b && p.hitCount >= 10 ? 1 + b.combo10DmgBonus : 1.0) *
+    (b && isSlowed ? 1 + b.vsSlowedDmgBonus : 1.0) *
+    (b && b.executeThreshold > 0 && enemy.hp / Math.max(1, enemy.maxHp) <= b.executeThreshold
+      ? 1 + b.executeDmgBonus
+      : 1.0);
+  const critMult = crit ? 1.55 + (b?.critDamageBonus ?? 0) : 1.0;
   const petBuffMult = p.petBuffTimer > 0 ? 1.18 : 1.0;
   const rawDamage =
-    def.damage * p.atkPower * (crit ? 1.55 : 1.0) * perfectMult * counterMult * groggyMult * shiftMult * petBuffMult * variance;
+    def.damage *
+    p.atkPower *
+    critMult *
+    perfectMult *
+    counterMult *
+    groggyMult *
+    shiftMult *
+    petBuffMult *
+    boonDmgMult *
+    variance;
   const finalDamage = Math.max(1, Math.round(rawDamage));
 
   enemy.hp = Math.max(0, enemy.hp - finalDamage);
@@ -1140,26 +1172,37 @@ function applyHitToEnemy(
     enemy.hp = enemy.maxHp; // Training Sandbag never dies!
   }
   enemy.flashTimer = 0.1;
-  if (p.frostSlowEnabled && enemy.kind !== 'pillar' && enemy.kind !== 'dummy') {
-    enemy.slowTimer = Math.max(enemy.slowTimer, 2.4);
+  if ((p.frostSlowEnabled || b?.frostSlowEnabled) && enemy.kind !== 'pillar' && enemy.kind !== 'dummy') {
+    enemy.slowTimer = Math.max(enemy.slowTimer, b?.frostSlowEnabled ? 3.0 : 2.4);
+  }
+  if (isCounterHit && b && b.counterCdRefund > 0) {
+    for (const sk of ['dash_slash', 'wave_sword', 'draw_sword', 'dark_tempest'] as SkillId[]) {
+      p.cooldowns[sk] = Math.max(0, Number((p.cooldowns[sk] - b.counterCdRefund).toFixed(2)));
+    }
   }
   p.hitCount += 1;
   p.maxCombo = Math.max(p.maxCombo, p.hitCount);
   p.comboTimer = 2.8;
-  p.mp = Math.min(p.maxMp, p.mp + 2.5);
+  p.mp = Math.min(p.maxMp, p.mp + 2.5 + (crit && b ? b.critHealMp : 0));
   p.score += crit ? 28 : isCounterHit ? 24 : 12;
 
-  // 2pc Set Bonus: Lifesteal on critical hit (capped at 4% maxHp per crit so sustain never makes you immortal!)
-  if (crit && p.lifestealPct > 0 && p.hp > 0 && p.hp < p.maxHp) {
-    const cap = Math.max(18, Math.round(p.maxHp * 0.04));
-    const heal = Math.min(cap, Math.max(12, Math.round(finalDamage * p.lifestealPct)));
-    p.hp = Math.min(p.maxHp, p.hp + heal);
-    run.events.push({ type: 'lifesteal', x: p.x, y: p.y, amount: heal });
+  // 2pc Set Bonus + Frost Siphon Boon: Lifesteal on critical hit
+  if (crit && (p.lifestealPct > 0 || (b && b.critHealHpPct > 0)) && p.hp > 0 && p.hp < p.maxHp) {
+    const setHeal = p.lifestealPct > 0 ? Math.min(Math.max(18, Math.round(p.maxHp * 0.04)), Math.max(12, Math.round(finalDamage * p.lifestealPct))) : 0;
+    const boonHeal = b && b.critHealHpPct > 0 ? Math.max(14, Math.round(p.maxHp * b.critHealHpPct)) : 0;
+    const heal = setHeal + boonHeal;
+    if (heal > 0) {
+      p.hp = Math.min(p.maxHp, p.hp + heal);
+      run.events.push({ type: 'lifesteal', x: p.x, y: p.y, amount: heal });
+    }
   }
 
-  // 8pc Set Bonus: Starfall Lightning Sword Proc on critical hit (+45% bonus damage)
-  if (crit && p.starfallProcChance > 0 && enemy.hp > 0 && rng() < p.starfallProcChance) {
-    const bonusDmg = Math.max(12, Math.round(finalDamage * 0.45));
+  // 8pc Set Bonus + Thunder Strike / Superconduct Boon: Lightning proc on crit (or guaranteed vs slowed!)
+  const superProc = Boolean(b && b.superconductActive && isSlowed);
+  const lightningChance = superProc ? 1.0 : Math.max(p.starfallProcChance, b?.lightningProcChance ?? 0);
+  if ((crit || superProc) && lightningChance > 0 && enemy.hp > 0 && rng() < lightningChance) {
+    const ratio = Math.max(0.45, b?.lightningDmgRatio ?? 0.45);
+    const bonusDmg = Math.max(12, Math.round(finalDamage * ratio));
     enemy.hp = Math.max(0, enemy.hp - bonusDmg);
     p.score += 35;
     run.events.push({ type: 'starfall_proc', x: enemy.x, y: enemy.y, damage: bonusDmg });
@@ -1204,7 +1247,7 @@ function applyHitToEnemy(
 
   let armorBroken = false;
   if (enemy.armor > 0) {
-    const effArmorBreak = def.armorBreak * (isCounterHit ? 1.45 : 1.0);
+    const effArmorBreak = def.armorBreak * (isCounterHit ? 1.45 : 1.0) * (b?.armorBreakMult ?? 1.0);
     enemy.armor = Math.max(0, enemy.armor - effArmorBreak);
     enemy.armorRegenTimer = 3.2;
     if (enemy.armor === 0) {
@@ -1237,6 +1280,22 @@ function applyHitToEnemy(
       enemy.vz = Math.max(enemy.vz, 210);
     }
     run.kills += 1;
+    if (b && b.killCdRefundPct > 0) {
+      for (const sk of ['dash_slash', 'wave_sword', 'draw_sword', 'dark_tempest'] as SkillId[]) {
+        p.cooldowns[sk] = Math.max(0, Number((p.cooldowns[sk] * (1 - b.killCdRefundPct)).toFixed(2)));
+      }
+    }
+    if (b && b.killExplodeRatio > 0 && enemy.kind !== 'pillar') {
+      const expDmg = Math.max(25, Math.round(finalDamage * b.killExplodeRatio));
+      for (const other of run.enemies) {
+        if (other.uid === enemy.uid || other.state === 'dead') continue;
+        if (Math.hypot(other.x - enemy.x, (other.y - enemy.y) * 1.4) <= 170) {
+          other.hp = Math.max(0, other.hp - expDmg);
+          other.flashTimer = 0.14;
+        }
+      }
+      run.events.push({ type: 'boon_burst', kind: 'flame_explode', x: enemy.x, y: enemy.y, damage: expDmg });
+    }
     const edef = ENEMIES[enemy.type];
     p.score += edef.score;
     spawnEnemyDrops(run, enemy);
@@ -1423,7 +1482,8 @@ function applyHitToPlayer(run: WorldRunState, rawDamage: number, pushDir: 1 | -1
     return;
   }
   if (p.invulnTimer > 0) return;
-  const damage = Math.max(1, Math.round(rawDamage * run.difficultyAtkMult));
+  const reduction = 1 - Math.min(0.5, p.boons?.damageReduction ?? 0);
+  const damage = Math.max(1, Math.round(rawDamage * run.difficultyAtkMult * reduction));
   p.hp = Math.max(0, p.hp - damage);
   run.damageTaken += damage;
   p.flashTimer = 0.14;

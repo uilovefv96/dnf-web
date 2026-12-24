@@ -1,3 +1,5 @@
+import type { RoguelikeBoonEffects } from './roguelike';
+
 export type FeedbackTier = 'small' | 'medium' | 'large';
 export type HeroClassId = 'knight' | 'mage' | 'assassin' | 'blade' | 'gunner';
 export type RuneChoice = 'A' | 'B';
@@ -164,6 +166,7 @@ export interface PlayerState {
   comboTimer: number;
   bufferedAction: SkillId | 'jump' | 'dodge' | null;
   bufferTimer: number;
+  boons?: RoguelikeBoonEffects;
 }
 
 export interface EnemyTelegraph {
@@ -392,6 +395,13 @@ export type SimEvent =
       type: 'ground_bounce';
       x: number;
       y: number;
+    }
+  | {
+      type: 'boon_burst';
+      kind: 'flame_explode' | 'thunder_dodge';
+      x: number;
+      y: number;
+      damage: number;
     }
   | {
       type: 'pet_skill';

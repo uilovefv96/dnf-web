@@ -83,6 +83,7 @@ export interface CharacterSaveSlot {
   chestOpened: boolean;
   difficulty: DungeonDifficulty;
   highestTowerFloor?: number;
+  highestRiftClear?: number;
   runesByClass?: Record<HeroClassId, SkillRuneLoadout>;
   skillLevels?: SkillLevelLoadout;
   activePet?: PetId;
@@ -185,6 +186,7 @@ export function createCharacterSlot(
     chestOpened: false,
     difficulty: 'normal',
     highestTowerFloor: 0,
+    highestRiftClear: 0,
     runesByClass: createDefaultRunesByClass(),
     inventory: inv,
     bounties: createInitialBountyState(),

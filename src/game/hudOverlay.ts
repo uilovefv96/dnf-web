@@ -78,10 +78,12 @@ export interface HudCallbacks {
   onOpenSettings: () => void;
   onToggleShake: () => void;
   onToggleMute: () => void;
+  onBasicAttack: () => void;
   onTriggerSkill: (slot: 1 | 2 | 3 | 4 | 5) => void;
   onUsePotion: (kind: 'hp' | 'mp') => void;
   onOpenPanel: (panel: 'inventory' | 'blacksmith' | 'bounty') => void;
   onOpenTower: () => void;
+  onOpenRift: () => void;
   onResetTrainingDps?: () => void;
   onSelectClass: (cls: HeroClassId) => void;
 }
@@ -108,6 +110,7 @@ export class HudOverlayController {
   private btnTown = document.getElementById('btn-town')!;
   private btnCharHall = document.getElementById('btn-char-hall')!;
   private btnSettings = document.getElementById('btn-settings')!;
+  private btnRift = document.getElementById('btn-rift')!;
   private btnTower = document.getElementById('btn-tower')!;
   private btnBounty = document.getElementById('btn-bounty')!;
   private bountyMiniDot = document.getElementById('bounty-mini-dot')!;
@@ -192,12 +195,14 @@ export class HudOverlayController {
     this.btnTown.addEventListener('click', () => cb.onReturnTown());
     this.btnCharHall.addEventListener('click', () => cb.onOpenCharHall());
     this.btnSettings.addEventListener('click', () => cb.onOpenSettings());
+    this.btnRift.addEventListener('click', () => cb.onOpenRift());
     this.btnTower.addEventListener('click', () => cb.onOpenTower());
     this.btnBounty.addEventListener('click', () => cb.onOpenPanel('bounty'));
     this.btnMute.addEventListener('click', () => cb.onToggleMute());
     this.btnShake.addEventListener('click', () => cb.onToggleShake());
     this.dpsResetBtn?.addEventListener('click', () => cb.onResetTrainingDps?.());
 
+    document.getElementById('btn-basic-atk')?.addEventListener('click', () => cb.onBasicAttack());
     document.querySelectorAll<HTMLButtonElement>('[data-skill]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const slot = Number(btn.dataset.skill) as 1 | 2 | 3 | 4 | 5;
@@ -274,6 +279,7 @@ export class HudOverlayController {
     this.bottomBar.classList.toggle('hidden', !inWorld);
     this.btnTown.classList.toggle('hidden', vm.screen !== 'dungeon');
     this.btnCharHall.classList.toggle('hidden', vm.screen !== 'town');
+    this.btnRift.classList.toggle('hidden', vm.screen !== 'town');
     this.btnTower.classList.toggle('hidden', vm.screen !== 'town');
 
     const cMeta = CLASS_META[vm.heroClass];
@@ -299,6 +305,7 @@ export class HudOverlayController {
     const menuIconMap: [string, string][] =
       vm.heroClass === 'mage'
         ? [
+            ['btn-basic-atk', 'equip_mage_weapon'],
             ['btn-open-char', 'equip_mage_helmet'],
             ['btn-open-bag', 'equip_mage_armor'],
             ['btn-open-smith', 'equip_mage_weapon'],
@@ -311,17 +318,20 @@ export class HudOverlayController {
             ]
         : vm.heroClass === 'blade'
           ? [
+              ['btn-basic-atk', 'equip_blade_weapon'],
               ['btn-open-char', 'equip_blade_helmet'],
               ['btn-open-bag', 'equip_blade_armor'],
               ['btn-open-smith', 'equip_blade_weapon'],
             ]
           : vm.heroClass === 'assassin'
             ? [
+                ['btn-basic-atk', 'equip_assassin_weapon'],
                 ['btn-open-char', 'equip_assassin_helmet'],
                 ['btn-open-bag', 'equip_assassin_armor'],
                 ['btn-open-smith', 'equip_assassin_weapon'],
               ]
           : [
+              ['btn-basic-atk', 'equip_weapon'],
               ['btn-open-char', 'equip_helmet'],
               ['btn-open-bag', 'equip_armor'],
               ['btn-open-smith', 'equip_weapon'],
@@ -459,7 +469,7 @@ export class HudOverlayController {
       this.overlayTitle.textContent = '重伤撤退至安息镇…';
       this.overlayDesc.innerHTML =
         `你在与裂隙魔物的激战中力竭倒下，澄月用传送石将你救回了安息镇。<br/><br/>` +
-        `提示：按 <strong>Q/W</strong> 喝红蓝药水，按 <strong>2</strong> 开启圣盾霸体，找铁匠·铁砧强化武器后再战！`;
+        `提示：按 <strong>1/2</strong>（或 Q/W）喝红蓝药水，按 <strong>S</strong> 开启护盾/霸体，找铁匠·铁砧强化武器后再战！`;
       this.overlayCta.textContent = '返回安息镇休整';
     } else {
       this.fullOverlay.classList.add('hidden');
