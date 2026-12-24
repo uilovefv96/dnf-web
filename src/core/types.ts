@@ -2,12 +2,21 @@ export type FeedbackTier = 'small' | 'medium' | 'large';
 export type HeroClassId = 'knight' | 'mage' | 'assassin' | 'blade';
 export type RuneChoice = 'A' | 'B';
 export type TowerAffixId = 'fury' | 'fortified' | 'haste' | 'treasure';
+export type PetId = 'star_dragon' | 'moon_cat' | 'sakura_spirit';
+export type WingId = 'none' | 'seraph_gold' | 'abyss_crimson' | 'starlight_ice';
 
 export interface SkillRuneLoadout {
   s1: RuneChoice;
   s2: RuneChoice;
   s3: RuneChoice;
   s4: RuneChoice;
+}
+
+export interface SkillLevelLoadout {
+  s1: number;
+  s2: number;
+  s3: number;
+  s4: number;
 }
 
 export type SkillId =
@@ -53,6 +62,7 @@ export type EnemyTypeId =
   | 'skeleton_archer'
   | 'elite_knight'
   | 'abyss_pillar'
+  | 'training_dummy'
   | 'boss_malakor'
   | 'boss_wraith'
   | 'boss_golem'
@@ -61,7 +71,7 @@ export type EnemyTypeId =
 export interface EnemyDef {
   id: EnemyTypeId;
   nameZh: string;
-  kind: 'minion' | 'ranged' | 'elite' | 'boss' | 'pillar';
+  kind: 'minion' | 'ranged' | 'elite' | 'boss' | 'pillar' | 'dummy';
   maxHp: number;
   hpBars?: number;
   maxArmor: number;
@@ -85,7 +95,7 @@ export interface RoomWaveSpawn {
 export interface RoomDef {
   id: string;
   nameZh: string;
-  theme: 'ruins' | 'altar' | 'throne' | 'crypt' | 'volcano' | 'raid';
+  theme: 'ruins' | 'altar' | 'throne' | 'crypt' | 'volcano' | 'raid' | 'training';
   isBossRoom?: boolean;
   waves: RoomWaveSpawn[][];
 }
@@ -104,6 +114,10 @@ export type ActorState = 'idle' | 'run' | 'jump' | 'dodge' | 'attack' | 'hurt' |
 export interface PlayerState {
   heroClass: HeroClassId;
   runes: SkillRuneLoadout;
+  skillLevels: SkillLevelLoadout;
+  activePet: PetId;
+  petCooldown: number;
+  petBuffTimer: number;
   x: number;
   y: number;
   z: number;
@@ -229,6 +243,7 @@ export interface ProjectileState {
   piercing: boolean;
   hitIds: number[];
   style: 'dark_wave' | 'shadow_arrow' | 'arcane_bolt' | 'lightning_chain' | 'star_beam' | 'venom_dart' | 'crimson_wave';
+  sourceSkill?: SkillId;
 }
 
 export type HazardKind = 'eclipse_pillar' | 'phantom_flame' | 'magma_eruption';
@@ -274,6 +289,7 @@ export type SimEvent =
       airborne?: boolean;
       otg?: boolean;
       groggy?: boolean;
+      sourceSkill?: SkillId | 'pet' | 'starfall';
     }
   | {
       type: 'skill_cast';
@@ -368,6 +384,13 @@ export type SimEvent =
       y: number;
     }
   | {
+      type: 'pet_skill';
+      petId: PetId;
+      x: number;
+      y: number;
+      pulledCount: number;
+    }
+  | {
       type: 'jump' | 'land';
       x: number;
       y: number;
@@ -380,6 +403,7 @@ export interface InputSnapshot {
   down: boolean;
   jumpPressed: boolean;
   dodgePressed?: boolean;
+  petSkillPressed?: boolean;
   attackPressed: boolean;
   upperPressed: boolean;
   qPressed: boolean;

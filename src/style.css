@@ -788,8 +788,17 @@ body {
 /* === Inventory & Equipment Layout === */
 .inv-layout {
   display: grid;
-  grid-template-columns: 1fr 228px;
-  gap: 18px;
+  grid-template-columns: 1fr 240px;
+  gap: 16px;
+  max-height: 548px;
+  overflow: hidden;
+}
+
+.inv-left-pane,
+.inv-right-pane {
+  max-height: 548px;
+  overflow-y: auto;
+  padding-right: 4px;
 }
 
 .inv-paperdoll {
@@ -1371,6 +1380,164 @@ body {
   opacity: 0.55;
 }
 
+/* === Live DPS Widget, SP Tree, Codex, Pet/Wings & Gear Inheritance === */
+#hud-dps-panel {
+  position: absolute;
+  top: 224px;
+  right: 16px;
+  width: 226px;
+  padding: 9px 11px;
+  border-radius: 10px;
+  background: rgba(14, 10, 24, 0.86);
+  border: 1.5px solid rgba(212, 175, 55, 0.55);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
+  pointer-events: auto;
+  z-index: 30;
+  color: #f8fafc;
+}
+
+#hud-dps-panel.hidden {
+  display: none;
+}
+
+.dps-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  font-weight: 800;
+  color: #fde047;
+  margin-bottom: 4px;
+}
+
+.dps-reset-btn {
+  padding: 2px 7px;
+  border-radius: 5px;
+  border: 1px solid rgba(253, 224, 71, 0.5);
+  background: rgba(88, 52, 24, 0.72);
+  color: #fef08a;
+  font-size: 10px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.dps-metrics {
+  font-size: 11px;
+  color: #e2e8f0;
+  margin-bottom: 6px;
+  font-weight: 700;
+}
+
+.dps-bars-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.dps-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 10px;
+}
+
+.dps-row-top {
+  display: flex;
+  justify-content: space-between;
+  color: #cbd5e1;
+}
+
+.dps-bar-track {
+  width: 100%;
+  height: 5px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.1);
+  overflow: hidden;
+}
+
+.dps-bar-fill {
+  height: 100%;
+  border-radius: 3px;
+  background: linear-gradient(90deg, #f59e0b, #f43f5e);
+}
+
+.gamepad-pill {
+  border-color: #4ade80 !important;
+  color: #86efac !important;
+}
+
+.sp-lv-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 3px;
+  font-size: 10px;
+  color: #67e8f9;
+}
+
+.sp-plus-btn {
+  padding: 0 6px;
+  border-radius: 4px;
+  border: 1px solid #38bdf8;
+  background: rgba(14, 116, 144, 0.6);
+  color: #ffffff;
+  font-size: 10px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.sp-plus-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.codex-card {
+  padding: 6px 8px;
+  border-radius: 7px;
+  background: rgba(42, 20, 68, 0.72);
+  border: 1px solid rgba(192, 132, 252, 0.45);
+  font-size: 11px;
+  color: #f3e8ff;
+}
+
+.codex-card strong {
+  color: #fde047;
+}
+
+.cosmetic-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+}
+
+.inherit-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  max-height: 220px;
+  overflow-y: auto;
+  margin-top: 8px;
+}
+
+.inherit-target-btn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 7px 9px;
+  border-radius: 8px;
+  border: 1px solid rgba(212, 175, 55, 0.4);
+  background: rgba(26, 20, 42, 0.92);
+  color: #f8fafc;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.inherit-target-btn:hover {
+  border-color: #fde047;
+}
+
 .cutin-speedlines {
   position: absolute;
   inset: 0;
@@ -1546,8 +1713,8 @@ body {
 
 .smith-tabs {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 6px;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 5px;
   margin-bottom: 12px;
 }
 
@@ -1978,9 +2145,9 @@ body {
 
 .set-bonus-strip {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 6px;
-  margin-bottom: 10px;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 5px;
+  margin-bottom: 8px;
 }
 
 .set-tier-pill {

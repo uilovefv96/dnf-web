@@ -9,22 +9,28 @@ import {
 import { GameFeelController } from '../../core/feel';
 import {
   CLASS_META,
+  collectCodexFromItems,
   computeEnemyCombatPower,
   computeHeroStats,
   createDefaultRunesByClass,
+  createDefaultSkillLevels,
   createStarterInventory,
   DIFFICULTY_META,
   expForNextLevel,
   generateDungeonLoot,
+  getAvailableSp,
   getTowerFloorConfig,
   grantExperience,
   MATERIAL_META,
+  MAX_SKILL_LEVEL,
+  PET_META,
   RARITY_META,
   rollMonsterLootDrop,
   sellBackpackItems,
   SKILL_RUNE_DEFS,
   syncActiveClassEquipment,
   TITLE_META,
+  WING_META,
   type DungeonDifficulty,
   type EquipItem,
   type MaterialKey,
@@ -44,7 +50,17 @@ import {
   stepSimulation,
   type WorldRunState,
 } from '../../core/simulation';
-import type { EnemyState, HeroClassId, InputSnapshot, RuneChoice, SimEvent, SkillRuneLoadout } from '../../core/types';
+import type {
+  EnemyState,
+  HeroClassId,
+  InputSnapshot,
+  PetId,
+  RuneChoice,
+  SimEvent,
+  SkillLevelLoadout,
+  SkillRuneLoadout,
+  WingId,
+} from '../../core/types';
 import storyJson from '../../data/story.json';
 import { arcadeSound } from '../audio';
 import { charSelectOverlay } from '../charSelectOverlay';
@@ -52,6 +68,9 @@ import { hudOverlay, type MinimapDot } from '../hudOverlay';
 import { rpgPanels } from '../rpgPanels';
 import { DnfVfxEngine } from '../vfxEngine';
 import { ensureDungeonAssetsLoaded } from '../systems/AssetLoader';
+import { DpsTracker } from '../systems/DpsTracker';
+import { GamepadInputManager } from '../systems/GamepadInput';
+import { PetWingRenderer } from '../systems/PetWingRenderer';
 import { AccountSaveManager } from '../systems/SaveManager';
 import { CombatVfxPools } from '../systems/VfxPools';
 
@@ -313,13 +332,19 @@ export default class PlayScene extends Phaser.Scene {
   public run!: WorldRunState;
   public feel!: GameFeelController;
   private vfxEngine!: DnfVfxEngine;
-  public dungeonKind: 'wilds' | 'crypt' | 'volcano' | 'trials' | 'raid' = 'wilds';
+  public dungeonKind: 'wilds' | 'crypt' | 'volcano' | 'trials' | 'raid' | 'training' = 'wilds';
   private activeTitle: TitleId = 'guardian';
   private unlockedTitles: TitleId[] = ['guardian'];
   private abyssPillarsBroken = 0;
   private apostleCleared = false;
-  private heroTitleText!: Phaser.GameObjects.Text;
+  private skillLevels: SkillLevelLoadout = createDefaultSkillLevels();
+  private activePet: PetId = 'star_dragon';
+  private activeWing: WingId = 'seraph_gold';
+  private gamepad = new GamepadInputManager();
+  private dpsTracker = new DpsTracker();
+  private petWingRenderer!: PetWingRenderer;
   private safeZoneText!: Phaser.GameObjects.Text;
+  private lastGamepadConnected = false;
   private floorLoots: FloorLoot[] = [];
   private floorLootSeq = 1;
 
@@ -378,6 +403,7 @@ export default class PlayScene extends Phaser.Scene {
   private pending = {
     jump: false,
     dodge: false,
+    petSkill: false,
     attack: false,
     upper: false,
     s1: false,
@@ -483,6 +509,9 @@ export default class PlayScene extends Phaser.Scene {
     this.heroClass = slot.heroClass;
     this.highestTowerFloor = slot.highestTowerFloor ?? 0;
     this.runesByClass = slot.runesByClass ?? createDefaultRunesByClass();
+    this.skillLevels = slot.skillLevels ? { ...slot.skillLevels } : createDefaultSkillLevels();
+    this.activePet = slot.activePet ?? 'star_dragon';
+    this.activeWing = slot.activeWing ?? 'seraph_gold';
     this.activeTitle = slot.activeTitle ?? 'guardian';
     this.unlockedTitles =
       slot.unlockedTitles && slot.unlockedTitles.length > 0 ? [...slot.unlockedTitles] : ['guardian'];
@@ -493,6 +522,41 @@ export default class PlayScene extends Phaser.Scene {
     this.inventory = slot.inventory;
     syncActiveClassEquipment(this.inventory, this.heroClass);
     this.bounties = slot.bounties ?? createInitialBountyState();
+    this.syncCodexFromInventory(false);
+  }
+
+  private getEpicCodex(): string[] {
+    if (!this.saveManager) return [];
+    if (!this.saveManager.account.epicCodex) {
+      this.saveManager.account.epicCodex = [];
+    }
+    return this.saveManager.account.epicCodex;
+  }
+
+  private syncCodexFromInventory(announce = true): void {
+    const codex = this.getEpicCodex();
+    const allItems: Array<EquipItem | null | undefined> = [
+      ...Object.values(this.inventory.equipped),
+      ...this.inventory.backpack,
+      ...this.inventory.stash,
+    ];
+    if (this.inventory.equippedByClass) {
+      for (const eq of Object.values(this.inventory.equippedByClass)) {
+        if (eq) allItems.push(...Object.values(eq));
+      }
+    }
+    const newly = collectCodexFromItems(codex, allItems);
+    if (announce && newly.length > 0) {
+      hudOverlay.showBanner(`📖 账号史诗图鉴新点亮 +${newly.length}（已收集 ${codex.length}/96，全角色永久加属性！）`);
+    }
+  }
+
+  private getHeroBuildExtras() {
+    return {
+      activePet: this.activePet,
+      activeWing: this.activeWing,
+      codexCount: this.getEpicCodex().length,
+    };
   }
 
   public persistProgress(): void {
@@ -517,6 +581,9 @@ export default class PlayScene extends Phaser.Scene {
         slot.heroClass = this.heroClass;
         slot.highestTowerFloor = this.highestTowerFloor;
         slot.runesByClass = this.runesByClass;
+        slot.skillLevels = { ...this.skillLevels };
+        slot.activePet = this.activePet;
+        slot.activeWing = this.activeWing;
         slot.activeTitle = this.activeTitle;
         slot.unlockedTitles = [...this.unlockedTitles];
         slot.abyssPillarsBroken = this.abyssPillarsBroken;
@@ -585,11 +652,14 @@ export default class PlayScene extends Phaser.Scene {
       this.alloc,
       this.heroClass,
       this.activeTitle,
+      this.getHeroBuildExtras(),
     );
     const prevMaxHp = p.maxHp;
     const prevMaxMp = p.maxMp;
     p.heroClass = this.heroClass;
     p.runes = { ...(this.runesByClass[this.heroClass] ?? { s1: 'A', s2: 'A', s3: 'A', s4: 'A' }) };
+    p.skillLevels = { ...this.skillLevels };
+    p.activePet = this.activePet;
     p.maxHp = stats.maxHp;
     p.maxMp = stats.maxMp;
     if (fullRestore) {
@@ -664,17 +734,7 @@ export default class PlayScene extends Phaser.Scene {
       .setDepth(1000);
 
     this.vfxEngine = new DnfVfxEngine(this);
-    this.heroTitleText = this.add
-      .text(0, 0, '', {
-        fontFamily: 'system-ui, "Microsoft YaHei", sans-serif',
-        fontSize: '13px',
-        fontStyle: 'bold',
-        color: '#fde047',
-        stroke: '#12081a',
-        strokeThickness: 4,
-      })
-      .setOrigin(0.5, 1)
-      .setDepth(960);
+    this.petWingRenderer = new PetWingRenderer(this);
     this.safeZoneText = this.add
       .text(0, 0, '', {
         fontFamily: 'system-ui, "Microsoft YaHei", sans-serif',
@@ -764,7 +824,10 @@ export default class PlayScene extends Phaser.Scene {
         return;
       }
       if (this.mode === 'dungeon') {
-        if (c === 'Space') this.pending.jump = true;
+        if (c === 'Tab') {
+          ev.preventDefault();
+          this.pending.petSkill = true;
+        } else if (c === 'Space') this.pending.jump = true;
         else if (c === 'ShiftLeft' || c === 'ShiftRight') this.pending.dodge = true;
         else if (c === 'KeyU' || c === 'KeyX') this.pending.attack = true;
         else if (c === 'KeyI' || c === 'KeyZ') this.pending.upper = true;
@@ -837,6 +900,12 @@ export default class PlayScene extends Phaser.Scene {
         rpgPanels.close();
         this.openTowerModal();
       },
+      onResetTrainingDps: () => {
+        this.dpsTracker.reset(this.dungeonKind === 'training');
+        arcadeSound.playPickup(false);
+        hudOverlay.showBanner('🎯 已重置 20 秒打桩 DPS 计时器，开始攻击即可重测！');
+        this.pushHud();
+      },
       onSelectClass: (cls) => this.setHeroClass(cls),
     });
 
@@ -897,6 +966,40 @@ export default class PlayScene extends Phaser.Scene {
         const opt = SKILL_RUNE_DEFS[this.heroClass][slot][choice === 'B' ? 1 : 0];
         hudOverlay.showBanner(`✦ 符文切换：【${opt.nameZh}】(${opt.effectZh})`);
       },
+      getHeroLevel: () => this.heroLevel,
+      getSkillLevels: () => this.skillLevels,
+      onUpgradeSkill: (slot: keyof SkillLevelLoadout) => {
+        const avail = getAvailableSp(this.heroLevel, this.skillLevels);
+        if (avail <= 0 || this.skillLevels[slot] >= MAX_SKILL_LEVEL) return;
+        this.skillLevels[slot] += 1;
+        this.syncPlayerStatsToRun(false);
+        this.persistProgress();
+        arcadeSound.playPickup(true);
+        hudOverlay.showBanner(`✦ 技能升级成功！${slot.toUpperCase()} 升至 Lv.${this.skillLevels[slot]}（伤害与范围提升！）`);
+      },
+      onResetSkills: () => {
+        this.skillLevels = createDefaultSkillLevels();
+        this.syncPlayerStatsToRun(false);
+        this.persistProgress();
+        hudOverlay.showBanner('✦ 已免费重置全部 SP 技能点！');
+      },
+      getActivePet: () => this.activePet,
+      onSelectPet: (pet: PetId) => {
+        this.activePet = pet;
+        this.syncPlayerStatsToRun(false);
+        this.persistProgress();
+        this.pushHud();
+        hudOverlay.showBanner(`🐉 已切换战斗宠物【${PET_META[pet].nameZh}】· 副本中按 Tab 释放宠物技！`);
+      },
+      getActiveWing: () => this.activeWing,
+      onSelectWing: (wing: WingId) => {
+        this.activeWing = wing;
+        this.syncPlayerStatsToRun(false);
+        this.persistProgress();
+        this.pushHud();
+        hudOverlay.showBanner(`✦ 已佩戴天空光翼【${WING_META[wing].nameZh}】！`);
+      },
+      getEpicCodex: () => this.getEpicCodex(),
       getGold: () => this.townGold,
       setGold: (g) => {
         this.townGold = g;
@@ -1122,7 +1225,7 @@ export default class PlayScene extends Phaser.Scene {
   }
 
   public enterDungeon(
-    kind: 'wilds' | 'crypt' | 'volcano' | 'trials' | 'raid',
+    kind: 'wilds' | 'crypt' | 'volcano' | 'trials' | 'raid' | 'training',
     diff: DungeonDifficulty = this.difficulty,
   ): void {
     if (this.loadingDungeon) return;
@@ -1141,9 +1244,10 @@ export default class PlayScene extends Phaser.Scene {
   }
 
   private startDungeonAfterLoad(
-    kind: 'wilds' | 'crypt' | 'volcano' | 'trials' | 'raid',
+    kind: 'wilds' | 'crypt' | 'volcano' | 'trials' | 'raid' | 'training',
     diff: DungeonDifficulty,
   ): void {
+    this.dpsTracker.reset(kind === 'training');
     this.clearFloorLoots();
     this.activeTowerFloor = 0;
     this.dungeonKind = kind;
@@ -1183,6 +1287,11 @@ export default class PlayScene extends Phaser.Scene {
       enterRoom(this.run, 4);
       this.bgImage.setTexture('bg_volcano').setDisplaySize(WORLD_W, WORLD_H);
       hudOverlay.showBanner(`炽焰矿坑【${dMeta.labelZh}】 · 熔岩巨像·伊格尼斯苏醒！`);
+    } else if (kind === 'training') {
+      enterRoom(this.run, 6);
+      this.bgImage.setTexture('bg_sanctum').setDisplaySize(WORLD_W, WORLD_H);
+      arcadeSound.setBgmMode('dungeon');
+      hudOverlay.showBanner('🎯 修炼场已就绪！攻击泰坦打桩沙袋开始 20 秒秒伤（DPS）爆发测试（按 Tab 可放宠物技）');
     } else if (kind === 'raid') {
       enterRoom(this.run, 5);
       this.bgImage.setTexture('bg_raid').setDisplaySize(WORLD_W, WORLD_H);
@@ -1318,6 +1427,7 @@ export default class PlayScene extends Phaser.Scene {
     cfg: ReturnType<typeof getTowerFloorConfig>,
     targetKind: 'volcano' | 'crypt' | 'trials',
   ): void {
+    this.dpsTracker.reset(false);
     this.clearFloorLoots();
     this.activeTowerFloor = cfg.floor;
     this.difficulty = cfg.floor >= 5 ? 'inferno' : cfg.floor >= 2 ? 'abyss' : 'normal';
@@ -1420,6 +1530,7 @@ export default class PlayScene extends Phaser.Scene {
         choices: [
           { label: '♛ 使徒团本 · 虚空使徒圣殿（安全区机制·爆使徒称号！）', primary: true, onSelect: () => this.openDifficultyModal('raid') },
           { label: '❖ 无尽深渊爬塔（2层起含深渊柱·刷终极神话装！）', primary: true, onSelect: () => this.openTowerModal() },
+          { label: '🎯 修炼场 · 20 秒打桩测秒伤（实时技能伤害占比）', primary: true, onSelect: () => this.enterDungeon('training', 'normal') },
           { label: '晨风原野（野外清剿 → 深渊恶魔柱）', onSelect: () => this.openDifficultyModal('wilds') },
           { label: '✦ 新秘境 · 紫藤古墓（亡灵圣骑）', onSelect: () => this.openDifficultyModal('crypt') },
           { label: '✦ 新秘境 · 炽焰矿坑（熔岩巨像）', onSelect: () => this.openDifficultyModal('volcano') },
@@ -1622,109 +1733,34 @@ export default class PlayScene extends Phaser.Scene {
     this.dustPuffs = next;
   }
 
-  private renderHeroAura(cx: number, cy: number): void {
-    const a = this.auraLayer;
-    a.clear();
+  private renderHeroAura(cx: number, cy: number, dt = 0.016): void {
+    this.auraLayer.clear();
     const stats = computeHeroStats(
       this.inventory,
       this.weaponPlus,
       this.alloc,
       this.heroClass,
       this.activeTitle,
+      this.getHeroBuildExtras(),
     );
-    const t = this.animClock;
-    const centerY = cy - 58;
-
-    // Floating DNF Prestige Title overhead!
-    if (this.heroTitleText) {
-      const tMeta = TITLE_META[this.activeTitle] ?? TITLE_META.guardian;
-      const showTitle = this.mode === 'town' || this.mode === 'dungeon';
-      this.heroTitleText
-        .setVisible(showTitle)
-        .setText(tMeta.nameZh)
-        .setColor(tMeta.color)
-        .setPosition(Math.round(cx), Math.round(cy - 146 + Math.sin(t * 2.8) * 2.5));
-    }
-
-    // DNF Weapon Enhancement Glow Aura (+10 / +12 / +15)!
-    if (stats.weaponGlowTier >= 1) {
-      const facing = this.mode === 'dungeon' ? this.run.player.facing : this.heroSprite.flipX ? -1 : 1;
-      const wx = cx + facing * 34;
-      const wy = cy - 62;
-      if (stats.weaponGlowTier === 1) {
-        // +10..+11: Radiant Violet-Blue Weapon Shimmer
-        a.fillStyle(0x38bdf8, 0.22 + Math.sin(t * 6) * 0.08);
-        a.fillCircle(wx, wy, 20 + Math.sin(t * 5) * 3);
-        a.lineStyle(2, 0xc084fc, 0.72);
-        a.strokeCircle(wx, wy, 24);
-      } else if (stats.weaponGlowTier === 2) {
-        // +12..+14: Blazing Golden Flame Weapon Halo!
-        a.fillStyle(0xfbbf24, 0.28 + Math.sin(t * 7) * 0.09);
-        a.fillCircle(wx, wy, 26 + Math.sin(t * 6) * 4);
-        a.lineStyle(3, 0xfde047, 0.9);
-        a.beginPath();
-        a.arc(wx, wy, 30, t * 4.2, t * 4.2 + Math.PI * 1.4, false);
-        a.strokePath();
-      } else {
-        // +15+: Ultimate Crimson-Gold Dragon Radiance!
-        a.fillStyle(0xf43f5e, 0.32 + Math.sin(t * 9) * 0.1);
-        a.fillCircle(wx, wy, 34 + Math.sin(t * 8) * 5);
-        a.lineStyle(3.5, 0xfde047, 0.95);
-        a.beginPath();
-        a.arc(wx, wy, 38, t * 5.2, t * 5.2 + Math.PI * 1.5, false);
-        a.strokePath();
-        a.lineStyle(2.5, 0xfb7185, 0.9);
-        a.beginPath();
-        a.arc(wx, wy, 32, -t * 4.4, -t * 4.4 + Math.PI * 1.2, false);
-        a.strokePath();
-      }
-    }
-
-    // Prestige Title Cosmetic Foot Halo
-    if (this.activeTitle !== 'guardian') {
-      const tMeta = TITLE_META[this.activeTitle];
-      a.lineStyle(2.5, tMeta.glowHex, 0.75 + Math.sin(t * 4) * 0.18);
-      a.strokeEllipse(cx, cy + 4, 92 + Math.sin(t * 3.5) * 6, 28 + Math.sin(t * 3.5) * 2);
-    }
-
-    if (stats.auraTier === 0) return;
-
-    if (stats.auraTier === 1) {
-      // Warm golden knight aura
-      a.lineStyle(2.5, 0xfacc15, 0.5 + Math.sin(t * 4) * 0.15);
-      a.strokeCircle(cx, centerY, 56 + Math.sin(t * 3) * 3);
-      return;
-    }
-
-    // Tier 2: Reference-style Frost-Blue + Golden Flame double rotating radiant halo!
-    const pulse = Math.sin(t * 4.5) * 3;
-    a.fillStyle(0xfbbf24, 0.14);
-    a.fillCircle(cx, centerY, 54 + pulse);
-
-    // Outer ice-blue energy ring
-    a.lineStyle(3.5, 0x67e8f9, 0.88);
-    a.strokeCircle(cx, centerY, 62 + pulse);
-    a.lineStyle(1.5, 0xe0f2fe, 0.95);
-    a.strokeCircle(cx, centerY, 58 + pulse);
-
-    // Inner golden flame ring with rotating arcs
-    a.lineStyle(3, 0xfbbf24, 0.9);
-    a.beginPath();
-    a.arc(cx, centerY, 50, t * 2.2, t * 2.2 + Math.PI * 1.35, false);
-    a.strokePath();
-    a.lineStyle(2.5, 0xfef08a, 0.85);
-    a.beginPath();
-    a.arc(cx, centerY, 44, -t * 2.8, -t * 2.8 + Math.PI * 1.15, false);
-    a.strokePath();
-
-    // 6 orbiting luminous starlight sparks
-    for (let i = 0; i < 6; i++) {
-      const ang = t * 2.4 + (Math.PI * 2 * i) / 6;
-      const sx = cx + Math.cos(ang) * (60 + pulse);
-      const sy = centerY + Math.sin(ang) * (54 + pulse);
-      a.fillStyle(i % 2 === 0 ? 0xa5f3fc : 0xfef08a, 0.95);
-      a.fillCircle(sx, sy, i % 2 === 0 ? 3.2 : 2.6);
-    }
+    const facing: 1 | -1 =
+      this.mode === 'dungeon' ? this.run.player.facing : this.heroSprite.flipX ? -1 : 1;
+    this.petWingRenderer?.render(
+      {
+        cx,
+        cy,
+        facing,
+        time: this.animClock,
+        visible: this.mode === 'town' || this.mode === 'dungeon',
+        auraTier: stats.auraTier,
+        weaponGlowTier: stats.weaponGlowTier,
+        activeTitle: this.activeTitle,
+        activePet: this.activePet,
+        activeWing: this.activeWing,
+        petBuffActive: this.mode === 'dungeon' && this.run.player.petBuffTimer > 0,
+      },
+      dt,
+    );
   }
 
   private renderDoves(dt: number, g: Phaser.GameObjects.Graphics): void {
@@ -1936,7 +1972,7 @@ export default class PlayScene extends Phaser.Scene {
     }
     this.updateAfterimages(dt);
 
-    this.renderHeroAura(this.townX, this.townY);
+    this.renderHeroAura(this.townX, this.townY, dt);
     this.vfxLayer.clear();
     this.renderDustPuffs(dt, this.vfxLayer);
     this.renderDoves(dt, this.vfxLayer);
@@ -1944,22 +1980,26 @@ export default class PlayScene extends Phaser.Scene {
   }
 
   private updateDungeon(unscaledDt: number): void {
+    const gp = this.gamepad.poll();
+    this.lastGamepadConnected = gp.connected;
     const input: InputSnapshot = {
-      left: this.keys.left.isDown || this.keys.a.isDown,
-      right: this.keys.right.isDown || this.keys.d.isDown,
-      up: this.keys.up.isDown || this.keys.w.isDown,
-      down: this.keys.down.isDown || this.keys.s.isDown,
-      jumpPressed: this.pending.jump,
-      dodgePressed: this.pending.dodge,
-      attackPressed: this.pending.attack,
-      upperPressed: this.pending.upper,
-      qPressed: this.pending.s1,
-      wPressed: this.pending.s2,
-      ePressed: this.pending.s3,
-      rPressed: this.pending.s4,
+      left: this.keys.left.isDown || this.keys.a.isDown || Boolean(gp.snapshot.left),
+      right: this.keys.right.isDown || this.keys.d.isDown || Boolean(gp.snapshot.right),
+      up: this.keys.up.isDown || this.keys.w.isDown || Boolean(gp.snapshot.up),
+      down: this.keys.down.isDown || this.keys.s.isDown || Boolean(gp.snapshot.down),
+      jumpPressed: this.pending.jump || Boolean(gp.snapshot.jumpPressed),
+      dodgePressed: this.pending.dodge || Boolean(gp.snapshot.dodgePressed),
+      petSkillPressed: this.pending.petSkill || Boolean(gp.snapshot.petSkillPressed),
+      attackPressed: this.pending.attack || Boolean(gp.snapshot.attackPressed),
+      upperPressed: this.pending.upper || Boolean(gp.snapshot.upperPressed),
+      qPressed: this.pending.s1 || Boolean(gp.snapshot.qPressed),
+      wPressed: this.pending.s2 || Boolean(gp.snapshot.wPressed),
+      ePressed: this.pending.s3 || Boolean(gp.snapshot.ePressed),
+      rPressed: this.pending.s4 || Boolean(gp.snapshot.rPressed),
     };
     this.pending.jump = false;
     this.pending.dodge = false;
+    this.pending.petSkill = false;
     this.pending.attack = false;
     this.pending.upper = false;
     this.pending.s1 = false;
@@ -1969,6 +2009,7 @@ export default class PlayScene extends Phaser.Scene {
 
     const simDt = this.feel.step(unscaledDt);
     if (simDt > 0) {
+      this.dpsTracker.tick(simDt);
       const events = stepSimulation(this.run, input, simDt);
       this.handleDungeonEvents(events);
     }
@@ -2684,6 +2725,7 @@ export default class PlayScene extends Phaser.Scene {
           const isMage = this.heroClass === 'mage';
           const isAssassin = this.heroClass === 'assassin';
           const isBlade = this.heroClass === 'blade';
+          this.dpsTracker.recordHit(ev.damage, ev.sourceSkill);
           arcadeSound.playHit(Boolean(ev.crit), Boolean(ev.crit || ev.armorBroken));
           this.feel.trigger(ev.tier);
           const impactCol = ev.armorBroken
@@ -2745,6 +2787,23 @@ export default class PlayScene extends Phaser.Scene {
             Boolean(ev.crit),
           );
         }
+      } else if (ev.type === 'pet_skill') {
+        const sx = simXToScreen(ev.x);
+        const sy = simYToScreen(ev.y);
+        const pMeta = PET_META[ev.petId];
+        arcadeSound.playSkill(true);
+        this.feel.addTrauma(0.36);
+        this.vfxEngine.spawnGroundMagicCircle({ x: sx, y: sy + 4, color: pMeta.glowHex, scale: 2.2, maxLife: 0.9, rotSpeed: 90 });
+        this.vfxEngine.spawnImpactBurst(sx, sy - 42, pMeta.glowHex, 1.75, 0.36);
+        this.vfxEngine.emitParticles({
+          x: sx,
+          y: sy - 40,
+          count: 30,
+          colors: [pMeta.glowHex, 0xfef08a, 0xffffff],
+          speedMax: 320,
+          texture: 'vfx_star_burst',
+        });
+        this.spawnFloatText(sx, sy - 108, `${pMeta.nameZh} · ${pMeta.skillNameZh}!`, pMeta.color, true);
       } else if (ev.type === 'ground_bounce') {
         const bx = simXToScreen(ev.x);
         const by = simYToScreen(ev.y);
@@ -2812,6 +2871,7 @@ export default class PlayScene extends Phaser.Scene {
           this.persistProgress();
         }
 
+        if (ev.enemyKind === 'dummy') continue;
         // Real EXP + Gold + Glowing Sky-Beam Equipment & Material Drops (matched to active class & Tower floor!)
         const loot = rollMonsterLootDrop(ev.enemyKind, this.difficulty, Math.random, this.heroClass, this.activeTowerFloor);
         this.townGold += loot.gold;
@@ -2831,6 +2891,7 @@ export default class PlayScene extends Phaser.Scene {
         }
 
         loot.equips.forEach((eq, idx) => {
+          collectCodexFromItems(this.getEpicCodex(), [eq]);
           const offsetX = (idx - (loot.equips.length - 1) / 2) * 74 + (Math.random() - 0.5) * 24;
           this.spawnFloorEquipLoot(
             Phaser.Math.Clamp(sx + offsetX, 110, WORLD_W - 110),
@@ -2856,6 +2917,7 @@ export default class PlayScene extends Phaser.Scene {
           ev.kind === 'epic_blade',
         );
       } else if (ev.type === 'starfall_proc') {
+        this.dpsTracker.recordHit(ev.damage, 'starfall');
         const sx = simXToScreen(ev.x);
         const sy = simYToScreen(ev.y) - 48;
         this.slashes.push({ x: sx, y: sy, facing: 1, vfx: 'starfall_bolt', life: 0, maxLife: 0.36 });
@@ -3106,7 +3168,7 @@ export default class PlayScene extends Phaser.Scene {
     }
 
     this.updateAfterimages(dt);
-    this.renderHeroAura(px, py - pz);
+    this.renderHeroAura(px, py - pz, dt);
 
     // Enemy HD Animated Sprites (walk cycle + telegraph windup + strike + Boss Nova/Charge VFX!)
     const bars = this.enemyBars;
@@ -3137,6 +3199,12 @@ export default class PlayScene extends Phaser.Scene {
         g.strokeEllipse(ex, ey + 5, 118 + Math.sin(this.animClock * 6) * 8, 36);
         g.lineStyle(2, 0xfde047, 0.8);
         g.strokeEllipse(ex, ey + 5, 86, 26);
+      } else if (e.kind === 'dummy' && e.state !== 'dead') {
+        // Golden Training Room Sandbag Target Ring
+        g.lineStyle(3.5, 0x38bdf8, 0.9);
+        g.strokeEllipse(ex, ey + 5, 126 + Math.sin(this.animClock * 4) * 5, 38);
+        g.lineStyle(2, 0xfde047, 0.85);
+        g.strokeEllipse(ex, ey + 5, 92, 28);
       }
 
       const tex = this.resolveEnemySpriteKey(e);
@@ -3153,8 +3221,8 @@ export default class PlayScene extends Phaser.Scene {
           ? 0.9
           : e.kind === 'boss'
             ? 0.84
-            : e.kind === 'pillar'
-              ? 0.78
+            : e.kind === 'pillar' || e.kind === 'dummy'
+              ? 0.82
               : e.kind === 'elite'
                 ? 0.72
                 : 0.64;
@@ -3249,6 +3317,8 @@ export default class PlayScene extends Phaser.Scene {
         spr.setTint(0x7dd3fc);
       } else if (e.enraged) {
         spr.setTint(0xff99aa);
+      } else if (e.kind === 'dummy') {
+        spr.setTint(0xfde68a);
       } else {
         spr.clearTint();
       }
@@ -3306,7 +3376,7 @@ export default class PlayScene extends Phaser.Scene {
   }
 
   private resolveEnemySpriteKey(e: EnemyState): string {
-    if (e.kind === 'pillar') return 'abyss_pillar';
+    if (e.kind === 'pillar' || e.kind === 'dummy') return 'abyss_pillar';
     const walkFrame = Math.floor(this.animClock * (e.kind === 'elite' ? 5.2 : 7.5) + e.uid) % 2;
     if (e.type === 'boss_apostle') {
       return e.state === 'attack' ? 'boss_apostle_cast' : 'boss_apostle_hover';
@@ -4216,7 +4286,14 @@ export default class PlayScene extends Phaser.Scene {
   private pushHud(): void {
     const ch = CHAPTERS[Math.min(this.chapter, CHAPTERS.length - 1)];
     const p = this.run.player;
-    const stats = computeHeroStats(this.inventory, this.weaponPlus, this.alloc, this.heroClass, this.activeTitle);
+    const stats = computeHeroStats(
+      this.inventory,
+      this.weaponPlus,
+      this.alloc,
+      this.heroClass,
+      this.activeTitle,
+      this.getHeroBuildExtras(),
+    );
     const expNeed = expForNextLevel(this.heroLevel);
     const expPct = Math.min(99, Math.floor((this.heroExp / Math.max(1, expNeed)) * 100));
     const dMeta = DIFFICULTY_META[this.difficulty];
@@ -4257,8 +4334,10 @@ export default class PlayScene extends Phaser.Scene {
           ? '安息镇'
           : this.activeTowerFloor > 0
             ? `无尽塔·第${this.activeTowerFloor}层`
-            : this.dungeonKind === 'raid'
-              ? '虚空使徒圣殿'
+            : this.dungeonKind === 'training'
+              ? '修炼场·20秒打桩'
+              : this.dungeonKind === 'raid'
+                ? '虚空使徒圣殿'
               : this.dungeonKind === 'trials'
               ? `暗月试炼殿·${dMeta.labelZh}`
               : this.dungeonKind === 'crypt'
@@ -4299,6 +4378,9 @@ export default class PlayScene extends Phaser.Scene {
       },
       shakeOn: this.feel.options.shakeStrength > 0,
       muted: arcadeSound.muted,
+      gamepadConnected: this.lastGamepadConnected,
+      dpsSummary: this.dpsTracker.getSummary(this.heroClass),
+      showLiveDps: this.dungeonKind === 'training',
       minimapDots,
       boss: boss
         ? {

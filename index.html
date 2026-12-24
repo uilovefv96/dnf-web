@@ -51,6 +51,7 @@
               <button id="btn-settings" class="mini-btn">设置</button>
               <button id="btn-mute" class="mini-btn">音效:开</button>
               <button id="btn-shake" class="mini-btn">震动:开</button>
+              <span id="gamepad-pill" class="mini-btn gamepad-pill hidden">🎮 手柄</span>
             </div>
           </div>
 
@@ -58,6 +59,16 @@
           <div id="hud-combo" class="hidden">
             <div id="combo-num">12</div>
             <div id="combo-rank">SSS COMBO!</div>
+          </div>
+
+          <!-- Live DNF DPS & Skill Damage Breakdown Widget (Training Room / Combat) -->
+          <div id="hud-dps-panel" class="hidden">
+            <div class="dps-head">
+              <span id="dps-head-title">🎯 20秒打桩 · DPS</span>
+              <button id="dps-reset-btn" class="dps-reset-btn" type="button">重置</button>
+            </div>
+            <div id="dps-metrics" class="dps-metrics">总伤 0 · DPS 0</div>
+            <div id="dps-bars-list" class="dps-bars-list"></div>
           </div>
 
           <!-- Center Stage Announcement Banner -->
@@ -263,6 +274,7 @@
                     <button id="smith-tab-enhance" class="smith-tab active">装备强化</button>
                     <button id="smith-tab-reroll" class="smith-tab">律石重随</button>
                     <button id="smith-tab-enchant" class="smith-tab">附魔宝珠</button>
+                    <button id="smith-tab-inherit" class="smith-tab">装备继承</button>
                   </div>
                   <div id="smith-detail" class="smith-detail"></div>
                 </div>

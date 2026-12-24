@@ -104,6 +104,17 @@
           { "type": "skeleton_archer", "x": 660, "y": 228 }
         ]
       ]
+    },
+    {
+      "id": "room_training",
+      "nameZh": "修炼场 · 20 秒打桩测秒伤",
+      "theme": "training",
+      "isBossRoom": false,
+      "waves": [
+        [
+          { "type": "training_dummy", "x": 580, "y": 266 }
+        ]
+      ]
     }
   ]
 }

@@ -1,8 +1,12 @@
 import Phaser from 'phaser';
 
-export type DungeonAssetKind = 'wilds' | 'crypt' | 'volcano' | 'trials' | 'raid';
+export type DungeonAssetKind = 'wilds' | 'crypt' | 'volcano' | 'trials' | 'raid' | 'training';
 
 const DUNGEON_BUNDLES: Record<DungeonAssetKind, Array<[string, string]>> = {
+  training: [
+    ['bg_sanctum', './assets/bg/sanctum_bg.webp'],
+    ['abyss_pillar', './assets/sprites/abyss_pillar.png'],
+  ],
   wilds: [
     ['bg_wilds', './assets/bg/wilds_bg.webp'],
     ['abyss_pillar', './assets/sprites/abyss_pillar.png'],
