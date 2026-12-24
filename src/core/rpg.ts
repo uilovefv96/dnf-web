@@ -1,4 +1,13 @@
-import type { EnemyTypeId, HeroClassId, RuneChoice, SkillRuneLoadout, TowerAffixId } from './types';
+import type {
+  EnemyTypeId,
+  HeroClassId,
+  PetId,
+  RuneChoice,
+  SkillLevelLoadout,
+  SkillRuneLoadout,
+  TowerAffixId,
+  WingId,
+} from './types';
 
 export type EquipSlot =
   | 'weapon'
@@ -121,6 +130,202 @@ export interface TitleDef {
   critPct: number;
   hpBonus: number;
   unlockHintZh: string;
+}
+
+export const MAX_SKILL_LEVEL = 10;
+
+export function createDefaultSkillLevels(): SkillLevelLoadout {
+  return { s1: 1, s2: 1, s3: 1, s4: 1 };
+}
+
+export function getSpentSp(levels: SkillLevelLoadout): number {
+  return (
+    Math.max(0, levels.s1 - 1) +
+    Math.max(0, levels.s2 - 1) +
+    Math.max(0, levels.s3 - 1) +
+    Math.max(0, levels.s4 - 1)
+  );
+}
+
+export function getAvailableSp(heroLevel: number, levels: SkillLevelLoadout): number {
+  const totalEarned = Math.max(2, (heroLevel - 1) * 2 + 2);
+  return Math.max(0, totalEarned - getSpentSp(levels));
+}
+
+export interface PetDef {
+  id: PetId;
+  nameZh: string;
+  color: string;
+  glowHex: number;
+  atkPct: number;
+  critPct: number;
+  cdrBonus: number;
+  counterBonus: number;
+  skillNameZh: string;
+  skillDescZh: string;
+}
+
+export const PET_META: Record<PetId, PetDef> = {
+  star_dragon: {
+    id: 'star_dragon',
+    nameZh: '🐉 星辉龙崽',
+    color: '#fbbf24',
+    glowHex: 0xf59e0b,
+    atkPct: 0.06,
+    critPct: 0.04,
+    cdrBonus: 0,
+    counterBonus: 0,
+    skillNameZh: '星焰聚灵吐息',
+    skillDescZh: 'Tab 释放：聚拢周围魔物并获得 6 秒 +18% 龙炎攻击增伤',
+  },
+  moon_cat: {
+    id: 'moon_cat',
+    nameZh: '🐱 暗月灵猫',
+    color: '#38bdf8',
+    glowHex: 0x38bdf8,
+    atkPct: 0.03,
+    critPct: 0.07,
+    cdrBonus: 0.06,
+    counterBonus: 0,
+    skillNameZh: '暗月魅影震慑',
+    skillDescZh: 'Tab 释放：破盾冲击 + 减速周围敌人，并立刻恢复 +40 MP',
+  },
+  sakura_spirit: {
+    id: 'sakura_spirit',
+    nameZh: '🌸 绯樱剑灵',
+    color: '#f472b6',
+    glowHex: 0xf43f5e,
+    atkPct: 0.08,
+    critPct: 0.03,
+    cdrBonus: 0,
+    counterBonus: 0.1,
+    skillNameZh: '千樱聚刃斩',
+    skillDescZh: 'Tab 释放：全屏吸附敌人至身前并触发高额绯樱剑气连斩',
+  },
+};
+
+export interface WingDef {
+  id: WingId;
+  nameZh: string;
+  color: string;
+  primaryHex: number;
+  secondaryHex: number;
+  atkPct: number;
+  hpBonus: number;
+}
+
+export const WING_META: Record<WingId, WingDef> = {
+  none: {
+    id: 'none',
+    nameZh: '隐藏光翼',
+    color: '#94a3b8',
+    primaryHex: 0x94a3b8,
+    secondaryHex: 0x64748b,
+    atkPct: 0,
+    hpBonus: 0,
+  },
+  seraph_gold: {
+    id: 'seraph_gold',
+    nameZh: '✦ 苍穹炽天使光翼',
+    color: '#fde047',
+    primaryHex: 0xfbbf24,
+    secondaryHex: 0xfef08a,
+    atkPct: 0.04,
+    hpBonus: 100,
+  },
+  abyss_crimson: {
+    id: 'abyss_crimson',
+    nameZh: '❖ 深渊绯红魔翼',
+    color: '#fb7185',
+    primaryHex: 0xf43f5e,
+    secondaryHex: 0xc084fc,
+    atkPct: 0.05,
+    hpBonus: 80,
+  },
+  starlight_ice: {
+    id: 'starlight_ice',
+    nameZh: '❄ 星辉极光蝶翼',
+    color: '#67e8f9',
+    primaryHex: 0x38bdf8,
+    secondaryHex: 0xe879f9,
+    atkPct: 0.04,
+    hpBonus: 120,
+  },
+};
+
+export function getCodexKey(item: EquipItem): string | null {
+  if (item.rarity !== 'legendary' && item.rarity !== 'starlight' && item.rarity !== 'mythic') {
+    return null;
+  }
+  return `${item.heroClass ?? 'knight'}:${item.slot}:${item.rarity}`;
+}
+
+export function collectCodexFromItems(
+  codex: string[],
+  items: Array<EquipItem | null | undefined>,
+): string[] {
+  const seen = new Set(codex);
+  const newlyAdded: string[] = [];
+  for (const it of items) {
+    if (!it) continue;
+    const key = getCodexKey(it);
+    if (key && !seen.has(key)) {
+      seen.add(key);
+      codex.push(key);
+      newlyAdded.push(key);
+    }
+  }
+  return newlyAdded;
+}
+
+export function computeCodexBonus(codex: string[]): {
+  count: number;
+  totalSlots: number;
+  atkPct: number;
+  hpBonus: number;
+  critPct: number;
+} {
+  const count = Math.min(96, codex.length);
+  return {
+    count,
+    totalSlots: 96, // 4 classes × 8 slots × 3 endgame rarities
+    atkPct: Number(Math.min(0.45, count * 0.012).toFixed(3)),
+    hpBonus: count * 12,
+    critPct: Number(Math.min(0.12, count * 0.003).toFixed(4)),
+  };
+}
+
+export function inheritEquipment(
+  source: EquipItem,
+  target: EquipItem,
+  currentGold: number,
+): { ok: boolean; newGold: number; reason?: string } {
+  const FEE = 150;
+  if (source.uid === target.uid) return { ok: false, newGold: currentGold, reason: '不能继承到同一件装备' };
+  if (source.slot !== target.slot) return { ok: false, newGold: currentGold, reason: '仅支持同部位装备互相继承' };
+  if ((source.heroClass ?? 'knight') !== (target.heroClass ?? 'knight')) {
+    return { ok: false, newGold: currentGold, reason: '仅支持同职业装备互相继承' };
+  }
+  if (source.enhance <= 0 && !source.enchant) {
+    return { ok: false, newGold: currentGold, reason: '源装备没有可继承的强化等级或附魔宝珠' };
+  }
+  if (currentGold < FEE) return { ok: false, newGold: currentGold, reason: `金币不足（继承需 ${FEE} G）` };
+
+  if (source.enhance > target.enhance) {
+    target.enhance = source.enhance;
+  }
+  if (source.enchant) {
+    target.enchant = source.enchant;
+  }
+  source.enhance = 0;
+  source.enchant = undefined;
+  return { ok: true, newGold: currentGold - FEE };
+}
+
+export interface HeroBuildExtras {
+  activePet?: PetId;
+  activeWing?: WingId;
+  codexCount?: number;
 }
 
 export const TITLE_META: Record<TitleId, TitleDef> = {
@@ -894,6 +1099,7 @@ export function computeHeroStats(
   alloc: StatAllocation = { str: 0, vit: 0, agi: 0 },
   heroClass?: HeroClassId,
   activeTitle: TitleId = 'guardian',
+  extras?: HeroBuildExtras,
 ): ComputedHeroStats {
   let bonusHp = 0;
   let bonusMp = 0;
@@ -927,6 +1133,11 @@ export function computeHeroStats(
   }
 
   const titleDef = TITLE_META[activeTitle] ?? TITLE_META.guardian;
+  const petDef = extras?.activePet ? PET_META[extras.activePet] : null;
+  const wingDef = extras?.activeWing ? WING_META[extras.activeWing] : null;
+  const codexBonus = computeCodexBonus(
+    extras?.codexCount ? Array.from({ length: extras.codexCount }, (_, i) => String(i)) : [],
+  );
   const weaponEnh = activeEquipped.weapon?.enhance ?? 0;
   const weaponGlowTier: 0 | 1 | 2 | 3 =
     weaponEnh >= 15 ? 3 : weaponEnh >= 12 ? 2 : weaponEnh >= 10 ? 1 : 0;
@@ -937,12 +1148,12 @@ export function computeHeroStats(
   const has6 = highTierCount >= 6;
   const has8 = highTierCount >= 8;
 
-  const counterBonusMult = (has5 ? 0.15 : 0) + enchantCounterBonus;
+  const counterBonusMult = (has5 ? 0.15 : 0) + enchantCounterBonus + (petDef?.counterBonus ?? 0);
 
   const setBonus: SetBonusSummary = {
     pieceCount: highTierCount,
     lifestealPct: (has2 ? 0.035 : 0) + enchantLifestealBonus,
-    cooldownReduction: has4 ? 0.18 : 0,
+    cooldownReduction: (has4 ? 0.18 : 0) + (petDef?.cdrBonus ?? 0),
     frostSlowEnabled: has6,
     fivePieceFormEnabled: has5,
     counterBonusMult,
@@ -957,19 +1168,23 @@ export function computeHeroStats(
     ],
   };
 
-  const maxHp = 720 + bonusHp + weaponPlusBonus * 40 + alloc.vit * 38 + titleDef.hpBonus;
+  const extraAtkPct = titleDef.atkPct + (petDef?.atkPct ?? 0) + (wingDef?.atkPct ?? 0) + codexBonus.atkPct;
+  const extraCritPct = titleDef.critPct + (petDef?.critPct ?? 0) + codexBonus.critPct;
+  const extraHp = titleDef.hpBonus + (wingDef?.hpBonus ?? 0) + codexBonus.hpBonus;
+
+  const maxHp = 720 + bonusHp + weaponPlusBonus * 40 + alloc.vit * 38 + extraHp;
   const maxMp = 240 + bonusMp + alloc.agi * 10;
   const atkPower =
     (1.0 + bonusAtk / 240 + weaponPlusBonus * 0.12 + alloc.str * 0.025) *
     setBonus.damageBonusMult *
-    (1 + titleDef.atkPct);
+    (1 + extraAtkPct);
   const critRate = Math.min(
-    0.75,
-    0.1 + bonusCrit * 0.008 + alloc.agi * 0.01 + (has2 ? 0.05 : 0) + titleDef.critPct,
+    0.82,
+    0.1 + bonusCrit * 0.008 + alloc.agi * 0.01 + (has2 ? 0.05 : 0) + extraCritPct,
   );
   const allocPower = alloc.str * 24 + alloc.vit * 18 + alloc.agi * 20;
   const setPower = (has2 ? 60 : 0) + (has4 ? 120 : 0) + (has5 ? 140 : 0) + (has6 ? 180 : 0) + (has8 ? 260 : 0);
-  const titlePower = Math.round(titleDef.atkPct * 900 + titleDef.critPct * 600 + titleDef.hpBonus * 0.45);
+  const prestigePower = Math.round(extraAtkPct * 900 + extraCritPct * 600 + extraHp * 0.45);
 
   let auraTier: 0 | 1 | 2 = 0;
   if (highTierCount >= 4 || totalEnhance >= 36 || activeTitle === 'apostle_slayer') {
@@ -983,7 +1198,7 @@ export function computeHeroStats(
     maxMp,
     atkPower,
     critRate,
-    combatPower: Math.round(totalPower + weaponPlusBonus * 32 + allocPower + setPower + titlePower),
+    combatPower: Math.round(totalPower + weaponPlusBonus * 32 + allocPower + setPower + prestigePower),
     auraTier,
     weaponGlowTier,
     counterBonusMult,

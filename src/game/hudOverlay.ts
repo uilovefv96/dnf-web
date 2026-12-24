@@ -1,5 +1,6 @@
 import { CLASS_META } from '../core/rpg';
 import type { HeroClassId } from '../core/types';
+import type { DpsSummary } from './systems/DpsTracker';
 
 export interface DialogueChoice {
   label: string;
@@ -53,6 +54,9 @@ export interface HudViewModel {
   cooldowns: { s1: number; s2: number; s3: number; s4: number };
   shakeOn: boolean;
   muted: boolean;
+  gamepadConnected?: boolean;
+  dpsSummary?: DpsSummary | null;
+  showLiveDps?: boolean;
   minimapDots: MinimapDot[];
   boss: {
     nameZh: string;
@@ -79,6 +83,7 @@ export interface HudCallbacks {
   onOpenPanel: (panel: 'inventory' | 'blacksmith' | 'bounty') => void;
   onOpenTower: () => void;
   onOpenRift: () => void;
+  onResetTrainingDps?: () => void;
   onSelectClass: (cls: HeroClassId) => void;
 }
 
@@ -110,6 +115,12 @@ export class HudOverlayController {
   private bountyMiniDot = document.getElementById('bounty-mini-dot')!;
   private btnMute = document.getElementById('btn-mute')!;
   private btnShake = document.getElementById('btn-shake')!;
+  private gamepadPill = document.getElementById('gamepad-pill')!;
+  private dpsPanel = document.getElementById('hud-dps-panel')!;
+  private dpsHeadTitle = document.getElementById('dps-head-title')!;
+  private dpsResetBtn = document.getElementById('dps-reset-btn')!;
+  private dpsMetrics = document.getElementById('dps-metrics')!;
+  private dpsBarsList = document.getElementById('dps-bars-list')!;
 
   private comboBox = document.getElementById('hud-combo')!;
   private comboNum = document.getElementById('combo-num')!;
@@ -186,6 +197,7 @@ export class HudOverlayController {
     this.btnBounty.addEventListener('click', () => cb.onOpenPanel('bounty'));
     this.btnMute.addEventListener('click', () => cb.onToggleMute());
     this.btnShake.addEventListener('click', () => cb.onToggleShake());
+    this.dpsResetBtn?.addEventListener('click', () => cb.onResetTrainingDps?.());
 
     document.getElementById('btn-basic-atk')?.addEventListener('click', () => cb.onBasicAttack());
     document.querySelectorAll<HTMLButtonElement>('[data-skill]').forEach((btn) => {
@@ -328,6 +340,30 @@ export class HudOverlayController {
     this.locationPlate.textContent = vm.locationZh;
     this.btnMute.textContent = vm.muted ? '音效:关' : '音效:开';
     this.btnShake.textContent = vm.shakeOn ? '震动:开' : '震动:关';
+    this.gamepadPill?.classList.toggle('hidden', !vm.gamepadConnected);
+
+    // Live DPS & Skill Breakdown Panel (Training Room or active combat)
+    if (vm.screen === 'dungeon' && vm.showLiveDps && vm.dpsSummary) {
+      const ds = vm.dpsSummary;
+      this.dpsPanel.classList.remove('hidden');
+      this.dpsHeadTitle.textContent = ds.trainingFinished
+        ? '🏆 20秒打桩结算'
+        : ds.trainingActive
+          ? `🎯 20秒打桩 · ${ds.trainingRemainingSec.toFixed(1)}s`
+          : '🎯 20秒打桩 · 攻击开测';
+      this.dpsMetrics.textContent = `总伤 ${ds.totalDamage.toLocaleString()} · 秒伤 ${ds.dps.toLocaleString()}/s`;
+      this.dpsBarsList.innerHTML = ds.rows
+        .slice(0, 5)
+        .map(
+          (r) => `<div class="dps-row">
+            <div class="dps-row-top"><span>${r.labelZh}</span><span>${r.pct}% (${r.damage.toLocaleString()})</span></div>
+            <div class="dps-bar-track"><div class="dps-bar-fill" style="width:${Math.max(4, r.pct)}%"></div></div>
+          </div>`,
+        )
+        .join('');
+    } else {
+      this.dpsPanel.classList.add('hidden');
+    }
 
     this.heroLevelBadge.textContent = `${vm.level} 级`;
     this.hpFill.style.width = `${Math.max(0, Math.min(100, (vm.hp / Math.max(1, vm.maxHp)) * 100))}%`;
@@ -396,10 +432,20 @@ export class HudOverlayController {
       this.fullOverlay.classList.remove('hidden');
       this.overlayReset.classList.add('hidden');
       this.overlayTitle.textContent = `讨伐凯旋 · 评价 【 ${vm.grade} 】`;
+      const dpsRowsHtml =
+        vm.dpsSummary && vm.dpsSummary.rows.length > 0
+          ? `<br/><div style="margin-top:8px;font-size:12px;color:#cbd5e1"><strong>⚔ 本局技能伤害占比（秒伤 ${vm.dpsSummary.dps.toLocaleString()}/s）：</strong><br/>` +
+            vm.dpsSummary.rows
+              .slice(0, 4)
+              .map((r) => `${r.labelZh}：<strong>${r.pct}%</strong> (${r.damage.toLocaleString()})`)
+              .join('　|　') +
+            `</div>`
+          : '';
       this.overlayDesc.innerHTML =
-        `暗月领主·马拉科尔已被彻底净化，安息镇重迎黎明！<br/><br/>` +
+        `裂隙领主已被彻底净化，安息镇重迎黎明！<br/><br/>` +
         `总积分：<strong>${vm.score}</strong>　　最高连击：<strong>${vm.maxCombo} HIT</strong><br/>` +
-        `持有金币：<strong>${vm.gold} G</strong>　　当前战力：<strong>${vm.combatPower}</strong>`;
+        `持有金币：<strong>${vm.gold} G</strong>　　当前战力：<strong>${vm.combatPower}</strong>` +
+        dpsRowsHtml;
       this.overlayCta.textContent = '凯旋返回安息镇';
     } else if (vm.screen === 'defeat') {
       this.fullOverlay.classList.remove('hidden');

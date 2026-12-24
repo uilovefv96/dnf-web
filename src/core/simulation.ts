@@ -82,6 +82,10 @@ export function createRunState(startInPlaying = false): WorldRunState {
     player: {
       heroClass: 'knight',
       runes: { s1: 'A', s2: 'A', s3: 'A', s4: 'A' },
+      skillLevels: { s1: 1, s2: 1, s3: 1, s4: 1 },
+      activePet: 'star_dragon',
+      petCooldown: 0,
+      petBuffTimer: 0,
       x: 140,
       y: 266,
       z: 0,
@@ -434,7 +438,63 @@ function stepPlayer(
     if (p.cooldowns[key] > 0) p.cooldowns[key] = Math.max(0, p.cooldowns[key] - dt);
   }
   if (p.dodgeCooldown > 0) p.dodgeCooldown = Math.max(0, p.dodgeCooldown - dt);
+  if (p.petCooldown > 0) p.petCooldown = Math.max(0, p.petCooldown - dt);
+  if (p.petBuffTimer > 0) p.petBuffTimer = Math.max(0, p.petBuffTimer - dt);
   if (p.perfectDodgeWindow > 0) p.perfectDodgeWindow = Math.max(0, p.perfectDodgeWindow - dt);
+
+  // Tab Pet Active Skill (can be triggered anytime without interrupting player combos!)
+  if (input.petSkillPressed && p.petCooldown <= 0 && p.state !== 'dead') {
+    const cdr = Math.min(0.45, Math.max(0, p.cooldownReduction));
+    p.petCooldown = Number((10.0 * (1 - cdr)).toFixed(2));
+    const anchorX = clamp(p.x + p.facing * 78, 48, STAGE.corridor.roomWidth - 48);
+    const anchorY = p.y;
+    let pulledCount = 0;
+
+    if (p.activePet === 'star_dragon') {
+      p.petBuffTimer = 6.0;
+    } else if (p.activePet === 'moon_cat') {
+      p.mp = Math.min(p.maxMp, p.mp + 40);
+    }
+
+    const pullRadius = p.activePet === 'sakura_spirit' ? 460 : 320;
+    for (const e of run.enemies) {
+      if (e.state === 'dead') continue;
+      const d = Math.hypot(e.x - p.x, (e.y - p.y) * 1.4);
+      if (d <= pullRadius) {
+        if (e.kind !== 'pillar' && e.kind !== 'dummy' && e.kind !== 'boss') {
+          e.x = clamp(anchorX + ((e.uid % 3) - 1) * 18, 40, STAGE.corridor.roomWidth - 40);
+          e.y = clamp(anchorY + ((e.uid % 5) - 2) * 5, STAGE.corridor.minY, STAGE.corridor.maxY);
+          pulledCount += 1;
+        }
+        if (p.activePet === 'moon_cat' && e.kind !== 'pillar' && e.kind !== 'dummy') {
+          e.slowTimer = Math.max(e.slowTimer, 3.6);
+        }
+        applyHitToEnemy(
+          run,
+          e,
+          {
+            damage: p.activePet === 'sakura_spirit' ? 76 : p.activePet === 'star_dragon' ? 58 : 48,
+            critChance: 0.25,
+            knockbackX: 25,
+            launchVz: p.activePet === 'sakura_spirit' ? 140 : 0,
+            hitstun: 0.45,
+            armorBreak: p.activePet === 'moon_cat' ? 95 : 42,
+            tier: 'medium',
+            vfx: 'pet_burst',
+            sourceSkill: 'pet',
+          },
+          rng,
+        );
+      }
+    }
+    run.events.push({
+      type: 'pet_skill',
+      petId: p.activePet,
+      x: anchorX,
+      y: anchorY,
+      pulledCount,
+    });
+  }
   if (p.perfectDodgeBuffTimer > 0) p.perfectDodgeBuffTimer = Math.max(0, p.perfectDodgeBuffTimer - dt);
   if (p.invulnTimer > 0) p.invulnTimer = Math.max(0, p.invulnTimer - dt);
   if (p.flashTimer > 0) p.flashTimer = Math.max(0, p.flashTimer - dt);
@@ -586,6 +646,7 @@ function stepPlayer(
       p.skillTimer >= def.activeStart
     ) {
       p.projectileSpawned = true;
+      const lvBonus = getSkillLevelDamageMult(p, p.activeSkill);
       const spawnProj = (opts: {
         dy?: number;
         speed: number;
@@ -604,7 +665,7 @@ function stepPlayer(
           y: clamp(p.y + (opts.dy ?? 0), STAGE.corridor.minY, STAGE.corridor.maxY),
           z: p.z + 18,
           vx: p.facing * opts.speed,
-          damage: Math.max(1, Math.round(opts.dmg)),
+          damage: Math.max(1, Math.round(opts.dmg * lvBonus)),
           critChance: def.critChance + (opts.critBonus ?? 0),
           knockbackX: def.knockbackX,
           launchVz: def.launchVz,
@@ -616,6 +677,7 @@ function stepPlayer(
           piercing: opts.piercing,
           hitIds: [],
           style: opts.style,
+          sourceSkill: p.activeSkill ?? undefined,
         });
       };
 
@@ -833,8 +895,11 @@ function stepPlayer(
         effRangeX = Math.max(effRangeX, 115);
       }
 
-      // Compute rune-adjusted effective skill stats
-      let effDmg = def.damage;
+      // Compute rune + SP skill level adjusted effective skill stats
+      const spDmgMult = getSkillLevelDamageMult(p, p.activeSkill);
+      const spRangeMult = getSkillLevelRangeMult(p, p.activeSkill);
+      effRangeX = Math.round(effRangeX * spRangeMult);
+      let effDmg = Math.round(def.damage * spDmgMult);
       let effCrit = def.critChance;
       let effBreak = def.armorBreak;
       if (isBlade) {
@@ -854,7 +919,13 @@ function stepPlayer(
         if (p.activeSkill === 'dark_tempest' && runes.s4 === 'B') effDmg = Math.round(effDmg * 1.28);
       }
 
-      const effDef = { ...def, damage: effDmg, critChance: effCrit, armorBreak: effBreak };
+      const effDef = {
+        ...def,
+        damage: effDmg,
+        critChance: effCrit,
+        armorBreak: effBreak,
+        sourceSkill: p.activeSkill ?? undefined,
+      };
       const boxCenterX = p.x + p.facing * effOffsetX;
       for (const enemy of run.enemies) {
         if (enemy.state === 'dead') continue;
@@ -924,19 +995,39 @@ function stepPlayer(
   }
 }
 
+function getSkillLevelFor(p: PlayerState, skillId: SkillId | null): number {
+  const lv = p.skillLevels ?? { s1: 1, s2: 1, s3: 1, s4: 1 };
+  if (skillId === 'dash_slash') return lv.s1;
+  if (skillId === 'wave_sword') return lv.s2;
+  if (skillId === 'draw_sword') return lv.s3;
+  if (skillId === 'dark_tempest') return lv.s4;
+  return 1;
+}
+
+function getSkillLevelDamageMult(p: PlayerState, skillId: SkillId | null): number {
+  const level = Math.max(1, getSkillLevelFor(p, skillId));
+  const perLv = skillId === 'dark_tempest' ? 0.12 : 0.1;
+  return 1 + (level - 1) * perLv;
+}
+
+function getSkillLevelRangeMult(p: PlayerState, skillId: SkillId | null): number {
+  const level = Math.max(1, getSkillLevelFor(p, skillId));
+  return 1 + (level - 1) * 0.03;
+}
+
 function applyHitToEnemy(
   run: WorldRunState,
   enemy: EnemyState,
   def: Pick<
     SkillDef,
     'damage' | 'critChance' | 'knockbackX' | 'launchVz' | 'hitstun' | 'armorBreak' | 'tier' | 'vfx'
-  >,
+  > & { sourceSkill?: SkillId | 'pet' | 'starfall' },
   rng: () => number
 ): void {
   const p = run.player;
   const hasPerfectCounter = p.perfectDodgeBuffTimer > 0;
   if (hasPerfectCounter) p.perfectDodgeBuffTimer = 0;
-  const isCounterHit = enemy.kind !== 'pillar' && enemy.state === 'attack';
+  const isCounterHit = enemy.kind !== 'pillar' && enemy.kind !== 'dummy' && enemy.state === 'attack';
   const isGroggy = enemy.groggyTimer > 0;
   const isAirborne = enemy.z > 6;
   const isOtg = enemy.state === 'down';
@@ -959,6 +1050,7 @@ function applyHitToEnemy(
       ? 1 + b.executeDmgBonus
       : 1.0);
   const critMult = crit ? 1.55 + (b?.critDamageBonus ?? 0) : 1.0;
+  const petBuffMult = p.petBuffTimer > 0 ? 1.18 : 1.0;
   const rawDamage =
     def.damage *
     p.atkPower *
@@ -967,13 +1059,17 @@ function applyHitToEnemy(
     counterMult *
     groggyMult *
     shiftMult *
+    petBuffMult *
     boonDmgMult *
     variance;
   const finalDamage = Math.max(1, Math.round(rawDamage));
 
   enemy.hp = Math.max(0, enemy.hp - finalDamage);
+  if (enemy.kind === 'dummy' && enemy.hp < enemy.maxHp * 0.5) {
+    enemy.hp = enemy.maxHp; // Training Sandbag never dies!
+  }
   enemy.flashTimer = 0.1;
-  if ((p.frostSlowEnabled || b?.frostSlowEnabled) && enemy.kind !== 'pillar') {
+  if ((p.frostSlowEnabled || b?.frostSlowEnabled) && enemy.kind !== 'pillar' && enemy.kind !== 'dummy') {
     enemy.slowTimer = Math.max(enemy.slowTimer, b?.frostSlowEnabled ? 3.0 : 2.4);
   }
   if (isCounterHit && b && b.counterCdRefund > 0) {
@@ -1021,7 +1117,7 @@ function applyHitToEnemy(
   }
 
   const pushDir = enemy.x >= p.x ? 1 : -1;
-  const resistsFlinch = enemy.kind === 'pillar' || (enemy.superArmor && enemy.armor > 0);
+  const resistsFlinch = enemy.kind === 'pillar' || enemy.kind === 'dummy' || (enemy.superArmor && enemy.armor > 0);
 
   if (enemy.hp <= 0) {
     enemy.state = 'dead';
@@ -1105,6 +1201,7 @@ function applyHitToEnemy(
     airborne: isAirborne,
     otg: isOtg,
     groggy: isGroggy,
+    sourceSkill: def.sourceSkill,
   });
 }
 
@@ -1191,6 +1288,7 @@ function stepProjectiles(run: WorldRunState, dt: number, rng: () => number): voi
               armorBreak: proj.armorBreak,
               tier: 'medium',
               vfx: 'wave_hit',
+              sourceSkill: proj.sourceSkill,
             },
             rng
           );
@@ -1277,9 +1375,9 @@ function stepEnemies(run: WorldRunState, dt: number, rng: () => number): void {
     if (e.slowTimer > 0) e.slowTimer = Math.max(0, e.slowTimer - dt);
     if (e.attackCooldown > 0) e.attackCooldown = Math.max(0, e.attackCooldown - dt);
 
-    // Stationary Abyss Party Pillar never moves or attacks
-    if (e.kind === 'pillar') {
-      if (e.state === 'dead') {
+    // Stationary Abyss Party Pillar & Training Sandbag never move or attack
+    if (e.kind === 'pillar' || e.kind === 'dummy') {
+      if (e.state === 'dead' && e.kind === 'pillar') {
         e.hurtTimer += dt;
         if (e.hurtTimer > 0.35) continue;
       }

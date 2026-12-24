@@ -115,6 +115,23 @@
     "score": 1400,
     "scale": 1.15
   },
+  "training_dummy": {
+    "id": "training_dummy",
+    "nameZh": "修炼场 · 泰坦打桩沙袋",
+    "kind": "dummy",
+    "maxHp": 9999999,
+    "hpBars": 10,
+    "maxArmor": 0,
+    "speed": 0,
+    "damage": 0,
+    "attackRangeX": 0,
+    "attackRangeY": 0,
+    "attackWindup": 99,
+    "attackCooldown": 99,
+    "goldDrop": 0,
+    "score": 0,
+    "scale": 1.28
+  },
   "boss_apostle": {
     "id": "boss_apostle",
     "nameZh": "使徒 · 虚空炽天使卡赞",

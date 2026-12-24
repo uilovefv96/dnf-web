@@ -9,6 +9,8 @@ import {
 import { GameFeelController } from '../src/core/feel.ts';
 import {
   canEquipForClass,
+  collectCodexFromItems,
+  computeCodexBonus,
   computeHeroStats,
   createStarterInventory,
   DIFFICULTY_META,
@@ -16,8 +18,10 @@ import {
   enhanceEquipment,
   equipFromBackpack,
   generateDungeonLoot,
+  getAvailableSp,
   getTowerFloorConfig,
   grantExperience,
+  inheritEquipment,
   moveBackpackToStash,
   moveStashToBackpack,
   rollMonsterLootDrop,
@@ -785,4 +789,103 @@ test('Roguelike Rift boons deduplicate rolls, activate Duo Synergies, and trigge
   assert.equal(sawFlameExplode, true, 'Flame Explode boon must trigger AoE flame explosion on kill');
   assert.ok(run.enemies[1].hp < hp2Before, 'Kill flame explosion must damage nearby enemy');
   assert.ok(run.player.cooldowns.draw_sword < cdBefore - 1.0, 'Execute Refresh boon must refund 25% skill cooldown on kill');
+});
+
+test('SP Skill Leveling, Training Room Sandbag, and Tab Pet Active Skill (pull + buff) work end-to-end', () => {
+  // 1. SP point budget & Lv.1 vs Lv.5 skill damage scaling on Training Room Sandbag
+  assert.equal(getAvailableSp(10, { s1: 1, s2: 1, s3: 1, s4: 1 }), 20);
+  const run1 = createRunState(true);
+  enterRoom(run1, 6); // Room 6: Training Room
+  const dummy1 = run1.enemies.find((e) => e.type === 'training_dummy')!;
+  assert.ok(dummy1, 'Room 6 must spawn Training Sandbag dummy');
+  run1.player.x = dummy1.x - 50;
+  run1.player.y = dummy1.y;
+  run1.player.mp = 200;
+  run1.player.skillLevels = { s1: 1, s2: 1, s3: 1, s4: 1 };
+  let dmgLv1 = 0;
+  stepSimulation(run1, { ...idleInput(), ePressed: true }, 0.016, () => 0.99);
+  for (let i = 0; i < 16; i++) {
+    const evs = stepSimulation(run1, idleInput(), 0.016, () => 0.99);
+    for (const ev of evs) {
+      if (ev.type === 'hit' && ev.target === 'enemy') {
+        dmgLv1 += ev.damage;
+        assert.equal(ev.sourceSkill, 'draw_sword');
+      }
+    }
+  }
+
+  const run5 = createRunState(true);
+  enterRoom(run5, 6);
+  const dummy5 = run5.enemies.find((e) => e.type === 'training_dummy')!;
+  run5.player.x = dummy5.x - 50;
+  run5.player.y = dummy5.y;
+  run5.player.mp = 200;
+  run5.player.skillLevels = { s1: 1, s2: 1, s3: 5, s4: 1 };
+  let dmgLv5 = 0;
+  stepSimulation(run5, { ...idleInput(), ePressed: true }, 0.016, () => 0.99);
+  for (let i = 0; i < 16; i++) {
+    const evs = stepSimulation(run5, idleInput(), 0.016, () => 0.99);
+    for (const ev of evs) {
+      if (ev.type === 'hit' && ev.target === 'enemy') dmgLv5 += ev.damage;
+    }
+  }
+  assert.ok(dmgLv1 > 0 && dmgLv5 > dmgLv1 * 1.3, `Lv.5 skill (${dmgLv5}) must significantly exceed Lv.1 (${dmgLv1})`);
+
+  // 2. Tab Pet Active Skill: Sakura Spirit pulls distant goblins & Star Dragon activates +18% ATK buff!
+  const runPet = createRunState(true);
+  runPet.player.activePet = 'sakura_spirit';
+  runPet.enemies[0].x = runPet.player.x + 320;
+  const petEvs = stepSimulation(runPet, { ...idleInput(), petSkillPressed: true }, 0.016, () => 0.5);
+  assert.ok(petEvs.some((e) => e.type === 'pet_skill' && e.pulledCount >= 1), 'Sakura Spirit must pull enemies');
+  assert.ok(Math.abs(runPet.enemies[0].x - (runPet.player.x + 78)) < 60, 'Pulled enemy must move in front of player');
+
+  runPet.player.petCooldown = 0;
+  runPet.player.activePet = 'star_dragon';
+  stepSimulation(runPet, { ...idleInput(), petSkillPressed: true }, 0.016, () => 0.5);
+  assert.ok(runPet.player.petBuffTimer >= 5.9, 'Star Dragon Tab skill must grant 6s +18% ATK buff');
+});
+
+test('Lossless Gear Inheritance, Account-Wide Epic Codex, and Pet/Sky-Wing cosmetics work cleanly', () => {
+  const inv = createStarterInventory('blade');
+  const eq = syncActiveClassEquipment(inv, 'blade');
+  const oldWpn = eq.weapon!;
+  oldWpn.enhance = 13;
+  oldWpn.enchant = 'apostle';
+
+  const newMythic = generateDungeonLoot(true, 'inferno', () => 0.01, 'blade', 5);
+  newMythic.slot = 'weapon';
+  newMythic.enhance = 6;
+  newMythic.enchant = undefined;
+
+  // Inherit +13 & Apostle Orb losslessly onto new Mythic weapon!
+  const inh = inheritEquipment(oldWpn, newMythic, 500);
+  assert.equal(inh.ok, true);
+  assert.equal(inh.newGold, 350);
+  assert.equal(newMythic.enhance, 13);
+  assert.equal(newMythic.enchant, 'apostle');
+  assert.equal(oldWpn.enhance, 0);
+  assert.equal(oldWpn.enchant, undefined);
+
+  // Reject cross-class inheritance
+  const knightWpn = generateDungeonLoot(true, 'abyss', () => 0.2, 'knight', 0);
+  knightWpn.slot = 'weapon';
+  const badInh = inheritEquipment(newMythic, knightWpn, 500);
+  assert.equal(badInh.ok, false);
+
+  // Account-Wide Epic Codex deduplicates and boosts hero stats alongside Pet & Sky-Set Wings!
+  const codex: string[] = [];
+  const added1 = collectCodexFromItems(codex, [newMythic, newMythic, knightWpn]);
+  assert.ok(added1.length >= 1);
+  const bonus = computeCodexBonus(codex);
+  assert.equal(bonus.count, codex.length);
+  assert.ok(bonus.atkPct > 0 && bonus.hpBonus > 0);
+
+  const base = computeHeroStats(inv, 0, { str: 0, vit: 0, agi: 0 }, 'blade', 'guardian');
+  const styled = computeHeroStats(inv, 0, { str: 0, vit: 0, agi: 0 }, 'blade', 'guardian', {
+    activePet: 'sakura_spirit',
+    activeWing: 'seraph_gold',
+    codexCount: 10,
+  });
+  assert.ok(styled.atkPower > base.atkPower * 1.2, 'Pet + Sky Wings + Codex must scale ATK');
+  assert.ok(styled.maxHp > base.maxHp + 200, 'Sky Wings + Codex must scale Max HP');
 });
