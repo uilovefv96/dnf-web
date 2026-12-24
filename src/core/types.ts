@@ -52,14 +52,16 @@ export type EnemyTypeId =
   | 'goblin'
   | 'skeleton_archer'
   | 'elite_knight'
+  | 'abyss_pillar'
   | 'boss_malakor'
   | 'boss_wraith'
-  | 'boss_golem';
+  | 'boss_golem'
+  | 'boss_apostle';
 
 export interface EnemyDef {
   id: EnemyTypeId;
   nameZh: string;
-  kind: 'minion' | 'ranged' | 'elite' | 'boss';
+  kind: 'minion' | 'ranged' | 'elite' | 'boss' | 'pillar';
   maxHp: number;
   hpBars?: number;
   maxArmor: number;
@@ -83,7 +85,7 @@ export interface RoomWaveSpawn {
 export interface RoomDef {
   id: string;
   nameZh: string;
-  theme: 'ruins' | 'altar' | 'throne';
+  theme: 'ruins' | 'altar' | 'throne' | 'crypt' | 'volcano' | 'raid';
   isBossRoom?: boolean;
   waves: RoomWaveSpawn[][];
 }
@@ -123,6 +125,9 @@ export interface PlayerState {
   lifestealPct: number;
   frostSlowEnabled: boolean;
   starfallProcChance: number;
+  counterBonusMult: number;
+  fivePieceFormEnabled: boolean;
+  muscleShiftBuff: boolean;
   activeSkill: SkillId | null;
   skillTimer: number;
   comboStep: 0 | 1 | 2;
@@ -186,9 +191,23 @@ export interface EnemyState {
   slowTimer: number;
   juggleHits: number;
   downTimer: number;
+  groggyTimer: number;
+  raidSafeZoneTriggers: number;
   telegraph: EnemyTelegraph | null;
   superArmor: boolean;
   enraged: boolean;
+}
+
+export interface SafeZoneMechanic {
+  uid: number;
+  casterUid: number;
+  x: number;
+  y: number;
+  radius: number;
+  delay: number;
+  elapsed: number;
+  damage: number;
+  resolved: boolean;
 }
 
 export interface ProjectileState {
@@ -251,6 +270,10 @@ export type SimEvent =
       vfx: string;
       target: 'enemy' | 'player';
       armorBroken?: boolean;
+      counter?: boolean;
+      airborne?: boolean;
+      otg?: boolean;
+      groggy?: boolean;
     }
   | {
       type: 'skill_cast';
@@ -260,6 +283,7 @@ export type SimEvent =
       z: number;
       facing: 1 | -1;
       vfx: string;
+      muscleShift?: boolean;
     }
   | {
       type: 'enemy_die';
@@ -318,6 +342,30 @@ export type SimEvent =
       x: number;
       y: number;
       radius: number;
+    }
+  | {
+      type: 'pillar_shatter';
+      x: number;
+      y: number;
+    }
+  | {
+      type: 'raid_safezone_start';
+      x: number;
+      y: number;
+      radius: number;
+      delay: number;
+    }
+  | {
+      type: 'raid_safezone_resolve';
+      success: boolean;
+      x: number;
+      y: number;
+      bossUid: number;
+    }
+  | {
+      type: 'ground_bounce';
+      x: number;
+      y: number;
     }
   | {
       type: 'jump' | 'land';

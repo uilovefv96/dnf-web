@@ -291,6 +291,69 @@ class ArcadeSoundEngine {
     osc.start(now);
     osc.stop(now + 0.75);
   }
+
+  /** Iconic DNF Abyss Party Epic/Mythic Shine Chime (深渊闪光出货音效!) */
+  playEpicShine(): void {
+    const ctx = this.getCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const notes = [523.25, 659.25, 783.99, 1046.5, 1318.5, 1567.98];
+    notes.forEach((freq, i) => {
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = i >= 3 ? 'sine' : 'triangle';
+      const t0 = now + i * 0.055;
+      osc.frequency.setValueAtTime(freq, t0);
+      g.gain.setValueAtTime(0.001, t0);
+      g.gain.linearRampToValueAtTime(0.16 * this.sfxVolume, t0 + 0.015);
+      g.gain.exponentialRampToValueAtTime(0.001, t0 + 0.45);
+      osc.connect(g).connect(ctx.destination);
+      osc.start(t0);
+      osc.stop(t0 + 0.48);
+    });
+  }
+
+  /** Crisp Metallic DNF COUNTER! Hit Chime */
+  playCounterHit(): void {
+    const ctx = this.getCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    for (const [f0, f1, delay] of [
+      [1180, 1760, 0],
+      [1480, 2240, 0.04],
+    ] as const) {
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(f0, now + delay);
+      osc.frequency.exponentialRampToValueAtTime(f1, now + delay + 0.08);
+      g.gain.setValueAtTime(0.14 * this.sfxVolume, now + delay);
+      g.gain.exponentialRampToValueAtTime(0.001, now + delay + 0.13);
+      osc.connect(g).connect(ctx.destination);
+      osc.start(now + delay);
+      osc.stop(now + delay + 0.14);
+    }
+  }
+
+  /** Apostle Raid Safe-Zone Warning Bell */
+  playRaidAlarm(): void {
+    const ctx = this.getCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    for (let i = 0; i < 2; i++) {
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'sawtooth';
+      const t0 = now + i * 0.22;
+      osc.frequency.setValueAtTime(310, t0);
+      osc.frequency.exponentialRampToValueAtTime(160, t0 + 0.18);
+      g.gain.setValueAtTime(0.18 * this.sfxVolume, t0);
+      g.gain.exponentialRampToValueAtTime(0.001, t0 + 0.2);
+      osc.connect(g).connect(ctx.destination);
+      osc.start(t0);
+      osc.stop(t0 + 0.21);
+    }
+  }
 }
 
 export const arcadeSound = new ArcadeSoundEngine();

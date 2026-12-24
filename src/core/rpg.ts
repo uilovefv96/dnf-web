@@ -14,6 +14,158 @@ export type ItemRarity = 'common' | 'rare' | 'epic' | 'legendary' | 'starlight' 
 
 export type MaterialKey = 'sunstone' | 'soulCrystal' | 'chaosCore' | 'runeStone';
 
+export type EnchantId = 'fire' | 'frost' | 'light' | 'shadow' | 'apostle';
+
+export type TitleId = 'guardian' | 'abyss_hunter' | 'tower_conqueror' | 'apostle_slayer';
+
+export interface EnchantDef {
+  id: EnchantId;
+  nameZh: string;
+  shortZh: string;
+  color: string;
+  atkBonus: number;
+  hpBonus: number;
+  critBonus: number; // percentage points
+  counterBonus: number; // e.g. 0.08 = +8% counter dmg
+  lifestealBonus: number;
+  goldCost: number;
+  soulCost: number;
+  chaosCost: number;
+  descZh: string;
+}
+
+export const ENCHANT_META: Record<EnchantId, EnchantDef> = {
+  fire: {
+    id: 'fire',
+    nameZh: '灼魂火强宝珠',
+    shortZh: '火强',
+    color: '#fb923c',
+    atkBonus: 24,
+    hpBonus: 40,
+    critBonus: 3,
+    counterBonus: 0,
+    lifestealBonus: 0,
+    goldCost: 260,
+    soulCost: 2,
+    chaosCost: 0,
+    descZh: '攻击 +24 · 生命 +40 · 暴击 +3%',
+  },
+  frost: {
+    id: 'frost',
+    nameZh: '凛冬冰强宝珠',
+    shortZh: '冰强',
+    color: '#38bdf8',
+    atkBonus: 18,
+    hpBonus: 85,
+    critBonus: 4,
+    counterBonus: 0,
+    lifestealBonus: 0,
+    goldCost: 260,
+    soulCost: 2,
+    chaosCost: 0,
+    descZh: '攻击 +18 · 生命 +85 · 暴击 +4%',
+  },
+  light: {
+    id: 'light',
+    nameZh: '破晓光强宝珠',
+    shortZh: '光强',
+    color: '#fde047',
+    atkBonus: 20,
+    hpBonus: 45,
+    critBonus: 6,
+    counterBonus: 0.08,
+    lifestealBonus: 0,
+    goldCost: 340,
+    soulCost: 3,
+    chaosCost: 0,
+    descZh: '攻击 +20 · 暴击 +6% · 破招增伤 +8%',
+  },
+  shadow: {
+    id: 'shadow',
+    nameZh: '噬夜暗强宝珠',
+    shortZh: '暗强',
+    color: '#c084fc',
+    atkBonus: 28,
+    hpBonus: 30,
+    critBonus: 5,
+    counterBonus: 0,
+    lifestealBonus: 0.015,
+    goldCost: 380,
+    soulCost: 3,
+    chaosCost: 1,
+    descZh: '攻击 +28 · 暴击 +5% · 暴击吸血 +1.5%',
+  },
+  apostle: {
+    id: 'apostle',
+    nameZh: '❖ 虚空使徒宝珠',
+    shortZh: '使徒',
+    color: '#fb7185',
+    atkBonus: 46,
+    hpBonus: 160,
+    critBonus: 8,
+    counterBonus: 0.12,
+    lifestealBonus: 0.02,
+    goldCost: 680,
+    soulCost: 4,
+    chaosCost: 2,
+    descZh: '终局宝珠：攻击 +46 · 生命 +160 · 暴击 +8% · 破招 +12%',
+  },
+};
+
+export interface TitleDef {
+  id: TitleId;
+  nameZh: string;
+  color: string;
+  glowHex: number;
+  atkPct: number;
+  critPct: number;
+  hpBonus: number;
+  unlockHintZh: string;
+}
+
+export const TITLE_META: Record<TitleId, TitleDef> = {
+  guardian: {
+    id: 'guardian',
+    nameZh: '安息镇守护者',
+    color: '#e2e8f0',
+    glowHex: 0x94a3b8,
+    atkPct: 0,
+    critPct: 0,
+    hpBonus: 0,
+    unlockHintZh: '初始默认称号',
+  },
+  abyss_hunter: {
+    id: 'abyss_hunter',
+    nameZh: '✦ 深渊闪光猎手',
+    color: '#e879f9',
+    glowHex: 0xd946ef,
+    atkPct: 0.06,
+    critPct: 0.04,
+    hpBonus: 90,
+    unlockHintZh: '击碎 1 座【深渊派对恶魔柱】解锁',
+  },
+  tower_conqueror: {
+    id: 'tower_conqueror',
+    nameZh: '❖ 无尽塔征服者',
+    color: '#fbbf24',
+    glowHex: 0xf59e0b,
+    atkPct: 0.1,
+    critPct: 0.06,
+    hpBonus: 180,
+    unlockHintZh: '通关无尽深渊塔第 3 层解锁',
+  },
+  apostle_slayer: {
+    id: 'apostle_slayer',
+    nameZh: '♛ 使徒讨伐者',
+    color: '#fb7185',
+    glowHex: 0xf43f5e,
+    atkPct: 0.15,
+    critPct: 0.1,
+    hpBonus: 320,
+    unlockHintZh: '讨伐团本领主【使徒·虚空炽天使】解锁',
+  },
+};
+
 export type DungeonDifficulty = 'normal' | 'abyss' | 'inferno';
 
 export interface StatAllocation {
@@ -120,6 +272,7 @@ export interface EquipItem {
   baseMp: number;
   critBonus: number; // percentage points, e.g. 6 = +6%
   affixText: string;
+  enchant?: EnchantId;
   locked?: boolean;
 }
 
@@ -138,10 +291,12 @@ export interface SetBonusSummary {
   lifestealPct: number;
   cooldownReduction: number;
   frostSlowEnabled: boolean;
+  fivePieceFormEnabled: boolean;
+  counterBonusMult: number;
   damageBonusMult: number;
   starfallProcChance: number;
   tiers: {
-    need: 2 | 4 | 6 | 8;
+    need: 2 | 4 | 5 | 6 | 8;
     active: boolean;
     nameZh: string;
     descZh: string;
@@ -155,6 +310,8 @@ export interface ComputedHeroStats {
   critRate: number;
   combatPower: number;
   auraTier: 0 | 1 | 2; // 0=none, 1=golden, 2=radiant frost+gold double halo!
+  weaponGlowTier: 0 | 1 | 2 | 3; // 0=<+10, 1=+10..11, 2=+12..14, 3=+15!
+  counterBonusMult: number;
   setBonus: SetBonusSummary;
 }
 
@@ -517,10 +674,13 @@ let uidSeq = 100;
 export function itemScore(item: EquipItem): number {
   const enhFactor = 1 + item.enhance * 0.085;
   const rMult = RARITY_META[item.rarity].mult;
+  const ench = item.enchant ? ENCHANT_META[item.enchant] : null;
+  const enchScore = ench ? ench.atkBonus * 2.2 + ench.hpBonus * 0.45 + ench.critBonus * 5 : 0;
   return Math.round(
     (item.baseAtk * 2.2 + item.baseHp * 0.45 + item.baseMp * 0.35 + item.critBonus * 5) *
       enhFactor *
-      rMult,
+      rMult +
+      enchScore,
   );
 }
 
@@ -532,11 +692,12 @@ export function itemEffectiveStats(item: EquipItem): {
 } {
   const enhFactor = 1 + item.enhance * 0.085;
   const rMult = RARITY_META[item.rarity].mult;
+  const ench = item.enchant ? ENCHANT_META[item.enchant] : null;
   return {
-    atk: Math.round(item.baseAtk * enhFactor * rMult),
-    hp: Math.round(item.baseHp * enhFactor * rMult),
+    atk: Math.round(item.baseAtk * enhFactor * rMult) + (ench?.atkBonus ?? 0),
+    hp: Math.round(item.baseHp * enhFactor * rMult) + (ench?.hpBonus ?? 0),
     mp: Math.round(item.baseMp * enhFactor * rMult),
-    crit: Math.round(item.critBonus * (1 + item.enhance * 0.03)),
+    crit: Math.round(item.critBonus * (1 + item.enhance * 0.03)) + (ench?.critBonus ?? 0),
   };
 }
 
@@ -732,11 +893,14 @@ export function computeHeroStats(
   weaponPlusBonus = 0,
   alloc: StatAllocation = { str: 0, vit: 0, agi: 0 },
   heroClass?: HeroClassId,
+  activeTitle: TitleId = 'guardian',
 ): ComputedHeroStats {
   let bonusHp = 0;
   let bonusMp = 0;
   let bonusAtk = 0;
   let bonusCrit = 0;
+  let enchantCounterBonus = 0;
+  let enchantLifestealBonus = 0;
   let totalPower = 160;
   let highTierCount = 0;
   let totalEnhance = 0;
@@ -752,43 +916,65 @@ export function computeHeroStats(
     bonusCrit += st.crit;
     totalPower += itemScore(it);
     totalEnhance += it.enhance;
+    if (it.enchant) {
+      const ed = ENCHANT_META[it.enchant];
+      enchantCounterBonus += ed.counterBonus;
+      enchantLifestealBonus += ed.lifestealBonus;
+    }
     if (it.rarity === 'mythic' || it.rarity === 'starlight' || it.rarity === 'legendary') {
       highTierCount += 1;
     }
   }
 
+  const titleDef = TITLE_META[activeTitle] ?? TITLE_META.guardian;
+  const weaponEnh = activeEquipped.weapon?.enhance ?? 0;
+  const weaponGlowTier: 0 | 1 | 2 | 3 =
+    weaponEnh >= 15 ? 3 : weaponEnh >= 12 ? 2 : weaponEnh >= 10 ? 1 : 0;
+
   const has2 = highTierCount >= 2;
   const has4 = highTierCount >= 4;
+  const has5 = highTierCount >= 5;
   const has6 = highTierCount >= 6;
   const has8 = highTierCount >= 8;
 
+  const counterBonusMult = (has5 ? 0.15 : 0) + enchantCounterBonus;
+
   const setBonus: SetBonusSummary = {
     pieceCount: highTierCount,
-    lifestealPct: has2 ? 0.035 : 0,
+    lifestealPct: (has2 ? 0.035 : 0) + enchantLifestealBonus,
     cooldownReduction: has4 ? 0.18 : 0,
     frostSlowEnabled: has6,
+    fivePieceFormEnabled: has5,
+    counterBonusMult,
     damageBonusMult: has6 ? 1.15 : 1.0,
     starfallProcChance: has8 ? 0.35 : 0,
     tiers: [
       { need: 2, active: has2, nameZh: '2件·星辉护心', descZh: '暴击率 +5%，暴击触发 3.5% 生命汲取' },
       { need: 4, active: has4, nameZh: '4件·疾风迅捷', descZh: '全技能冷却缩减 -18%，激活圣盾双光环' },
+      { need: 5, active: has5, nameZh: '5件·形态觉醒', descZh: 'H/K 技能额外追加穿透星刃，破招伤害 +15%' },
       { need: 6, active: has6, nameZh: '6件·霜月震慑', descZh: '命中冰霜减速 30%，最终伤害 +15%' },
       { need: 8, active: has8, nameZh: '8件·陨星天罚', descZh: '暴击 35% 召唤星辉落雷追伤 +45%' },
     ],
   };
 
-  const maxHp = 720 + bonusHp + weaponPlusBonus * 40 + alloc.vit * 38;
+  const maxHp = 720 + bonusHp + weaponPlusBonus * 40 + alloc.vit * 38 + titleDef.hpBonus;
   const maxMp = 240 + bonusMp + alloc.agi * 10;
   const atkPower =
-    (1.0 + bonusAtk / 240 + weaponPlusBonus * 0.12 + alloc.str * 0.025) * setBonus.damageBonusMult;
-  const critRate = Math.min(0.68, 0.1 + bonusCrit * 0.008 + alloc.agi * 0.01 + (has2 ? 0.05 : 0));
+    (1.0 + bonusAtk / 240 + weaponPlusBonus * 0.12 + alloc.str * 0.025) *
+    setBonus.damageBonusMult *
+    (1 + titleDef.atkPct);
+  const critRate = Math.min(
+    0.75,
+    0.1 + bonusCrit * 0.008 + alloc.agi * 0.01 + (has2 ? 0.05 : 0) + titleDef.critPct,
+  );
   const allocPower = alloc.str * 24 + alloc.vit * 18 + alloc.agi * 20;
-  const setPower = (has2 ? 60 : 0) + (has4 ? 120 : 0) + (has6 ? 180 : 0) + (has8 ? 260 : 0);
+  const setPower = (has2 ? 60 : 0) + (has4 ? 120 : 0) + (has5 ? 140 : 0) + (has6 ? 180 : 0) + (has8 ? 260 : 0);
+  const titlePower = Math.round(titleDef.atkPct * 900 + titleDef.critPct * 600 + titleDef.hpBonus * 0.45);
 
   let auraTier: 0 | 1 | 2 = 0;
-  if (highTierCount >= 4 || totalEnhance >= 36) {
+  if (highTierCount >= 4 || totalEnhance >= 36 || activeTitle === 'apostle_slayer') {
     auraTier = 2;
-  } else if (highTierCount >= 2 || totalEnhance >= 12) {
+  } else if (highTierCount >= 2 || totalEnhance >= 12 || activeTitle !== 'guardian') {
     auraTier = 1;
   }
 
@@ -797,10 +983,30 @@ export function computeHeroStats(
     maxMp,
     atkPower,
     critRate,
-    combatPower: Math.round(totalPower + weaponPlusBonus * 32 + allocPower + setPower),
+    combatPower: Math.round(totalPower + weaponPlusBonus * 32 + allocPower + setPower + titlePower),
     auraTier,
+    weaponGlowTier,
+    counterBonusMult,
     setBonus,
   };
+}
+
+export function enchantEquipment(
+  inv: RpgInventoryState,
+  item: EquipItem,
+  enchantId: EnchantId,
+  currentGold: number,
+): { ok: boolean; newGold: number; reason?: string } {
+  const def = ENCHANT_META[enchantId];
+  if (currentGold < def.goldCost) return { ok: false, newGold: currentGold, reason: `金币不足（需 ${def.goldCost} G）` };
+  if (inv.materials.soulCrystal < def.soulCost)
+    return { ok: false, newGold: currentGold, reason: `魂晶不足（需 ${def.soulCost}）` };
+  if (inv.materials.chaosCore < def.chaosCost)
+    return { ok: false, newGold: currentGold, reason: `混元核不足（需 ${def.chaosCost}）` };
+  inv.materials.soulCrystal -= def.soulCost;
+  inv.materials.chaosCore -= def.chaosCost;
+  item.enchant = enchantId;
+  return { ok: true, newGold: currentGold - def.goldCost };
 }
 
 export function createStarterInventory(activeClass: HeroClassId = 'knight'): RpgInventoryState {
@@ -1353,7 +1559,7 @@ export interface MonsterLootRoll {
 }
 
 export function rollMonsterLootDrop(
-  enemyKind: 'minion' | 'grunt' | 'ranged' | 'elite' | 'boss',
+  enemyKind: 'minion' | 'grunt' | 'ranged' | 'elite' | 'boss' | 'pillar',
   difficulty: DungeonDifficulty,
   rng: () => number = Math.random,
   heroClass: HeroClassId = 'knight',
@@ -1362,13 +1568,20 @@ export function rollMonsterLootDrop(
   const diff = DIFFICULTY_META[difficulty];
   const tCfg = towerFloor > 0 ? getTowerFloorConfig(towerFloor) : null;
   const mult = tCfg ? tCfg.rewardMult : diff.rewardMult;
-  const baseExp = enemyKind === 'boss' ? 480 : enemyKind === 'elite' ? 125 : 50;
-  const baseGold = enemyKind === 'boss' ? 420 : enemyKind === 'elite' ? 110 : 38;
+  const baseExp = enemyKind === 'boss' ? 480 : enemyKind === 'pillar' ? 280 : enemyKind === 'elite' ? 125 : 50;
+  const baseGold = enemyKind === 'boss' ? 420 : enemyKind === 'pillar' ? 320 : enemyKind === 'elite' ? 110 : 38;
   const exp = Math.round(baseExp * mult);
   const gold = Math.round(baseGold * mult);
 
   const equips: EquipItem[] = [];
-  if (enemyKind === 'boss') {
+  if (enemyKind === 'pillar') {
+    // DNF Abyss Party Pillar Explosion: guaranteed 2–3 high-tier beams (Abyss/Inferno boosted)!
+    const count = difficulty === 'inferno' || towerFloor >= 3 ? 3 : 2;
+    const pillarDiff: DungeonDifficulty = difficulty === 'normal' ? 'abyss' : 'inferno';
+    for (let i = 0; i < count; i++) {
+      equips.push(generateDungeonLoot(true, pillarDiff, rng, heroClass, Math.max(towerFloor, 3)));
+    }
+  } else if (enemyKind === 'boss') {
     const count =
       tCfg
         ? Math.min(4, 2 + (tCfg.affix.id === 'treasure' ? 1 : 0) + (towerFloor >= 5 ? 1 : 0))

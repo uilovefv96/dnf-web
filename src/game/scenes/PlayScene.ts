@@ -24,11 +24,13 @@ import {
   sellBackpackItems,
   SKILL_RUNE_DEFS,
   syncActiveClassEquipment,
+  TITLE_META,
   type DungeonDifficulty,
   type EquipItem,
   type MaterialKey,
   type RpgInventoryState,
   type StatAllocation,
+  type TitleId,
 } from '../../core/rpg';
 import {
   type CharacterSaveSlot,
@@ -262,7 +264,7 @@ interface FloorLoot {
 const WALK_FRAMES = ['hero_walk_0', 'hero_walk_1', 'hero_walk_2', 'hero_walk_3'] as const;
 const MAGE_WALK_FRAMES = ['mage_walk_0', 'mage_walk_1', 'mage_walk_2', 'mage_walk_3'] as const;
 const ASSASSIN_WALK_FRAMES = ['assassin_walk_0', 'assassin_walk_1', 'assassin_walk_2', 'assassin_walk_3'] as const;
-const BLADE_WALK_FRAMES = ['blade_walk_0', 'blade_idle', 'blade_walk_0', 'blade_idle'] as const;
+const BLADE_WALK_FRAMES = ['blade_walk_0', 'blade_walk_1', 'blade_walk_2', 'blade_walk_3'] as const;
 
 // Map simulation logical coords onto expansive 1920x1080 world space!
 function simXToScreen(sx: number): number {
@@ -311,7 +313,13 @@ export default class PlayScene extends Phaser.Scene {
   public run!: WorldRunState;
   public feel!: GameFeelController;
   private vfxEngine!: DnfVfxEngine;
-  public dungeonKind: 'wilds' | 'crypt' | 'volcano' | 'trials' = 'wilds';
+  public dungeonKind: 'wilds' | 'crypt' | 'volcano' | 'trials' | 'raid' = 'wilds';
+  private activeTitle: TitleId = 'guardian';
+  private unlockedTitles: TitleId[] = ['guardian'];
+  private abyssPillarsBroken = 0;
+  private apostleCleared = false;
+  private heroTitleText!: Phaser.GameObjects.Text;
+  private safeZoneText!: Phaser.GameObjects.Text;
   private floorLoots: FloorLoot[] = [];
   private floorLootSeq = 1;
 
@@ -475,6 +483,11 @@ export default class PlayScene extends Phaser.Scene {
     this.heroClass = slot.heroClass;
     this.highestTowerFloor = slot.highestTowerFloor ?? 0;
     this.runesByClass = slot.runesByClass ?? createDefaultRunesByClass();
+    this.activeTitle = slot.activeTitle ?? 'guardian';
+    this.unlockedTitles =
+      slot.unlockedTitles && slot.unlockedTitles.length > 0 ? [...slot.unlockedTitles] : ['guardian'];
+    this.abyssPillarsBroken = slot.abyssPillarsBroken ?? 0;
+    this.apostleCleared = Boolean(slot.apostleCleared);
     // Share the 64-slot account stash across all characters!
     slot.inventory.stash = this.saveManager.account.sharedStash;
     this.inventory = slot.inventory;
@@ -504,6 +517,10 @@ export default class PlayScene extends Phaser.Scene {
         slot.heroClass = this.heroClass;
         slot.highestTowerFloor = this.highestTowerFloor;
         slot.runesByClass = this.runesByClass;
+        slot.activeTitle = this.activeTitle;
+        slot.unlockedTitles = [...this.unlockedTitles];
+        slot.abyssPillarsBroken = this.abyssPillarsBroken;
+        slot.apostleCleared = this.apostleCleared;
         this.saveManager.account.sharedStash = this.inventory.stash;
         slot.inventory = { ...this.inventory, stash: [] };
         slot.bounties = this.bounties;
@@ -544,15 +561,31 @@ export default class PlayScene extends Phaser.Scene {
     const meta = CLASS_META[cls];
     if (changed) {
       arcadeSound.playSkill(false);
-      const st = computeHeroStats(this.inventory, this.weaponPlus, this.alloc, cls);
+      const st = computeHeroStats(this.inventory, this.weaponPlus, this.alloc, cls, this.activeTitle);
       hudOverlay.showBanner(`✦ 已切换【${meta.nameZh}】独立装备栏（当前战力 ${st.combatPower}）`);
     }
     this.pushHud();
   }
 
+  private unlockTitle(tid: TitleId): void {
+    if (this.unlockedTitles.includes(tid)) return;
+    this.unlockedTitles.push(tid);
+    this.activeTitle = tid;
+    this.syncPlayerStatsToRun(false);
+    this.persistProgress();
+    arcadeSound.playEpicShine();
+    hudOverlay.showBanner(`👑 解锁稀有称号【${TITLE_META[tid].nameZh}】！已自动佩戴（按 C 可切换）`);
+  }
+
   private syncPlayerStatsToRun(fullRestore = false): void {
     const p = this.run.player;
-    const stats = computeHeroStats(this.inventory, this.weaponPlus, this.alloc, this.heroClass);
+    const stats = computeHeroStats(
+      this.inventory,
+      this.weaponPlus,
+      this.alloc,
+      this.heroClass,
+      this.activeTitle,
+    );
     const prevMaxHp = p.maxHp;
     const prevMaxMp = p.maxMp;
     p.heroClass = this.heroClass;
@@ -574,6 +607,8 @@ export default class PlayScene extends Phaser.Scene {
     p.lifestealPct = stats.setBonus.lifestealPct;
     p.frostSlowEnabled = stats.setBonus.frostSlowEnabled;
     p.starfallProcChance = stats.setBonus.starfallProcChance;
+    p.counterBonusMult = stats.counterBonusMult;
+    p.fivePieceFormEnabled = stats.setBonus.fivePieceFormEnabled;
     p.gold = this.townGold;
     p.level = this.heroLevel;
   }
@@ -629,6 +664,29 @@ export default class PlayScene extends Phaser.Scene {
       .setDepth(1000);
 
     this.vfxEngine = new DnfVfxEngine(this);
+    this.heroTitleText = this.add
+      .text(0, 0, '', {
+        fontFamily: 'system-ui, "Microsoft YaHei", sans-serif',
+        fontSize: '13px',
+        fontStyle: 'bold',
+        color: '#fde047',
+        stroke: '#12081a',
+        strokeThickness: 4,
+      })
+      .setOrigin(0.5, 1)
+      .setDepth(960);
+    this.safeZoneText = this.add
+      .text(0, 0, '', {
+        fontFamily: 'system-ui, "Microsoft YaHei", sans-serif',
+        fontSize: '18px',
+        fontStyle: 'bold',
+        color: '#fef08a',
+        stroke: '#2a0814',
+        strokeThickness: 5,
+      })
+      .setOrigin(0.5, 0.5)
+      .setDepth(970)
+      .setVisible(false);
 
     // Ambient floating blossoms / embers across the 1920x1080 world
     this.petals = Array.from({ length: 34 }, () => ({
@@ -868,6 +926,15 @@ export default class PlayScene extends Phaser.Scene {
         this.pushHud();
         hudOverlay.showBanner(`已返还全部 ${refunded} 点自由属性点！`);
       },
+      getActiveTitle: () => this.activeTitle,
+      getUnlockedTitles: () => this.unlockedTitles,
+      onSelectTitle: (tid) => {
+        this.activeTitle = tid;
+        this.syncPlayerStatsToRun(false);
+        this.persistProgress();
+        this.pushHud();
+        hudOverlay.showBanner(`👑 已佩戴称号【${TITLE_META[tid].nameZh}】`);
+      },
       onClaimBounty: (bountyId) => {
         const res = claimBountyReward(this.bounties, bountyId, Math.random, this.heroClass);
         if (!res.ok) return;
@@ -1035,6 +1102,7 @@ export default class PlayScene extends Phaser.Scene {
     this.clearFloatTexts();
     this.clearAfterimages();
     this.vfxEngine?.clear();
+    this.safeZoneText?.setVisible(false);
     this.enemyWasSwinging.clear();
     this.townMoveTarget = null;
     this.townClickAction = null;
@@ -1054,7 +1122,7 @@ export default class PlayScene extends Phaser.Scene {
   }
 
   public enterDungeon(
-    kind: 'wilds' | 'crypt' | 'volcano' | 'trials',
+    kind: 'wilds' | 'crypt' | 'volcano' | 'trials' | 'raid',
     diff: DungeonDifficulty = this.difficulty,
   ): void {
     if (this.loadingDungeon) return;
@@ -1073,7 +1141,7 @@ export default class PlayScene extends Phaser.Scene {
   }
 
   private startDungeonAfterLoad(
-    kind: 'wilds' | 'crypt' | 'volcano' | 'trials',
+    kind: 'wilds' | 'crypt' | 'volcano' | 'trials' | 'raid',
     diff: DungeonDifficulty,
   ): void {
     this.clearFloorLoots();
@@ -1091,6 +1159,7 @@ export default class PlayScene extends Phaser.Scene {
     this.clearFloatTexts();
     this.clearAfterimages();
     this.vfxEngine?.clear();
+    this.safeZoneText?.setVisible(false);
     this.enemyWasSwinging.clear();
     this.feel.reset();
 
@@ -1114,6 +1183,11 @@ export default class PlayScene extends Phaser.Scene {
       enterRoom(this.run, 4);
       this.bgImage.setTexture('bg_volcano').setDisplaySize(WORLD_W, WORLD_H);
       hudOverlay.showBanner(`炽焰矿坑【${dMeta.labelZh}】 · 熔岩巨像·伊格尼斯苏醒！`);
+    } else if (kind === 'raid') {
+      enterRoom(this.run, 5);
+      this.bgImage.setTexture('bg_raid').setDisplaySize(WORLD_W, WORLD_H);
+      arcadeSound.setBgmMode('boss');
+      hudOverlay.showBanner(`♛ 使徒团本【${dMeta.labelZh}】 · 先击碎深渊恶魔柱，迎战虚空炽天使！`);
     } else {
       enterRoom(this.run, 2);
       this.bgImage.setTexture('bg_sanctum').setDisplaySize(WORLD_W, WORLD_H);
@@ -1148,16 +1222,17 @@ export default class PlayScene extends Phaser.Scene {
     this.pushHud();
   }
 
-  private openDifficultyModal(kind: 'wilds' | 'crypt' | 'volcano' | 'trials'): void {
+  private openDifficultyModal(kind: 'wilds' | 'crypt' | 'volcano' | 'trials' | 'raid'): void {
     const titles: Record<typeof kind, string> = {
-      wilds: '晨风原野 · 选择刷宝难度',
+      wilds: '晨风原野（含深渊恶魔柱）· 选择难度',
       crypt: '紫藤古墓（新秘境 · 亡灵圣骑）· 选择难度',
       volcano: '炽焰矿坑（新秘境 · 熔岩巨像）· 选择难度',
       trials: '暗月试炼殿（暗月领主）· 选择难度',
+      raid: '♛ 使徒团本 · 虚空使徒圣殿（8管血·安全区破防机制）',
     };
     const portrait =
       kind === 'wilds' ? CLASS_META[this.heroClass].portraitSrc : './assets/portraits/alchemist_portrait.png';
-    const curPow = computeHeroStats(this.inventory, this.weaponPlus, this.alloc, this.heroClass).combatPower;
+    const curPow = computeHeroStats(this.inventory, this.weaponPlus, this.alloc, this.heroClass, this.activeTitle).combatPower;
     hudOverlay.openDialogue({
       speaker: titles[kind],
       portraitSrc: portrait,
@@ -1186,7 +1261,7 @@ export default class PlayScene extends Phaser.Scene {
   }
 
   public openTowerModal(): void {
-    const curPow = computeHeroStats(this.inventory, this.weaponPlus, this.alloc, this.heroClass).combatPower;
+    const curPow = computeHeroStats(this.inventory, this.weaponPlus, this.alloc, this.heroClass, this.activeTitle).combatPower;
     const nextFloor = this.highestTowerFloor + 1;
     const cfgNext = getTowerFloorConfig(nextFloor);
     const replayFloor = Math.max(1, this.highestTowerFloor);
@@ -1257,6 +1332,7 @@ export default class PlayScene extends Phaser.Scene {
     this.clearFloatTexts();
     this.clearAfterimages();
     this.vfxEngine?.clear();
+    this.safeZoneText?.setVisible(false);
     this.enemyWasSwinging.clear();
     this.feel.reset();
 
@@ -1342,10 +1418,11 @@ export default class PlayScene extends Phaser.Scene {
         portraitSrc: CLASS_META[this.heroClass].portraitSrc,
         text: '湛蓝晶石洒下柔和的星辉，你的生命与魔力已完全恢复！请选择要前往的冒险秘境（全部支持 普通/深渊/炼狱）：',
         choices: [
-          { label: '❖ 无尽深渊爬塔（刷终极神话装！）', primary: true, onSelect: () => this.openTowerModal() },
-          { label: '晨风原野（野外清剿）', onSelect: () => this.openDifficultyModal('wilds') },
-          { label: '✦ 新秘境 · 紫藤古墓（亡灵圣骑）', primary: true, onSelect: () => this.openDifficultyModal('crypt') },
-          { label: '✦ 新秘境 · 炽焰矿坑（熔岩巨像）', primary: true, onSelect: () => this.openDifficultyModal('volcano') },
+          { label: '♛ 使徒团本 · 虚空使徒圣殿（安全区机制·爆使徒称号！）', primary: true, onSelect: () => this.openDifficultyModal('raid') },
+          { label: '❖ 无尽深渊爬塔（2层起含深渊柱·刷终极神话装！）', primary: true, onSelect: () => this.openTowerModal() },
+          { label: '晨风原野（野外清剿 → 深渊恶魔柱）', onSelect: () => this.openDifficultyModal('wilds') },
+          { label: '✦ 新秘境 · 紫藤古墓（亡灵圣骑）', onSelect: () => this.openDifficultyModal('crypt') },
+          { label: '✦ 新秘境 · 炽焰矿坑（熔岩巨像）', onSelect: () => this.openDifficultyModal('volcano') },
           { label: '暗月试炼殿（暗月领主）', onSelect: () => this.openDifficultyModal('trials') },
           { label: '留在安息镇', onSelect: () => hudOverlay.closeDialogue() },
         ],
@@ -1548,11 +1625,69 @@ export default class PlayScene extends Phaser.Scene {
   private renderHeroAura(cx: number, cy: number): void {
     const a = this.auraLayer;
     a.clear();
-    const stats = computeHeroStats(this.inventory, this.weaponPlus, this.alloc, this.heroClass);
-    if (stats.auraTier === 0) return;
-
+    const stats = computeHeroStats(
+      this.inventory,
+      this.weaponPlus,
+      this.alloc,
+      this.heroClass,
+      this.activeTitle,
+    );
     const t = this.animClock;
     const centerY = cy - 58;
+
+    // Floating DNF Prestige Title overhead!
+    if (this.heroTitleText) {
+      const tMeta = TITLE_META[this.activeTitle] ?? TITLE_META.guardian;
+      const showTitle = this.mode === 'town' || this.mode === 'dungeon';
+      this.heroTitleText
+        .setVisible(showTitle)
+        .setText(tMeta.nameZh)
+        .setColor(tMeta.color)
+        .setPosition(Math.round(cx), Math.round(cy - 146 + Math.sin(t * 2.8) * 2.5));
+    }
+
+    // DNF Weapon Enhancement Glow Aura (+10 / +12 / +15)!
+    if (stats.weaponGlowTier >= 1) {
+      const facing = this.mode === 'dungeon' ? this.run.player.facing : this.heroSprite.flipX ? -1 : 1;
+      const wx = cx + facing * 34;
+      const wy = cy - 62;
+      if (stats.weaponGlowTier === 1) {
+        // +10..+11: Radiant Violet-Blue Weapon Shimmer
+        a.fillStyle(0x38bdf8, 0.22 + Math.sin(t * 6) * 0.08);
+        a.fillCircle(wx, wy, 20 + Math.sin(t * 5) * 3);
+        a.lineStyle(2, 0xc084fc, 0.72);
+        a.strokeCircle(wx, wy, 24);
+      } else if (stats.weaponGlowTier === 2) {
+        // +12..+14: Blazing Golden Flame Weapon Halo!
+        a.fillStyle(0xfbbf24, 0.28 + Math.sin(t * 7) * 0.09);
+        a.fillCircle(wx, wy, 26 + Math.sin(t * 6) * 4);
+        a.lineStyle(3, 0xfde047, 0.9);
+        a.beginPath();
+        a.arc(wx, wy, 30, t * 4.2, t * 4.2 + Math.PI * 1.4, false);
+        a.strokePath();
+      } else {
+        // +15+: Ultimate Crimson-Gold Dragon Radiance!
+        a.fillStyle(0xf43f5e, 0.32 + Math.sin(t * 9) * 0.1);
+        a.fillCircle(wx, wy, 34 + Math.sin(t * 8) * 5);
+        a.lineStyle(3.5, 0xfde047, 0.95);
+        a.beginPath();
+        a.arc(wx, wy, 38, t * 5.2, t * 5.2 + Math.PI * 1.5, false);
+        a.strokePath();
+        a.lineStyle(2.5, 0xfb7185, 0.9);
+        a.beginPath();
+        a.arc(wx, wy, 32, -t * 4.4, -t * 4.4 + Math.PI * 1.2, false);
+        a.strokePath();
+      }
+    }
+
+    // Prestige Title Cosmetic Foot Halo
+    if (this.activeTitle !== 'guardian') {
+      const tMeta = TITLE_META[this.activeTitle];
+      a.lineStyle(2.5, tMeta.glowHex, 0.75 + Math.sin(t * 4) * 0.18);
+      a.strokeEllipse(cx, cy + 4, 92 + Math.sin(t * 3.5) * 6, 28 + Math.sin(t * 3.5) * 2);
+    }
+
+    if (stats.auraTier === 0) return;
 
     if (stats.auraTier === 1) {
       // Warm golden knight aura
@@ -1869,13 +2004,17 @@ export default class PlayScene extends Phaser.Scene {
       this.time.delayedCall(300, () => this.openAlchemistDialogue());
       return;
     } else if (
-      (this.dungeonKind === 'trials' || this.dungeonKind === 'crypt' || this.dungeonKind === 'volcano') &&
+      (this.dungeonKind === 'trials' ||
+        this.dungeonKind === 'crypt' ||
+        this.dungeonKind === 'volcano' ||
+        this.dungeonKind === 'raid') &&
       this.run.phase === 'victory'
     ) {
       this.vacuumFloorLoots();
       if (this.activeTowerFloor > 0) {
         const clearedFloor = this.activeTowerFloor;
         this.highestTowerFloor = Math.max(this.highestTowerFloor, clearedFloor);
+        if (clearedFloor >= 3) this.unlockTitle('tower_conqueror');
         const cfg = getTowerFloorConfig(clearedFloor);
         const rewardGold = Math.round(680 * cfg.rewardMult);
         this.townGold += rewardGold;
@@ -1910,14 +2049,31 @@ export default class PlayScene extends Phaser.Scene {
       this.bossCleared = true;
       this.chapter = 5;
       const dMeta = DIFFICULTY_META[this.difficulty];
-      const baseReward = this.dungeonKind === 'volcano' ? 760 : this.dungeonKind === 'crypt' ? 620 : 550;
+      const baseReward =
+        this.dungeonKind === 'raid'
+          ? 1480
+          : this.dungeonKind === 'volcano'
+            ? 760
+            : this.dungeonKind === 'crypt'
+              ? 620
+              : 550;
       const rewardGold = Math.round(baseReward * dMeta.rewardMult);
       this.townGold += rewardGold;
-      this.inventory.materials.chaosCore += Math.round(3 * dMeta.rewardMult);
-      this.inventory.materials.runeStone += Math.round(3 * dMeta.rewardMult);
-      const bossDrop = generateDungeonLoot(true, this.difficulty, Math.random, this.heroClass);
+      this.inventory.materials.chaosCore += Math.round((this.dungeonKind === 'raid' ? 5 : 3) * dMeta.rewardMult);
+      this.inventory.materials.runeStone += Math.round((this.dungeonKind === 'raid' ? 5 : 3) * dMeta.rewardMult);
+      const bossDrop = generateDungeonLoot(
+        true,
+        this.difficulty,
+        Math.random,
+        this.heroClass,
+        this.dungeonKind === 'raid' ? 5 : 0,
+      );
       if (this.inventory.backpack.length < 24) this.inventory.backpack.push(bossDrop);
       else if (this.inventory.stash.length < 64) this.inventory.stash.push(bossDrop);
+      if (this.dungeonKind === 'raid') {
+        this.apostleCleared = true;
+        this.unlockTitle('apostle_slayer');
+      }
       this.persistProgress();
       this.mode = 'victory';
       this.pushHud();
@@ -2171,6 +2327,10 @@ export default class PlayScene extends Phaser.Scene {
         const facing = this.run.player.facing;
         const heavy = ev.skillId === 'atk3' || ev.skillId === 'draw_sword' || ev.skillId === 'dark_tempest';
         const runes = this.run.player.runes;
+        if (ev.muscleShift) {
+          this.vfxEngine.spawnImpactBurst(px, py - 52, 0x38bdf8, 1.15, 0.24);
+          this.spawnFloatText(px, py - 118, '✦ 柔化连携 +12%!', '#67e8f9', true);
+        }
 
         if (ev.skillId === 'dark_tempest') {
           arcadeSound.playSkill(true);
@@ -2565,7 +2725,17 @@ export default class PlayScene extends Phaser.Scene {
           });
           if (ev.armorBroken) {
             this.feel.triggerFlash(0.28);
-            this.spawnFloatText(sx, sy - 26, '破盾!!', '#fde047', true);
+            this.spawnFloatText(sx, sy - 28, '破盾!!', '#fde047', true);
+          } else if (ev.counter) {
+            arcadeSound.playCounterHit();
+            this.vfxEngine.spawnImpactBurst(sx, sy, 0xfef08a, 1.55, 0.28);
+            this.spawnFloatText(sx, sy - 28, 'COUNTER! 破招', '#fde047', true);
+          } else if (ev.groggy) {
+            this.spawnFloatText(sx, sy - 28, '破防爆发 +50%!', '#f472b6', true);
+          } else if (ev.otg) {
+            this.spawnFloatText(sx, sy - 24, '扫地追击!', '#fb923c', false);
+          } else if (ev.airborne && ev.crit) {
+            this.spawnFloatText(sx, sy - 24, '浮空连击!', '#67e8f9', false);
           }
           this.spawnFloatText(
             sx + (Math.random() - 0.5) * 24,
@@ -2574,6 +2744,56 @@ export default class PlayScene extends Phaser.Scene {
             ev.crit ? '#fde047' : isMage ? '#e0f2fe' : isAssassin ? '#fda4af' : '#ffffff',
             Boolean(ev.crit),
           );
+        }
+      } else if (ev.type === 'ground_bounce') {
+        const bx = simXToScreen(ev.x);
+        const by = simYToScreen(ev.y);
+        this.spawnFootstepDust(bx, by, 1, true);
+        this.vfxEngine.spawnImpactBurst(bx, by - 4, 0xfde047, 0.72, 0.18);
+      } else if (ev.type === 'pillar_shatter') {
+        const sx = simXToScreen(ev.x);
+        const sy = simYToScreen(ev.y);
+        this.abyssPillarsBroken += 1;
+        arcadeSound.playEpicShine();
+        this.feel.triggerFlash(0.55);
+        this.feel.addTrauma(0.85);
+        this.feel.zoomBoost = Math.max(this.feel.zoomBoost, 0.09);
+        this.vfxEngine.spawnGroundMagicCircle({ x: sx, y: sy + 6, color: 0xe879f9, scale: 3.2, maxLife: 1.8, rotSpeed: 70 });
+        this.vfxEngine.spawnGroundCrack(sx, sy + 6, 0xfde047, 1.9, 2.2);
+        this.vfxEngine.spawnAdditiveBeam({ x: sx, y: sy + 4, angleDeg: -90, length: 680, thickness: 145, color: 0xfde047, maxLife: 0.72 });
+        this.vfxEngine.spawnAdditiveBeam({ x: sx, y: sy + 4, angleDeg: -90, length: 650, thickness: 95, color: 0xf43f5e, maxLife: 0.65 });
+        this.vfxEngine.emitParticles({
+          x: sx,
+          y: sy - 42,
+          count: 48,
+          colors: [0xfde047, 0xf43f5e, 0xe879f9, 0xffffff],
+          biasVy: -220,
+          speedMax: 380,
+          texture: 'vfx_star_burst',
+        });
+        hudOverlay.showBanner('🎉 深渊派对恶魔柱粉碎 · 史诗 / 神话闪光出货!!');
+        this.unlockTitle('abyss_hunter');
+      } else if (ev.type === 'raid_safezone_start') {
+        const sx = simXToScreen(ev.x);
+        const sy = simYToScreen(ev.y);
+        arcadeSound.playRaidAlarm();
+        this.feel.addTrauma(0.42);
+        this.vfxEngine.spawnGroundMagicCircle({ x: sx, y: sy + 4, color: 0xfde047, scale: 2.3, maxLife: ev.delay, rotSpeed: 48 });
+        hudOverlay.showBanner('⚠ 使徒释放【虚空湮灭】！3 秒内冲进金色圣光安全区！');
+      } else if (ev.type === 'raid_safezone_resolve') {
+        const sx = simXToScreen(ev.x);
+        const sy = simYToScreen(ev.y);
+        this.feel.triggerFlash(0.48);
+        this.feel.addTrauma(0.78);
+        this.vfxEngine.spawnAdditiveBeam({ x: sx, y: sy + 4, angleDeg: -90, length: 620, thickness: 130, color: ev.success ? 0xfde047 : 0xf43f5e, maxLife: 0.56 });
+        if (ev.success) {
+          arcadeSound.playEpicShine();
+          this.spawnFloatText(sx, sy - 110, '✦ 机制规避成功 · 使徒 5 秒破防虚弱!!', '#fde047', true);
+          hudOverlay.showBanner('✦ 机制完美规避！使徒进入 5 秒破防虚弱（+50% 易伤），全技能爆发输出！');
+        } else {
+          arcadeSound.playBossKo();
+          this.spawnFloatText(sx, sy - 110, '⚠ 虚空湮灭重创!', '#fb7185', true);
+          hudOverlay.showBanner('⚠ 未进入金色安全区，承受使徒【虚空湮灭】重创！');
         }
       } else if (ev.type === 'enemy_die') {
         const sx = simXToScreen(ev.x);
@@ -2774,7 +2994,13 @@ export default class PlayScene extends Phaser.Scene {
     let heroScaleY = HERO_DUNGEON_SCALE;
 
     if (dodging) {
-      heroTex = isMage ? 'mage_cast' : isAssassin ? 'assassin_walk_0' : 'hero_guard';
+      heroTex = isMage
+        ? 'mage_cast'
+        : isAssassin
+          ? 'assassin_walk_0'
+          : isBlade
+            ? 'blade_walk_2'
+            : 'hero_guard';
       heroTilt = p.facing * 14;
       heroScaleX = HERO_DUNGEON_SCALE * 1.08;
       heroScaleY = HERO_DUNGEON_SCALE * 0.92;
@@ -2800,8 +3026,11 @@ export default class PlayScene extends Phaser.Scene {
         heroTex = 'mage_cast';
         heroScaleX = HERO_DUNGEON_SCALE * 1.05;
       } else if (isBlade) {
-        heroTex = 'blade_attack';
-        heroScaleX = HERO_DUNGEON_SCALE * (sk === 'dark_tempest' || sk === 'draw_sword' ? 1.1 : 1.04);
+        heroTex =
+          sk === 'atk3' || sk === 'draw_sword' || sk === 'dark_tempest' || sk === 'upper'
+            ? 'blade_atk_2'
+            : 'blade_attack';
+        heroScaleX = HERO_DUNGEON_SCALE * (sk === 'dark_tempest' || sk === 'draw_sword' ? 1.12 : 1.05);
       } else if (isAssassin) {
         heroTex = 'assassin_atk';
         heroScaleX = HERO_DUNGEON_SCALE * 1.08;
@@ -2892,8 +3121,22 @@ export default class PlayScene extends Phaser.Scene {
       g.fillStyle(0x000000, 0.44);
       g.fillEllipse(ex, ey + 4, 58 * eShadow, 17 * eShadow);
       if (e.superArmor && e.armor > 0 && e.state !== 'dead') {
-        g.lineStyle(3, 0xfacc15, 0.88);
-        g.strokeEllipse(ex, ey + 3, 76 * e.scale, 24 * e.scale);
+        // Pulsing DNF Super-Armor Golden Outline Aura!
+        const saPulse = 0.72 + Math.sin(this.animClock * 9) * 0.25;
+        g.lineStyle(4, 0xfacc15, saPulse);
+        g.strokeEllipse(ex, ey + 3, 82 * e.scale, 26 * e.scale);
+        g.lineStyle(2, 0xfef08a, saPulse * 0.85);
+        g.strokeEllipse(ex, ey - 58 * e.scale, 96 * e.scale, 132 * e.scale);
+      } else if (e.groggyTimer > 0 && e.state !== 'dead') {
+        // Boss Groggy Vulnerability Ring (+50% Damage Burst Window!)
+        g.lineStyle(4, 0x38bdf8, 0.9);
+        g.strokeEllipse(ex, ey + 3, 98 * e.scale, 32 * e.scale);
+      } else if (e.kind === 'pillar' && e.state !== 'dead') {
+        // Pulsing Abyss Party Pillar Floor Magic Seal
+        g.lineStyle(3.5, 0xe879f9, 0.85);
+        g.strokeEllipse(ex, ey + 5, 118 + Math.sin(this.animClock * 6) * 8, 36);
+        g.lineStyle(2, 0xfde047, 0.8);
+        g.strokeEllipse(ex, ey + 5, 86, 26);
       }
 
       const tex = this.resolveEnemySpriteKey(e);
@@ -2905,7 +3148,16 @@ export default class PlayScene extends Phaser.Scene {
         spr.setTexture(tex);
       }
 
-      const baseScale = e.kind === 'boss' ? 0.84 : e.kind === 'elite' ? 0.72 : 0.64;
+      const baseScale =
+        e.type === 'boss_apostle'
+          ? 0.9
+          : e.kind === 'boss'
+            ? 0.84
+            : e.kind === 'pillar'
+              ? 0.78
+              : e.kind === 'elite'
+                ? 0.72
+                : 0.64;
       const isSwinging = e.state === 'attack' && e.windupTimer >= e.windupDuration;
       const wasSwinging = this.enemyWasSwinging.get(e.uid) ?? false;
       this.enemyWasSwinging.set(e.uid, isSwinging);
@@ -2948,9 +3200,21 @@ export default class PlayScene extends Phaser.Scene {
       // Boss Dark/Spectral/Magma Charge leaves elemental afterimages!
       if (e.kind === 'boss' && e.state === 'attack' && e.attackPattern === 'boss_charge' && Math.random() < 0.38) {
         const chargeTex =
-          e.type === 'boss_wraith' ? 'wraith_charge' : e.type === 'boss_golem' ? 'golem_charge' : 'boss_charge';
+          e.type === 'boss_apostle'
+            ? 'boss_apostle_cast'
+            : e.type === 'boss_wraith'
+              ? 'wraith_charge'
+              : e.type === 'boss_golem'
+                ? 'golem_charge'
+                : 'boss_charge';
         const chargeTint =
-          e.type === 'boss_wraith' ? 0x38bdf8 : e.type === 'boss_golem' ? 0xf97316 : 0xc084fc;
+          e.type === 'boss_apostle'
+            ? 0xf43f5e
+            : e.type === 'boss_wraith'
+              ? 0x38bdf8
+              : e.type === 'boss_golem'
+                ? 0xf97316
+                : 0xc084fc;
         this.spawnAfterimage(
           ex,
           ey - ez,
@@ -2979,6 +3243,8 @@ export default class PlayScene extends Phaser.Scene {
 
       if (e.flashTimer > 0) {
         spr.setTint(0xffffff).setTintMode(Phaser.TintModes.FILL);
+      } else if (e.groggyTimer > 0) {
+        spr.setTint(0x67e8f9);
       } else if (e.slowTimer > 0) {
         spr.setTint(0x7dd3fc);
       } else if (e.enraged) {
@@ -2988,18 +3254,45 @@ export default class PlayScene extends Phaser.Scene {
       }
 
       if (e.state !== 'dead' && e.kind !== 'boss') {
-        const bw = e.kind === 'elite' ? 78 : 58;
+        const bw = e.kind === 'pillar' ? 110 : e.kind === 'elite' ? 78 : 58;
         const bx = Math.round(ex - bw / 2);
-        const by = Math.round(ey - ez - (e.kind === 'elite' ? 154 : 112));
+        const by = Math.round(ey - ez - (e.kind === 'pillar' ? 235 : e.kind === 'elite' ? 154 : 112));
         bars.fillStyle(0x120a0d, 0.88);
         bars.fillRect(bx - 2, by - 2, bw + 4, e.maxArmor > 0 ? 12 : 8);
-        bars.fillStyle(e.kind === 'elite' ? 0xf97316 : 0xe11d48, 1);
+        bars.fillStyle(e.kind === 'pillar' ? 0xe879f9 : e.kind === 'elite' ? 0xf97316 : 0xe11d48, 1);
         bars.fillRect(bx, by, Math.round(bw * (e.hp / e.maxHp)), 5);
         if (e.maxArmor > 0) {
           bars.fillStyle(0xfacc15, 1);
           bars.fillRect(bx, by + 6, Math.round(bw * (e.armor / e.maxArmor)), 3);
         }
       }
+    }
+
+    // Render Apostle Raid Golden Safe-Zone Mechanic Countdown Circle!
+    if (this.run.safeZones.length > 0) {
+      const sz = this.run.safeZones[0];
+      const sx = simXToScreen(sz.x);
+      const sy = simYToScreen(sz.y);
+      const rx = (sz.radius / STAGE.corridor.roomWidth) * WORLD_W;
+      const ry = rx * 0.34;
+      const frac = Math.min(1, sz.elapsed / Math.max(0.1, sz.delay));
+      const rem = Math.max(0, sz.delay - sz.elapsed);
+
+      g.fillStyle(0xfde047, 0.24 + Math.sin(this.animClock * 12) * 0.08);
+      g.fillEllipse(sx, sy + 4, rx * 2, ry * 2);
+      g.lineStyle(5, 0xfef08a, 0.98);
+      g.strokeEllipse(sx, sy + 4, rx * 2, ry * 2);
+      // Shrinking crimson warning outer ring approaching the safe-zone rim
+      const outerMult = 1 + (1 - frac) * 1.45;
+      g.lineStyle(4, 0xf43f5e, 0.9);
+      g.strokeEllipse(sx, sy + 4, rx * 2 * outerMult, ry * 2 * outerMult);
+
+      this.safeZoneText
+        .setVisible(true)
+        .setText(`★ 圣光安全区 · ${rem.toFixed(1)}s ★`)
+        .setPosition(Math.round(sx), Math.round(sy - 44));
+    } else {
+      this.safeZoneText?.setVisible(false);
     }
     for (const [uid, spr] of this.enemySprites.entries()) {
       if (!aliveUids.has(uid)) {
@@ -3013,7 +3306,11 @@ export default class PlayScene extends Phaser.Scene {
   }
 
   private resolveEnemySpriteKey(e: EnemyState): string {
+    if (e.kind === 'pillar') return 'abyss_pillar';
     const walkFrame = Math.floor(this.animClock * (e.kind === 'elite' ? 5.2 : 7.5) + e.uid) % 2;
+    if (e.type === 'boss_apostle') {
+      return e.state === 'attack' ? 'boss_apostle_cast' : 'boss_apostle_hover';
+    }
     if (e.kind === 'boss') {
       const prefix =
         e.type === 'boss_wraith' ? 'wraith' : e.type === 'boss_golem' ? 'golem' : 'boss';
@@ -3919,7 +4216,7 @@ export default class PlayScene extends Phaser.Scene {
   private pushHud(): void {
     const ch = CHAPTERS[Math.min(this.chapter, CHAPTERS.length - 1)];
     const p = this.run.player;
-    const stats = computeHeroStats(this.inventory, this.weaponPlus, this.alloc, this.heroClass);
+    const stats = computeHeroStats(this.inventory, this.weaponPlus, this.alloc, this.heroClass, this.activeTitle);
     const expNeed = expForNextLevel(this.heroLevel);
     const expPct = Math.min(99, Math.floor((this.heroExp / Math.max(1, expNeed)) * 100));
     const dMeta = DIFFICULTY_META[this.difficulty];
@@ -3960,7 +4257,9 @@ export default class PlayScene extends Phaser.Scene {
           ? '安息镇'
           : this.activeTowerFloor > 0
             ? `无尽塔·第${this.activeTowerFloor}层`
-            : this.dungeonKind === 'trials'
+            : this.dungeonKind === 'raid'
+              ? '虚空使徒圣殿'
+              : this.dungeonKind === 'trials'
               ? `暗月试炼殿·${dMeta.labelZh}`
               : this.dungeonKind === 'crypt'
                 ? `紫藤古墓·${dMeta.labelZh}`

@@ -8,6 +8,7 @@ import {
   type EquipItem,
   type RpgInventoryState,
   type StatAllocation,
+  type TitleId,
 } from './rpg.ts';
 import type { HeroClassId, SkillRuneLoadout } from './types';
 
@@ -82,6 +83,10 @@ export interface CharacterSaveSlot {
   difficulty: DungeonDifficulty;
   highestTowerFloor?: number;
   runesByClass?: Record<HeroClassId, SkillRuneLoadout>;
+  activeTitle?: TitleId;
+  unlockedTitles?: TitleId[];
+  abyssPillarsBroken?: number;
+  apostleCleared?: boolean;
   inventory: RpgInventoryState;
   bounties: BountyProgressState;
 }
@@ -334,6 +339,21 @@ export function validateAndMigrateAccountSave(raw: unknown): {
         difficulty: fields.difficulty,
         highestTowerFloor: fields.highestTowerFloor ?? 0,
         runesByClass: fields.runesByClass ?? createDefaultRunesByClass(),
+        activeTitle:
+          entry.activeTitle === 'abyss_hunter' ||
+          entry.activeTitle === 'tower_conqueror' ||
+          entry.activeTitle === 'apostle_slayer'
+            ? entry.activeTitle
+            : 'guardian',
+        unlockedTitles: Array.isArray(entry.unlockedTitles)
+          ? (entry.unlockedTitles.filter(
+              (t): t is TitleId =>
+                t === 'guardian' || t === 'abyss_hunter' || t === 'tower_conqueror' || t === 'apostle_slayer',
+            ))
+          : ['guardian'],
+        abyssPillarsBroken:
+          typeof entry.abyssPillarsBroken === 'number' ? Math.max(0, Math.trunc(entry.abyssPillarsBroken)) : 0,
+        apostleCleared: Boolean(entry.apostleCleared),
         inventory: fields.inventory,
         bounties: fields.bounties ?? createInitialBountyState(),
       });

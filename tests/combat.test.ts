@@ -12,6 +12,7 @@ import {
   computeHeroStats,
   createStarterInventory,
   DIFFICULTY_META,
+  enchantEquipment,
   enhanceEquipment,
   equipFromBackpack,
   generateDungeonLoot,
@@ -614,4 +615,100 @@ test('3rd class Shadow Assassin, Item Lock anti-sell protection, Skill Rune B br
   assert.equal(mig.snapshot?.highestTowerFloor, 0);
   assert.ok(mig.snapshot?.inventory.equippedByClass?.assassin?.weapon);
   assert.equal(mig.snapshot?.runesByClass?.assassin.s2, 'A');
+});
+
+test('DNF Counter-Hit, Muscle-Shift Skill Cancel, Abyss Party Pillar Shatter, and Apostle Raid Safe-Zone Groggy work end-to-end', () => {
+  // 1. Muscle Shift Skill Cancel (H dash_slash -> K draw_sword) + COUNTER! hit bonus
+  const run = createRunState(true);
+  run.player.mp = 200;
+  const mob = run.enemies[0];
+  mob.x = run.player.x + 52;
+  mob.y = run.player.y;
+  mob.hp = 9999;
+  mob.state = 'attack'; // enemy mid-swing -> COUNTER!
+  mob.windupTimer = 0.1;
+  mob.windupDuration = 0.8;
+
+  stepSimulation(run, { ...idleInput(), qPressed: true }, 0.016, () => 0.99);
+  let sawCounter = false;
+  let sawMuscleShift = false;
+  for (let i = 0; i < 12; i++) {
+    const evs = stepSimulation(
+      run,
+      i === 6 ? { ...idleInput(), ePressed: true } : idleInput(),
+      0.016,
+      () => 0.99,
+    );
+    if (evs.some((e) => e.type === 'hit' && e.target === 'enemy' && e.counter)) sawCounter = true;
+    if (evs.some((e) => e.type === 'skill_cast' && e.muscleShift)) sawMuscleShift = true;
+  }
+  assert.ok(sawCounter, 'Hitting an attacking enemy must trigger DNF COUNTER! hit');
+  assert.ok(sawMuscleShift, 'Cancelling H (dash_slash) into K (draw_sword) must trigger Muscle Shift cancel');
+
+  // 2. Abyss Party Pillar shatter emits pillar_shatter & drops 2+ guaranteed high-tier beams
+  const raidRun = createRunState(true);
+  enterRoom(raidRun, 5); // Room 5: Apostle Raid (wave 1 has abyss_pillar!)
+  const pillar = raidRun.enemies.find((e) => e.type === 'abyss_pillar')!;
+  assert.ok(pillar, 'Room 5 wave 1 must spawn Abyss Party Demonic Pillar');
+  pillar.hp = 10;
+  raidRun.player.x = pillar.x - 40;
+  raidRun.player.y = pillar.y;
+  let shattered = false;
+  stepSimulation(raidRun, { ...idleInput(), attackPressed: true }, 0.016, () => 0.5);
+  for (let i = 0; i < 12; i++) {
+    const evs = stepSimulation(raidRun, idleInput(), 0.016, () => 0.5);
+    if (evs.some((e) => e.type === 'pillar_shatter')) shattered = true;
+  }
+  assert.ok(shattered, 'Destroying abyss_pillar must emit pillar_shatter event');
+  const pillarLoot = rollMonsterLootDrop('pillar', 'normal', () => 0.2, 'blade', 0);
+  assert.ok(pillarLoot.equips.length >= 2, 'Abyss Pillar must drop at least 2 high-tier loot items');
+
+  // 3. Apostle Raid Boss Safe-Zone Cataclysm -> standing inside puts Apostle into 5s Groggy!
+  raidRun.enemies = [];
+  stepSimulation(raidRun, idleInput(), 0.016, () => 0.5); // spawns wave 2: boss_apostle
+  const apostle = raidRun.enemies.find((e) => e.type === 'boss_apostle')!;
+  assert.ok(apostle, 'Room 5 wave 2 must spawn Void Seraph Apostle boss');
+  apostle.hp = Math.round(apostle.maxHp * 0.68);
+  const startEvs = stepSimulation(raidRun, idleInput(), 0.016, () => 0.5);
+  assert.ok(startEvs.some((e) => e.type === 'raid_safezone_start'), 'Apostle below 72% HP must trigger Safe-Zone mechanic');
+  assert.equal(raidRun.safeZones.length, 1);
+
+  // Move player inside the Golden Safe Zone & fast-forward countdown
+  const sz = raidRun.safeZones[0];
+  raidRun.player.x = sz.x;
+  raidRun.player.y = sz.y;
+  sz.elapsed = sz.delay - 0.01;
+  const resEvs = stepSimulation(raidRun, idleInput(), 0.02, () => 0.5);
+  assert.ok(
+    resEvs.some((e) => e.type === 'raid_safezone_resolve' && e.success),
+    'Standing inside Golden Safe Zone must resolve successfully',
+  );
+  assert.ok(apostle.groggyTimer >= 4.9, `Apostle must enter 5s groggy state, got ${apostle.groggyTimer}`);
+});
+
+test('Enchantment Orbs, Weapon +10/+12/+15 Glow Tiers, and Prestige Titles scale hero stats cleanly', () => {
+  const inv = createStarterInventory('blade');
+  const eq = syncActiveClassEquipment(inv, 'blade');
+  const wpn = eq.weapon!;
+  inv.materials.soulCrystal = 10;
+  inv.materials.chaosCore = 5;
+
+  const baseStats = computeHeroStats(inv, 0, { str: 0, vit: 0, agi: 0 }, 'blade', 'guardian');
+  assert.equal(baseStats.weaponGlowTier, 0);
+
+  // Enchant with Void Apostle Orb
+  const enchRes = enchantEquipment(inv, wpn, 'apostle', 1000);
+  assert.equal(enchRes.ok, true);
+  assert.equal(wpn.enchant, 'apostle');
+
+  // Verify weapon glow tiers at +10, +12, +15
+  wpn.enhance = 10;
+  assert.equal(computeHeroStats(inv, 0, { str: 0, vit: 0, agi: 0 }, 'blade', 'guardian').weaponGlowTier, 1);
+  wpn.enhance = 12;
+  assert.equal(computeHeroStats(inv, 0, { str: 0, vit: 0, agi: 0 }, 'blade', 'guardian').weaponGlowTier, 2);
+  wpn.enhance = 15;
+  const maxStats = computeHeroStats(inv, 0, { str: 0, vit: 0, agi: 0 }, 'blade', 'apostle_slayer');
+  assert.equal(maxStats.weaponGlowTier, 3);
+  assert.ok(maxStats.atkPower > baseStats.atkPower * 1.4, 'Apostle Orb + +15 + Apostle Title must scale ATK strongly');
+  assert.ok(maxStats.counterBonusMult >= 0.12, 'Apostle Orb must grant +12% counter hit bonus');
 });

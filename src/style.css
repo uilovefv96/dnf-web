@@ -1283,6 +1283,94 @@ body {
   border-color: #fbcfe8;
 }
 
+/* === DNF Enchantment Orbs & Prestige Title Picker === */
+.enchant-orb-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  margin-top: 8px;
+}
+
+.enchant-orb-btn {
+  width: 100%;
+  text-align: left;
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(212, 175, 55, 0.35);
+  background: rgba(24, 18, 36, 0.9);
+  color: #f8fafc;
+  cursor: pointer;
+  transition: transform 0.12s ease, border-color 0.15s ease;
+}
+
+.enchant-orb-btn:hover {
+  border-color: #fde047;
+  transform: translateY(-1px);
+}
+
+.enchant-orb-btn.active {
+  border-color: #f472b6;
+  background: rgba(66, 20, 48, 0.85);
+}
+
+.enchant-orb-btn.lack {
+  opacity: 0.62;
+}
+
+.enchant-orb-top {
+  display: flex;
+  justify-content: space-between;
+  font-size: 12px;
+  margin-bottom: 2px;
+}
+
+.enchant-orb-desc {
+  font-size: 11px;
+  color: #cbd5e1;
+}
+
+.tt-enchant {
+  font-size: 11px;
+  font-weight: 700;
+  margin-top: 4px;
+}
+
+.title-picker-box {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 4px;
+}
+
+.title-picker-head {
+  font-size: 11px;
+  font-weight: 700;
+  color: #fde047;
+}
+
+.title-chip {
+  width: 100%;
+  text-align: left;
+  padding: 4px 8px;
+  border-radius: 6px;
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  background: rgba(20, 16, 30, 0.85);
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.title-chip.active {
+  border-color: #fde047;
+  background: rgba(88, 52, 24, 0.72);
+  box-shadow: 0 0 10px rgba(250, 204, 21, 0.3);
+}
+
+.title-chip.locked {
+  opacity: 0.55;
+}
+
 .cutin-speedlines {
   position: absolute;
   inset: 0;
@@ -1458,9 +1546,9 @@ body {
 
 .smith-tabs {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 8px;
-  margin-bottom: 14px;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  margin-bottom: 12px;
 }
 
 .smith-tab {

@@ -7,6 +7,8 @@ import {
   canEquipForClass,
   CLASS_META,
   computeHeroStats,
+  ENCHANT_META,
+  enchantEquipment,
   enhanceEquipment,
   EQUIP_SLOT_META,
   equipFromBackpack,
@@ -22,13 +24,16 @@ import {
   rerollEquipmentAffix,
   sellBackpackItems,
   SKILL_RUNE_DEFS,
+  TITLE_META,
   toggleItemLock,
   unequipSlot,
+  type EnchantId,
   type EquipItem,
   type EquipSlot,
   type MaterialKey,
   type RpgInventoryState,
   type StatAllocation,
+  type TitleId,
 } from '../core/rpg';
 import type { HeroClassId, RuneChoice, SkillRuneLoadout } from '../core/types';
 
@@ -49,8 +54,11 @@ export interface RpgPanelHost {
   getStatPoints: () => number;
   onAllocateStat: (stat: keyof StatAllocation) => void;
   onResetStats: () => void;
+  getActiveTitle: () => TitleId;
+  getUnlockedTitles: () => TitleId[];
+  onSelectTitle: (title: TitleId) => void;
   onClaimBounty: (bountyId: string) => void;
-  onQuickTravel: (dest: 'wilds' | 'crypt' | 'volcano' | 'trials') => void;
+  onQuickTravel: (dest: 'wilds' | 'crypt' | 'volcano' | 'trials' | 'raid') => void;
   onStatsChanged: (bannerMsg?: string) => void;
   playClickSound: (epic?: boolean) => void;
 }
@@ -63,7 +71,7 @@ const MATERIALS: MaterialKey[] = ['sunstone', 'soulCrystal', 'chaosCore', 'runeS
 export class RpgPanelsController {
   public activeModal: RpgModalKind = 'none';
   private host: RpgPanelHost | null = null;
-  private smithTab: 'enhance' | 'reroll' = 'enhance';
+  private smithTab: 'enhance' | 'reroll' | 'enchant' = 'enhance';
   private selectedUid: string | null = null;
   private smithFeedback: { text: string; isError: boolean } | null = null;
 
@@ -160,6 +168,11 @@ export class RpgPanelsController {
     });
     document.getElementById('smith-tab-reroll')?.addEventListener('click', () => {
       this.smithTab = 'reroll';
+      this.smithFeedback = null;
+      this.renderBlacksmith();
+    });
+    document.getElementById('smith-tab-enchant')?.addEventListener('click', () => {
+      this.smithTab = 'enchant';
       this.smithFeedback = null;
       this.renderBlacksmith();
     });
@@ -291,7 +304,13 @@ export class RpgPanelsController {
     const activeEq = getEquippedForClass(inv, curCls);
     const alloc = this.host.getStatAlloc();
     const freePts = this.host.getStatPoints();
-    const stats = computeHeroStats(inv, this.host.getWeaponPlus(), alloc, curCls);
+    const stats = computeHeroStats(
+      inv,
+      this.host.getWeaponPlus(),
+      alloc,
+      curCls,
+      this.host.getActiveTitle(),
+    );
     const potions = this.host.getPotions();
 
     const leftCol = document.getElementById('inv-left-slots')!;
@@ -478,7 +497,33 @@ export class RpgPanelsController {
       <div class="supply-sep"></div>
       <div class="supply-row"><span class="supply-name"><img src="./assets/icons/icon_hp_potion.png" alt="" />生命药水</span><strong>${potions.hp}</strong></div>
       <div class="supply-row"><span class="supply-name"><img src="./assets/icons/icon_mp_potion.png" alt="" />魔力药水</span><strong>${potions.mp}</strong></div>
+      <div class="supply-sep"></div>
+      <div class="title-picker-box">
+        <div class="title-picker-head">👑 称号与光环</div>
+        ${(['guardian', 'abyss_hunter', 'tower_conqueror', 'apostle_slayer'] as TitleId[])
+          .map((tid) => {
+            const tm = TITLE_META[tid];
+            const unlocked = this.host!.getUnlockedTitles().includes(tid);
+            const active = this.host!.getActiveTitle() === tid;
+            return `<button type="button" class="title-chip${active ? ' active' : ''}${unlocked ? '' : ' locked'}" data-title-id="${tid}" title="${unlocked ? `攻+${Math.round(tm.atkPct * 100)}% 暴+${Math.round(tm.critPct * 100)}% 血+${tm.hpBonus}` : tm.unlockHintZh}">
+              <span style="color:${unlocked ? tm.color : '#64748b'}">${unlocked ? tm.nameZh : `🔒 ${tm.nameZh}`}</span>
+            </button>`;
+          })
+          .join('')}
+      </div>
     `;
+    matList.querySelectorAll<HTMLButtonElement>('[data-title-id]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const tid = btn.dataset.titleId as TitleId;
+        if (!this.host!.getUnlockedTitles().includes(tid)) {
+          this.host!.onStatsChanged(`尚未解锁：${TITLE_META[tid].unlockHintZh}`);
+          return;
+        }
+        this.host!.onSelectTitle(tid);
+        this.host!.playClickSound(true);
+        this.renderInventory();
+      });
+    });
     matList.querySelectorAll<HTMLButtonElement>('[data-stat]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const stat = btn.dataset.stat as keyof StatAllocation;
@@ -572,8 +617,10 @@ export class RpgPanelsController {
 
     const tabEnh = document.getElementById('smith-tab-enhance')!;
     const tabRer = document.getElementById('smith-tab-reroll')!;
+    const tabEnc = document.getElementById('smith-tab-enchant')!;
     tabEnh.classList.toggle('active', this.smithTab === 'enhance');
     tabRer.classList.toggle('active', this.smithTab === 'reroll');
+    tabEnc.classList.toggle('active', this.smithTab === 'enchant');
 
     let selected = this.findItemByUid(inv, this.selectedUid, curCls);
     if (!selected) {
@@ -748,7 +795,7 @@ export class RpgPanelsController {
         this.host!.onStatsChanged(`分解【${curItem.name}】获得 +${salvageGold} G、晨曦石 ×${salvageStones}`);
         this.renderBlacksmith();
       });
-    } else {
+    } else if (this.smithTab === 'reroll') {
       const lackRune = inv.materials.runeStone < 1;
       detail.innerHTML = `
         <div class="smith-focus-icon rarity-${curItem.rarity}">
@@ -778,6 +825,53 @@ export class RpgPanelsController {
         this.smithFeedback = { text: `✦ 重随成功：${curItem.affixText}`, isError: false };
         this.host!.onStatsChanged(`律石重随成功！新词条：${curItem.affixText}`);
         this.renderBlacksmith();
+      });
+    } else {
+      const curEnch = curItem.enchant ? ENCHANT_META[curItem.enchant] : null;
+      const curGold = this.host.getGold();
+      detail.innerHTML = `
+        <div class="smith-item-name" style="color:${rar.color}">${curItem.name} +${curItem.enhance}</div>
+        <div class="smith-item-sub">当前附魔：${curEnch ? `<strong style="color:${curEnch.color}">【${curEnch.nameZh}】</strong>` : '无附魔（选择下方宝珠注入属性）'}</div>
+        <div class="enchant-orb-list">
+          ${(['fire', 'frost', 'light', 'shadow', 'apostle'] as EnchantId[])
+            .map((eid) => {
+              const ed = ENCHANT_META[eid];
+              const ok =
+                curGold >= ed.goldCost &&
+                inv.materials.soulCrystal >= ed.soulCost &&
+                inv.materials.chaosCore >= ed.chaosCost;
+              const isCur = curItem.enchant === eid;
+              return `<button type="button" class="enchant-orb-btn${isCur ? ' active' : ''}${ok ? '' : ' lack'}" data-enchant-id="${eid}">
+                <div class="enchant-orb-top">
+                  <strong style="color:${ed.color}">● ${ed.nameZh}</strong>
+                  <span>${ed.goldCost}G · 魂${ed.soulCost}${ed.chaosCost > 0 ? ` · 核${ed.chaosCost}` : ''}</span>
+                </div>
+                <div class="enchant-orb-desc">${ed.descZh}</div>
+              </button>`;
+            })
+            .join('')}
+        </div>
+        ${fbHtml}
+      `;
+      detail.querySelectorAll<HTMLButtonElement>('[data-enchant-id]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const eid = btn.dataset.enchantId as EnchantId;
+          const res = enchantEquipment(inv, curItem, eid, this.host!.getGold());
+          if (!res.ok) {
+            this.smithFeedback = { text: res.reason ?? '材料不足', isError: true };
+            this.host!.onStatsChanged(res.reason);
+            this.renderBlacksmith();
+            return;
+          }
+          this.host!.setGold(res.newGold);
+          this.host!.playClickSound(true);
+          this.smithFeedback = {
+            text: `✦ 附魔成功！【${curItem.name}】已注入【${ENCHANT_META[eid].nameZh}】`,
+            isError: false,
+          };
+          this.host!.onStatsChanged(`附魔成功！注入【${ENCHANT_META[eid].nameZh}】`);
+          this.renderBlacksmith();
+        });
       });
     }
   }
@@ -869,12 +963,14 @@ export class RpgPanelsController {
     const curCls = this.host?.getHeroClass() ?? 'knight';
     const mismatch = itemCls !== curCls;
     const slotMeta = getClassSlotMeta(item.slot, itemCls);
+    const ench = item.enchant ? ENCHANT_META[item.enchant] : null;
     return `
       ${badgeText ? `<div class="tt-badge${isNew ? ' new' : ''}">${badgeText}</div>` : ''}
       <div class="tt-title" style="color:${rar.color}">${item.locked ? '🔒 ' : ''}${item.name} <span>+${item.enhance}</span></div>
       <div class="tt-cls${mismatch ? ' mismatch' : ''}">${CLASS_META[itemCls].shortZh} · ${CLASS_META[itemCls].nameZh}专属${mismatch ? '（当前职业不可穿戴）' : ''}</div>
       <div class="tt-meta">${rar.label} · ${slotMeta.label} · 评分 ${itemScore(item)}${item.locked ? ' · 已防误卖锁定' : ''}</div>
       <div class="tt-stats">攻击 +${eff.atk}　生命 +${eff.hp}<br/>魔力 +${eff.mp}　暴击 +${eff.crit}%</div>
+      ${ench ? `<div class="tt-enchant" style="color:${ench.color}">● 附魔：${ench.nameZh}（${ench.descZh}）</div>` : ''}
       <div class="tt-affix">✦ ${item.affixText}</div>
     `;
   }

@@ -1,9 +1,12 @@
 import Phaser from 'phaser';
 
-export type DungeonAssetKind = 'wilds' | 'crypt' | 'volcano' | 'trials';
+export type DungeonAssetKind = 'wilds' | 'crypt' | 'volcano' | 'trials' | 'raid';
 
 const DUNGEON_BUNDLES: Record<DungeonAssetKind, Array<[string, string]>> = {
-  wilds: [['bg_wilds', './assets/bg/wilds_bg.webp']],
+  wilds: [
+    ['bg_wilds', './assets/bg/wilds_bg.webp'],
+    ['abyss_pillar', './assets/sprites/abyss_pillar.png'],
+  ],
   crypt: [
     ['bg_crypt', './assets/bg/crypt_bg.webp'],
     ['wraith_hover', './assets/sprites/wraith_hover.png'],
@@ -25,6 +28,12 @@ const DUNGEON_BUNDLES: Record<DungeonAssetKind, Array<[string, string]>> = {
     ['boss_charge', './assets/sprites/boss_charge.png'],
     ['boss_cast', './assets/sprites/boss_cast.png'],
     ['boss_cleave', './assets/sprites/boss_cleave.png'],
+  ],
+  raid: [
+    ['bg_raid', './assets/bg/raid_bg.webp'],
+    ['abyss_pillar', './assets/sprites/abyss_pillar.png'],
+    ['boss_apostle_hover', './assets/sprites/boss_apostle_hover.png'],
+    ['boss_apostle_cast', './assets/sprites/boss_apostle_cast.png'],
   ],
 };
 
