@@ -1278,6 +1278,11 @@ body {
   border-color: #fb7185;
 }
 
+#awakening-cutin.theme-blade .cutin-band {
+  background: linear-gradient(90deg, rgba(24, 14, 34, 0.96) 0%, rgba(219, 39, 119, 0.9) 42%, rgba(226, 232, 240, 0.86) 76%, rgba(24, 14, 34, 0.96) 100%);
+  border-color: #fbcfe8;
+}
+
 .cutin-speedlines {
   position: absolute;
   inset: 0;

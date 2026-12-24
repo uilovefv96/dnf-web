@@ -1,4 +1,5 @@
 import './style.css';
+import './styles/charSelect.css';
 import Phaser from 'phaser';
 import BootScene from './game/scenes/BootScene';
 import PlayScene, { VIEW_H, VIEW_W } from './game/scenes/PlayScene';

@@ -211,6 +211,23 @@ export const CLASS_META: Record<HeroClassId, ClassMeta> = {
       upper: '升空星爆',
     },
   },
+  blade: {
+    id: 'blade',
+    nameZh: '圣银女剑士',
+    shortZh: '❖剑皇',
+    titleZh: '巨剑御姐 · 暴击连舞',
+    portraitSrc: './assets/portraits/blade_portrait.png',
+    idleSpriteSrc: './assets/sprites/blade_idle.png',
+    skillIcons: ['icon_blade_1', 'icon_blade_2', 'icon_blade_3', 'icon_blade_4'],
+    skills: {
+      s1: 'H 瞬影疾风斩',
+      s2: 'J 绯月弧光斩',
+      s3: 'K 幻影十字闪',
+      s4: 'L 觉醒·绯樱千刃舞',
+      basic: '圣银巨剑连斩',
+      upper: '绯樱升龙斩',
+    },
+  },
   assassin: {
     id: 'assassin',
     nameZh: '影刃刺客',
@@ -298,6 +315,24 @@ export const SKILL_RUNE_DEFS: Record<HeroClassId, ClassSkillRunesDef> = {
       { id: 'B', nameZh: '血月终焉', effectZh: '必爆处决，觉醒伤害 +30%' },
     ],
   },
+  blade: {
+    s1: [
+      { id: 'A', nameZh: '瞬影疾风斩', effectZh: '超高速圣银巨剑突刺穿袭' },
+      { id: 'B', nameZh: '圣银破阵冲', effectZh: '突进距离延伸，暴击率大幅提升' },
+    ],
+    s2: [
+      { id: 'A', nameZh: '绯月弧光斩', effectZh: '释放双道交错绯红金月牙穿透剑气' },
+      { id: 'B', nameZh: '双月破盾斩', effectZh: '绯月剑气破盾效率与范围强化' },
+    ],
+    s3: [
+      { id: 'A', nameZh: '幻影十字闪', effectZh: '霸体全屏前向帝国十字重斩' },
+      { id: 'B', nameZh: '女皇圣裁闪', effectZh: '十字闪破盾翻倍，高额暴击收割' },
+    ],
+    s4: [
+      { id: 'A', nameZh: '绯樱千刃舞', effectZh: '圣银剑阵与绯樱花瓣多段高频连舞' },
+      { id: 'B', nameZh: '帝国剑皇降临', effectZh: '剑阵范围扩大，终焉爆发伤害提升' },
+    ],
+  },
 };
 
 export function createDefaultRunes(): SkillRuneLoadout {
@@ -309,6 +344,7 @@ export function createDefaultRunesByClass(): Record<HeroClassId, SkillRuneLoadou
     knight: createDefaultRunes(),
     mage: createDefaultRunes(),
     assassin: createDefaultRunes(),
+    blade: createDefaultRunes(),
   };
 }
 
@@ -395,6 +431,19 @@ export function getClassSlotMeta(
     };
     return mageMap[slot];
   }
+  if (heroClass === 'blade') {
+    const bladeMap: Record<EquipSlot, { label: string; iconKey: string }> = {
+      weapon: { label: '圣银巨剑', iconKey: 'equip_blade_weapon' },
+      helmet: { label: '帝国皇冠', iconKey: 'equip_blade_helmet' },
+      armor: { label: '白金战铠', iconKey: 'equip_blade_armor' },
+      gloves: { label: '剑皇护手', iconKey: 'equip_gloves' },
+      boots: { label: '圣银战靴', iconKey: 'equip_boots' },
+      necklace: { label: '绯晶项链', iconKey: 'equip_necklace' },
+      ring: { label: '圣辉剑戒', iconKey: 'equip_ring' },
+      cape: { label: '帝国礼披', iconKey: 'equip_blade_cape' },
+    };
+    return bladeMap[slot];
+  }
   if (heroClass === 'assassin') {
     const assassinMap: Record<EquipSlot, { label: string; iconKey: string }> = {
       weapon: { label: '双刃', iconKey: 'equip_assassin_weapon' },
@@ -443,6 +492,15 @@ const MAGE_AFFIX_POOL = [
   '星穹共鸣 +18% · 元素暴击伤害 +22%',
   '陨星天降增伤 +20% · 对领主伤害 +15%',
   '星光穿透 +12% · 破盾效率 +14%',
+];
+
+const BLADE_AFFIX_POOL = [
+  '巨剑暴击 +8% · 幻影十字闪增伤 +18%',
+  '绯月弧光斩穿透 +16% · 攻速手感 +10%',
+  '瞬影疾风斩冷却 -8% · 暴击伤害 +22%',
+  '圣银皇威 +18% · 破盾效率 +15%',
+  '绯樱千刃舞增伤 +22% · 对领主伤害 +16%',
+  '击杀回血 +28 · 暴击回魔 +10%',
 ];
 
 const ASSASSIN_AFFIX_POOL = [
@@ -529,6 +587,40 @@ export function createStarterMageEquipped(): EquippedSlots {
   };
 }
 
+export function createStarterBladeEquipped(): EquippedSlots {
+  return {
+    ...createEmptySlots(),
+    weapon: {
+      uid: `eq_${++uidSeq}`,
+      slot: 'weapon',
+      heroClass: 'blade',
+      name: '精良 · 圣银帝国巨剑',
+      rarity: 'rare',
+      enhance: 2,
+      iconKey: 'equip_blade_weapon',
+      baseAtk: 23,
+      baseHp: 16,
+      baseMp: 12,
+      critBonus: 6,
+      affixText: '巨剑暴击 +6% · 绯月弧光斩增伤 +10%',
+    },
+    armor: {
+      uid: `eq_${++uidSeq}`,
+      slot: 'armor',
+      heroClass: 'blade',
+      name: '精良 · 珍珠白金战铠',
+      rarity: 'rare',
+      enhance: 2,
+      iconKey: 'equip_blade_armor',
+      baseAtk: 6,
+      baseHp: 42,
+      baseMp: 10,
+      critBonus: 4,
+      affixText: '帝国女皇轻甲 · 暴击与机动并重',
+    },
+  };
+}
+
 export function createStarterAssassinEquipped(): EquippedSlots {
   return {
     ...createEmptySlots(),
@@ -567,9 +659,12 @@ export function ensureDualClassInventory(
   inv: RpgInventoryState,
   activeClass: HeroClassId = 'knight',
 ): RpgInventoryState {
+  const isValidClass = (c: unknown): c is HeroClassId =>
+    c === 'knight' || c === 'mage' || c === 'assassin' || c === 'blade';
+
   const tagItem = (it: EquipItem | null, fallbackCls: HeroClassId): EquipItem | null => {
     if (!it) return null;
-    if (it.heroClass !== 'knight' && it.heroClass !== 'mage' && it.heroClass !== 'assassin') {
+    if (!isValidClass(it.heroClass)) {
       it.heroClass = fallbackCls;
     }
     return it;
@@ -584,12 +679,17 @@ export function ensureDualClassInventory(
       knight: knightEq,
       mage: createStarterMageEquipped(),
       assassin: createStarterAssassinEquipped(),
+      blade: createStarterBladeEquipped(),
     };
   } else {
-    if (!inv.equippedByClass.mage) inv.equippedByClass.mage = createStarterMageEquipped();
-    if (!inv.equippedByClass.assassin) inv.equippedByClass.assassin = createStarterAssassinEquipped();
-    for (const cls of ['knight', 'mage', 'assassin'] as HeroClassId[]) {
-      const slots = inv.equippedByClass[cls] ?? createEmptySlots();
+    const defaults: Record<HeroClassId, () => EquippedSlots> = {
+      knight: createEmptySlots,
+      mage: createStarterMageEquipped,
+      assassin: createStarterAssassinEquipped,
+      blade: createStarterBladeEquipped,
+    };
+    for (const cls of ['knight', 'mage', 'assassin', 'blade'] as HeroClassId[]) {
+      const slots = inv.equippedByClass[cls] ?? defaults[cls]();
       for (const s of Object.keys(slots) as EquipSlot[]) {
         slots[s] = tagItem(slots[s], cls);
       }
@@ -739,6 +839,7 @@ export function createStarterInventory(activeClass: HeroClassId = 'knight'): Rpg
 
   const mageEquipped = createStarterMageEquipped();
   const assassinEquipped = createStarterAssassinEquipped();
+  const bladeEquipped = createStarterBladeEquipped();
 
   const backpack: EquipItem[] = [
     {
@@ -890,6 +991,7 @@ export function createStarterInventory(activeClass: HeroClassId = 'knight'): Rpg
     knight: knightEquipped,
     mage: mageEquipped,
     assassin: assassinEquipped,
+    blade: bladeEquipped,
   };
 
   return {
@@ -956,7 +1058,7 @@ export function toggleItemLock(inv: RpgInventoryState, uid: string): EquipItem |
     }
   }
   if (inv.equippedByClass) {
-    for (const cls of ['knight', 'mage', 'assassin'] as HeroClassId[]) {
+    for (const cls of ['knight', 'mage', 'assassin', 'blade'] as HeroClassId[]) {
       const eq = inv.equippedByClass[cls];
       if (!eq) continue;
       for (const s of Object.keys(eq) as EquipSlot[]) {
@@ -1104,7 +1206,9 @@ export function rerollEquipmentAffix(
       ? MAGE_AFFIX_POOL
       : item.heroClass === 'assassin'
         ? ASSASSIN_AFFIX_POOL
-        : KNIGHT_AFFIX_POOL;
+        : item.heroClass === 'blade'
+          ? BLADE_AFFIX_POOL
+          : KNIGHT_AFFIX_POOL;
   const candidates = pool.filter((a) => a !== item.affixText);
   item.affixText = candidates[Math.floor(Math.random() * candidates.length)] ?? pool[0];
   item.critBonus = Math.min(16, item.critBonus + 1);
@@ -1152,29 +1256,41 @@ export function generateDungeonLoot(
             : isBoss
               ? '暗影讨伐'
               : '夜行秘境'
-        : heroClass === 'mage'
+        : heroClass === 'blade'
           ? difficulty === 'inferno'
             ? isBoss
-              ? '炼狱星穹'
-              : '炼狱秘法'
+              ? '炼狱剑皇'
+              : '炼狱绯刃'
             : difficulty === 'abyss'
               ? isBoss
-                ? '深渊星穹'
-                : '深渊秘法'
+                ? '深渊剑皇'
+                : '深渊圣银'
               : isBoss
-                ? '星穹讨伐'
-                : '星月秘境'
-          : difficulty === 'inferno'
-            ? isBoss
-              ? '炼狱暗月'
-              : '炼狱深渊'
-            : difficulty === 'abyss'
+                ? '圣银讨伐'
+                : '绯樱秘境'
+          : heroClass === 'mage'
+            ? difficulty === 'inferno'
               ? isBoss
-                ? '深渊暗月'
-                : '深渊秘境'
-              : isBoss
-                ? '暗月讨伐'
-                : '晨风秘境';
+                ? '炼狱星穹'
+                : '炼狱秘法'
+              : difficulty === 'abyss'
+                ? isBoss
+                  ? '深渊星穹'
+                  : '深渊秘法'
+                : isBoss
+                  ? '星穹讨伐'
+                  : '星月秘境'
+            : difficulty === 'inferno'
+              ? isBoss
+                ? '炼狱暗月'
+                : '炼狱深渊'
+              : difficulty === 'abyss'
+                ? isBoss
+                  ? '深渊暗月'
+                  : '深渊秘境'
+                : isBoss
+                  ? '暗月讨伐'
+                  : '晨风秘境';
   const meta = getClassSlotMeta(slot, heroClass);
   const enhanceBase =
     towerFloor > 0
@@ -1203,7 +1319,9 @@ export function generateDungeonLoot(
       ? MAGE_AFFIX_POOL
       : heroClass === 'assassin'
         ? ASSASSIN_AFFIX_POOL
-        : KNIGHT_AFFIX_POOL;
+        : heroClass === 'blade'
+          ? BLADE_AFFIX_POOL
+          : KNIGHT_AFFIX_POOL;
 
   return {
     uid: `eq_${++uidSeq}_${Math.floor(rng() * 9999)}`,
@@ -1214,15 +1332,15 @@ export function generateDungeonLoot(
     enhance: enhanceBase,
     iconKey: meta.iconKey,
     baseAtk: Math.round(
-      (slot === 'weapon' ? (heroClass === 'assassin' ? 44 : heroClass === 'mage' ? 42 : 40) : 14 + Math.floor(rng() * 10)) *
+      (slot === 'weapon' ? (heroClass === 'assassin' || heroClass === 'blade' ? 44 : heroClass === 'mage' ? 42 : 40) : 14 + Math.floor(rng() * 10)) *
         statBoost,
     ),
     baseHp: Math.round(
-      (slot === 'armor' ? (heroClass === 'assassin' ? 68 : heroClass === 'mage' ? 72 : 80) : 34 + Math.floor(rng() * 24)) *
+      (slot === 'armor' ? (heroClass === 'assassin' ? 68 : heroClass === 'mage' ? 72 : heroClass === 'blade' ? 76 : 80) : 34 + Math.floor(rng() * 24)) *
         statBoost,
     ),
     baseMp: Math.round(((heroClass === 'mage' ? 16 : 10) + Math.floor(rng() * 14)) * statBoost),
-    critBonus: (heroClass === 'assassin' ? 7 : heroClass === 'mage' ? 5 : 4) + Math.floor(rng() * 6),
+    critBonus: (heroClass === 'assassin' ? 7 : heroClass === 'blade' ? 6 : heroClass === 'mage' ? 5 : 4) + Math.floor(rng() * 6),
     affixText: pool[Math.floor(rng() * pool.length)],
   };
 }

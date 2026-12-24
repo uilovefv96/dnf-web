@@ -1,5 +1,5 @@
 export type FeedbackTier = 'small' | 'medium' | 'large';
-export type HeroClassId = 'knight' | 'mage' | 'assassin';
+export type HeroClassId = 'knight' | 'mage' | 'assassin' | 'blade';
 export type RuneChoice = 'A' | 'B';
 export type TowerAffixId = 'fury' | 'fortified' | 'haste' | 'treasure';
 

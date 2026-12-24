@@ -213,24 +213,28 @@ export class RpgPanelsController {
       compareWith?: EquipItem | null;
       selected?: boolean;
       locked?: boolean;
+      allowToggleLock?: boolean;
       onClick: () => void;
     },
   ): HTMLElement {
     const el = document.createElement('button');
     el.type = 'button';
     const itemCls: HeroClassId =
-      item.heroClass === 'mage' ? 'mage' : item.heroClass === 'assassin' ? 'assassin' : 'knight';
-    el.className = `rpg-item-cell rarity-${item.rarity}${opts.selected ? ' selected' : ''}${opts.locked ? ' class-locked' : ''}`;
+      item.heroClass === 'mage' || item.heroClass === 'assassin' || item.heroClass === 'blade'
+        ? item.heroClass
+        : 'knight';
+    el.className = `rpg-item-cell rarity-${item.rarity}${opts.selected ? ' selected' : ''}${opts.locked ? ' class-locked' : ''}${item.locked ? ' item-locked' : ''}`;
 
     const img = document.createElement('img');
     img.src = `./assets/icons/${item.iconKey}.png`;
     img.alt = item.name;
     el.appendChild(img);
 
-    // Clear class emblem badge on top-right so Knight / Mage / Assassin items are unmistakable!
+    // Clear class emblem badge on top-right so all 4 classes' items are unmistakable!
     const clsBadge = document.createElement('span');
     clsBadge.className = `item-cls-tag cls-${itemCls}`;
-    clsBadge.textContent = itemCls === 'mage' ? '✦' : itemCls === 'assassin' ? '🗡' : '⚔';
+    clsBadge.textContent =
+      itemCls === 'mage' ? '✦' : itemCls === 'assassin' ? '🗡' : itemCls === 'blade' ? '❖' : '⚔';
     clsBadge.title = `${CLASS_META[itemCls].nameZh}专属`;
     el.appendChild(clsBadge);
 
@@ -329,15 +333,14 @@ export class RpgPanelsController {
     if (heroImg) heroImg.src = cMeta.idleSpriteSrc;
     const clsName = document.getElementById('inv-class-name');
     if (clsName) clsName.textContent = `${cMeta.nameZh} · 独立装备栏`;
-    document.getElementById('btn-inv-cls-knight')?.classList.toggle('active', curCls === 'knight');
-    document.getElementById('btn-inv-cls-mage')?.classList.toggle('active', curCls === 'mage');
-    document.getElementById('btn-inv-cls-assassin')?.classList.toggle('active', curCls === 'assassin');
+    const banner = document.getElementById('inv-char-banner');
+    if (banner) banner.textContent = `${cMeta.shortZh} ${cMeta.nameZh} · 专属装备`;
 
     const previewWrap = document.getElementById('inv-hero-preview')!;
     previewWrap.classList.toggle('aura-tier-1', stats.auraTier === 1);
     previewWrap.classList.toggle('aura-tier-2', stats.auraTier === 2);
     document.getElementById('inv-power-val')!.textContent = String(stats.combatPower);
-    document.getElementById('inv-bag-count')!.textContent = `背包 ${inv.backpack.length} / 24（三职业独立装备 · 右键加锁）`;
+    document.getElementById('inv-bag-count')!.textContent = `背包 ${inv.backpack.length} / 24（四职业独立装备 · 右键加锁）`;
 
     const setEl = document.getElementById('inv-set-bonus');
     if (setEl) {
@@ -403,10 +406,13 @@ export class RpgPanelsController {
           this.renderItemCard(it, {
             compareWith: compatible ? activeEq[it.slot] : undefined,
             locked: !compatible,
+            allowToggleLock: true,
             onClick: () => {
               if (!compatible) {
                 const ownerCls: HeroClassId =
-                  it.heroClass === 'mage' ? 'mage' : it.heroClass === 'assassin' ? 'assassin' : 'knight';
+                  it.heroClass === 'mage' || it.heroClass === 'assassin' || it.heroClass === 'blade'
+                    ? it.heroClass
+                    : 'knight';
                 const ownerName = CLASS_META[ownerCls].nameZh;
                 this.host!.playClickSound(false);
                 this.host!.onStatsChanged(`【${it.name}】为 ${ownerName} 专属装备，无法跨职业穿戴！`);
@@ -857,7 +863,9 @@ export class RpgPanelsController {
     const eff = itemEffectiveStats(item);
     const rar = RARITY_META[item.rarity];
     const itemCls: HeroClassId =
-      item.heroClass === 'mage' ? 'mage' : item.heroClass === 'assassin' ? 'assassin' : 'knight';
+      item.heroClass === 'mage' || item.heroClass === 'assassin' || item.heroClass === 'blade'
+        ? item.heroClass
+        : 'knight';
     const curCls = this.host?.getHeroClass() ?? 'knight';
     const mismatch = itemCls !== curCls;
     const slotMeta = getClassSlotMeta(item.slot, itemCls);

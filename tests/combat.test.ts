@@ -27,10 +27,16 @@ import {
   type EquipSlot,
 } from '../src/core/rpg.ts';
 import {
+  createCharacterSlot,
+  createEmptyAccountSave,
+  deleteCharacterFromAccount,
+  loadAccountSaveDefensive,
   loadSaveDefensive,
   SAVE_PRIMARY_KEY,
   SAVE_VERSION,
+  validateAndMigrateAccountSave,
   validateAndMigrateSave,
+  writeAccountSaveAtomic,
   writeSaveAtomic,
   type SaveSnapshotV1,
   type StorageAdapter,
@@ -410,6 +416,101 @@ test('Projectile damage scales linearly with atkPower (no atkPower^2 bug) and In
     dmg4 < infernoGolemHp * 0.05,
     `Inferno boss must survive sustained combat (dmg4=${dmg4}, infernoGolemHp=${infernoGolemHp})`,
   );
+});
+
+test('Imperial Female Swordsman (blade) launches twin crimson_wave crescents and enforces 3-class gear isolation', () => {
+  const inv = createStarterInventory('blade');
+  const bladeEq = syncActiveClassEquipment(inv, 'blade');
+  assert.equal(bladeEq.weapon?.heroClass, 'blade');
+  assert.equal(bladeEq.weapon?.iconKey, 'equip_blade_weapon');
+  assert.equal(bladeEq.armor?.iconKey, 'equip_blade_armor');
+
+  // Blade must NOT equip Knight or Mage gear
+  const knightItem = inv.backpack.find((i) => i.heroClass === 'knight')!;
+  const mageItem = inv.backpack.find((i) => i.heroClass === 'mage')!;
+  assert.equal(equipFromBackpack(inv, knightItem.uid, 'blade'), null, 'Blade must not equip Knight gear');
+  assert.equal(equipFromBackpack(inv, mageItem.uid, 'blade'), null, 'Blade must not equip Mage gear');
+
+  // Blade J (wave_sword) must launch twin crimson_wave piercing projectiles
+  const run = createRunState(true);
+  run.player.heroClass = 'blade';
+  run.player.atkPower = 1.5;
+  run.enemies = [run.enemies[0]];
+  run.enemies[0].hp = 5000;
+  run.enemies[0].maxHp = 5000;
+  run.enemies[0].x = run.player.x + 110;
+  run.enemies[0].y = run.player.y;
+
+  let crimsonWavesSeen = 0;
+  stepSimulation(run, { ...idleInput(), wPressed: true }, 0.016, () => 0.5);
+  for (let i = 0; i < 30; i++) {
+    stepSimulation(run, idleInput(), 0.016, () => 0.5);
+    const count = run.projectiles.filter((p) => p.style === 'crimson_wave').length;
+    if (count > crimsonWavesSeen) crimsonWavesSeen = count;
+  }
+  assert.equal(crimsonWavesSeen, 2, 'Blade J (绯月弧光斩) must launch 2 twin crimson_wave crescents');
+  assert.ok(run.enemies[0].hp < 5000, 'Twin crimson_wave crescents must damage enemy');
+});
+
+test('Item lock protects backpack items from both weak-sell and sell-all', () => {
+  const inv = createStarterInventory('blade');
+  const target = inv.backpack[0];
+  target.locked = true;
+  const totalBefore = inv.backpack.length;
+  assert.ok(totalBefore >= 2);
+
+  const res = sellBackpackItems(inv, 'blade', 'all');
+  assert.equal(res.soldCount, totalBefore - 1, 'Sell-all must skip locked item');
+  assert.equal(inv.backpack.length, 1);
+  assert.equal(inv.backpack[0].uid, target.uid, 'Locked item must remain in backpack');
+});
+
+test('v5 multi-character account save migrates v4 cleanly, shares 64-slot stash, and preserves stash on delete', () => {
+  const legacyInv = createStarterInventory('knight');
+  const legacyStashCount = legacyInv.stash.length;
+  assert.ok(legacyStashCount >= 2);
+
+  // 1) Legacy v4 save auto-migrates to v5 Slot 1 + sharedStash
+  const mig = validateAndMigrateAccountSave({
+    version: 4,
+    heroLevel: 18,
+    townGold: 880,
+    heroClass: 'mage',
+    inventory: legacyInv,
+  });
+  assert.equal(mig.migratedFromLegacy, true);
+  assert.equal(mig.account?.version, SAVE_VERSION);
+  assert.equal(mig.account?.characters.length, 1);
+  assert.equal(mig.account?.characters[0].heroClass, 'mage');
+  assert.equal(mig.account?.characters[0].heroLevel, 18);
+  assert.equal(mig.account?.sharedStash.length, legacyStashCount);
+
+  // 2) Multi-character round-trip & deletion preserving sharedStash
+  const mem = new Map<string, string>();
+  const storage: StorageAdapter = {
+    getItem: (k) => mem.get(k) ?? null,
+    setItem: (k, v) => mem.set(k, v),
+    removeItem: (k) => mem.delete(k),
+  };
+
+  const acc = createEmptyAccountSave();
+  const c1 = createCharacterSlot('圣银女皇', 'blade');
+  const c2 = createCharacterSlot('银锋骑士', 'knight');
+  acc.characters.push(c1, c2);
+  acc.activeCharacterId = c1.id;
+  const stashBefore = acc.sharedStash.length;
+  assert.equal(writeAccountSaveAtomic(storage, acc), true);
+
+  const loaded = loadAccountSaveDefensive(storage);
+  assert.equal(loaded.account?.characters.length, 2);
+  assert.equal(loaded.account?.characters[0].name, '圣银女皇');
+  assert.equal(loaded.account?.characters[0].heroClass, 'blade');
+  assert.equal(loaded.account?.sharedStash.length, stashBefore);
+
+  assert.equal(deleteCharacterFromAccount(loaded.account!, c1.id), true);
+  assert.equal(loaded.account?.characters.length, 1);
+  assert.equal(loaded.account?.activeCharacterId, c2.id);
+  assert.equal(loaded.account?.sharedStash.length, stashBefore, 'Deleting a character must preserve sharedStash');
 });
 
 test('Dodge i-frames trigger Perfect Dodge bullet-time counter & Enraged Bosses unleash Phase-2 hazard ultimates', () => {

@@ -1,0 +1,67 @@
+import Phaser from 'phaser';
+
+export type DungeonAssetKind = 'wilds' | 'crypt' | 'volcano' | 'trials';
+
+const DUNGEON_BUNDLES: Record<DungeonAssetKind, Array<[string, string]>> = {
+  wilds: [['bg_wilds', './assets/bg/wilds_bg.webp']],
+  crypt: [
+    ['bg_crypt', './assets/bg/crypt_bg.webp'],
+    ['wraith_hover', './assets/sprites/wraith_hover.png'],
+    ['wraith_charge', './assets/sprites/wraith_charge.png'],
+    ['wraith_cast', './assets/sprites/wraith_cast.png'],
+    ['wraith_cleave', './assets/sprites/wraith_cleave.png'],
+  ],
+  volcano: [
+    ['bg_volcano', './assets/bg/volcano_bg.webp'],
+    ['golem_hover', './assets/sprites/golem_hover.png'],
+    ['golem_charge', './assets/sprites/golem_charge.png'],
+    ['golem_cast', './assets/sprites/golem_cast.png'],
+    ['golem_cleave', './assets/sprites/golem_cleave.png'],
+  ],
+  trials: [
+    ['bg_sanctum', './assets/bg/sanctum_bg.webp'],
+    ['boss_malakor', './assets/sprites/boss_malakor.png'],
+    ['boss_hover', './assets/sprites/boss_hover.png'],
+    ['boss_charge', './assets/sprites/boss_charge.png'],
+    ['boss_cast', './assets/sprites/boss_cast.png'],
+    ['boss_cleave', './assets/sprites/boss_cleave.png'],
+  ],
+};
+
+/**
+ * Lazy-load dungeon background and boss textures on demand.
+ * Uses Phaser's own TextureManager (`textures.exists`) to avoid redundant fetches.
+ */
+export function ensureDungeonAssetsLoaded(
+  scene: Phaser.Scene,
+  kind: DungeonAssetKind,
+): Promise<{ ok: boolean; error?: string }> {
+  const entries = DUNGEON_BUNDLES[kind];
+  const missing = entries.filter(([key]) => !scene.textures.exists(key));
+  if (missing.length === 0) {
+    return Promise.resolve({ ok: true });
+  }
+
+  return new Promise((resolve) => {
+    let failedKey: string | null = null;
+    const onError = (file: Phaser.Loader.File) => {
+      failedKey = file.key;
+    };
+    const onComplete = () => {
+      scene.load.off(Phaser.Loader.Events.FILE_LOAD_ERROR, onError);
+      if (failedKey) {
+        resolve({ ok: false, error: `资源加载失败: ${failedKey}` });
+      } else {
+        resolve({ ok: true });
+      }
+    };
+
+    scene.load.on(Phaser.Loader.Events.FILE_LOAD_ERROR, onError);
+    scene.load.once(Phaser.Loader.Events.COMPLETE, onComplete);
+
+    for (const [key, url] of missing) {
+      scene.load.image(key, url);
+    }
+    scene.load.start();
+  });
+}

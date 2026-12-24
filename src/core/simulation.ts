@@ -433,8 +433,9 @@ function stepPlayer(
     const def = SKILLS[p.activeSkill];
     const isMage = p.heroClass === 'mage';
     const isAssassin = p.heroClass === 'assassin';
+    const isBlade = p.heroClass === 'blade';
     const runes = p.runes ?? { s1: 'A', s2: 'A', s3: 'A', s4: 'A' };
-    p.skillTimer += dt;
+    p.skillTimer += dt * (isBlade ? 1.15 : 1.0);
 
     // Assassin H (瞬影背刺): Blink directly behind the nearest living enemy on startup!
     if (isAssassin && p.activeSkill === 'dash_slash' && !p.projectileSpawned && p.skillTimer >= def.activeStart) {
@@ -462,6 +463,8 @@ function stepPlayer(
         p.vx = -p.facing * 170;
       } else if (isMage && (p.activeSkill === 'atk1' || p.activeSkill === 'atk2' || p.activeSkill === 'atk3')) {
         p.vx = p.facing * 15;
+      } else if (isBlade && p.activeSkill === 'dash_slash') {
+        p.vx = p.facing * def.moveSpeedX * 1.32;
       } else if (isAssassin && p.activeSkill === 'dash_slash') {
         p.vx = p.facing * 120;
       } else if (isAssassin) {
@@ -488,7 +491,7 @@ function stepPlayer(
       (p.activeSkill === 'wave_sword' ||
         p.activeSkill === 'atk3' ||
         (p.activeSkill === 'dash_slash' && runes.s1 === 'B'));
-    const knightRuneS1Shoots = !isMage && !isAssassin && p.activeSkill === 'dash_slash' && runes.s1 === 'B';
+    const knightRuneS1Shoots = !isMage && !isAssassin && !isBlade && p.activeSkill === 'dash_slash' && runes.s1 === 'B';
 
     if (
       (def.spawnsProjectile || mageShoots || assassinShoots || knightRuneS1Shoots) &&
@@ -529,7 +532,24 @@ function stepPlayer(
         });
       };
 
-      if (isAssassin) {
+      if (isBlade) {
+        for (const t of [
+          { dy: -12, spd: 594, dmg: 0.65 },
+          { dy: 12, spd: 526, dmg: 0.65 },
+        ]) {
+          spawnProj({
+            dy: t.dy,
+            speed: t.spd,
+            radX: 46,
+            radY: 44,
+            dmg: def.damage * t.dmg,
+            critBonus: 0.06,
+            piercing: true,
+            maxLife: 0.92,
+            style: 'crimson_wave',
+          });
+        }
+      } else if (isAssassin) {
         if (p.activeSkill === 'wave_sword' && runes.s2 === 'B') {
           // Assassin J Rune B: 5-way Venom Shuriken Fan!
           for (const dy of [-28, -14, 0, 14, 28]) {
@@ -677,7 +697,7 @@ function stepPlayer(
       }
     }
 
-    // Active hitbox evaluation (Knight melee, Assassin fast slashes/clones, Mage AoE Nova/Pillar/Meteor!)
+    // Active hitbox evaluation (Knight melee, Blade oversized greatsword, Assassin fast slashes/clones, Mage AoE!)
     const isMeleeOrAoe =
       (!def.spawnsProjectile && !mageShoots) ||
       (isAssassin && (p.activeSkill === 'atk3' || p.activeSkill === 'dash_slash'));
@@ -687,29 +707,38 @@ function stepPlayer(
           ? 135
           : isMage && p.activeSkill === 'dash_slash'
             ? 24
-            : isAssassin && p.activeSkill === 'draw_sword'
-              ? 105
-              : def.offsetX;
+            : isBlade
+              ? Math.round(def.offsetX * 1.12)
+              : isAssassin && p.activeSkill === 'draw_sword'
+                ? 105
+                : def.offsetX;
       let effRangeX =
         isMage && p.activeSkill === 'dash_slash'
           ? runes.s1 === 'B'
             ? 324
             : 240
-          : isAssassin && p.activeSkill === 'draw_sword'
-            ? 275
-            : isAssassin && p.activeSkill === 'dark_tempest'
-              ? 390
-              : isMage && p.activeSkill === 'dark_tempest'
-                ? runes.s4 === 'B'
-                  ? 410
-                  : 340
-                : !isMage && !isAssassin && p.activeSkill === 'draw_sword' && runes.s3 === 'B'
-                  ? Math.round(def.rangeX * 1.4)
-                  : !isMage && !isAssassin && p.activeSkill === 'dark_tempest' && runes.s4 === 'B'
-                    ? Math.round(def.rangeX * 1.25)
-                    : def.rangeX;
+          : isBlade && p.activeSkill === 'dark_tempest'
+            ? 320
+            : isBlade && p.activeSkill === 'draw_sword'
+              ? Math.round(def.rangeX * 1.28)
+              : isBlade
+                ? Math.round(def.rangeX * 1.18)
+                : isAssassin && p.activeSkill === 'draw_sword'
+                  ? 275
+                  : isAssassin && p.activeSkill === 'dark_tempest'
+                    ? 390
+                    : isMage && p.activeSkill === 'dark_tempest'
+                      ? runes.s4 === 'B'
+                        ? 410
+                        : 340
+                      : !isMage && !isAssassin && !isBlade && p.activeSkill === 'draw_sword' && runes.s3 === 'B'
+                        ? Math.round(def.rangeX * 1.4)
+                        : !isMage && !isAssassin && !isBlade && p.activeSkill === 'dark_tempest' && runes.s4 === 'B'
+                          ? Math.round(def.rangeX * 1.25)
+                          : def.rangeX;
       let effRangeY =
-        (isMage || isAssassin) && (p.activeSkill === 'dash_slash' || p.activeSkill === 'dark_tempest' || p.activeSkill === 'draw_sword')
+        (isMage || isAssassin || isBlade) &&
+        (p.activeSkill === 'dash_slash' || p.activeSkill === 'dark_tempest' || p.activeSkill === 'draw_sword')
           ? Math.max(def.rangeY, 72)
           : def.rangeY;
       if (isAssassin && p.activeSkill === 'dash_slash') {
@@ -721,7 +750,9 @@ function stepPlayer(
       let effDmg = def.damage;
       let effCrit = def.critChance;
       let effBreak = def.armorBreak;
-      if (isAssassin) {
+      if (isBlade) {
+        effCrit += 0.06;
+      } else if (isAssassin) {
         effCrit += 0.1;
         if (p.activeSkill === 'dash_slash') effCrit += 0.22;
         if (p.activeSkill === 'draw_sword' && runes.s3 === 'B') effBreak *= 2.0;

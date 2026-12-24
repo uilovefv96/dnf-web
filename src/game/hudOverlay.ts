@@ -69,6 +69,8 @@ export interface HudCallbacks {
   onStartOrContinue: () => void;
   onResetSave: () => void;
   onReturnTown: () => void;
+  onOpenCharHall: () => void;
+  onOpenSettings: () => void;
   onToggleShake: () => void;
   onToggleMute: () => void;
   onTriggerSkill: (slot: 1 | 2 | 3 | 4) => void;
@@ -98,10 +100,8 @@ export class HudOverlayController {
   private minimapCtx = this.minimapCanvas.getContext('2d')!;
   private locationPlate = document.getElementById('location-plate')!;
   private btnTown = document.getElementById('btn-town')!;
-  private hudClassTabs = document.getElementById('hud-class-tabs')!;
-  private btnClsKnight = document.getElementById('btn-cls-knight')!;
-  private btnClsMage = document.getElementById('btn-cls-mage')!;
-  private btnClsAssassin = document.getElementById('btn-cls-assassin')!;
+  private btnCharHall = document.getElementById('btn-char-hall')!;
+  private btnSettings = document.getElementById('btn-settings')!;
   private btnTower = document.getElementById('btn-tower')!;
   private btnBounty = document.getElementById('btn-bounty')!;
   private bountyMiniDot = document.getElementById('bounty-mini-dot')!;
@@ -176,9 +176,8 @@ export class HudOverlayController {
     this.overlayCta.addEventListener('click', () => cb.onStartOrContinue());
     this.overlayReset.addEventListener('click', () => cb.onResetSave());
     this.btnTown.addEventListener('click', () => cb.onReturnTown());
-    this.btnClsKnight.addEventListener('click', () => cb.onSelectClass('knight'));
-    this.btnClsMage.addEventListener('click', () => cb.onSelectClass('mage'));
-    this.btnClsAssassin.addEventListener('click', () => cb.onSelectClass('assassin'));
+    this.btnCharHall.addEventListener('click', () => cb.onOpenCharHall());
+    this.btnSettings.addEventListener('click', () => cb.onOpenSettings());
     this.btnTower.addEventListener('click', () => cb.onOpenTower());
     this.btnBounty.addEventListener('click', () => cb.onOpenPanel('bounty'));
     this.btnMute.addEventListener('click', () => cb.onToggleMute());
@@ -219,7 +218,7 @@ export class HudOverlayController {
     this.cutinPortraitImg.src = meta.portraitSrc;
     this.cutinKicker.textContent = subtitleZh;
     this.cutinTitle.textContent = titleZh;
-    this.cutinEl.classList.remove('hidden', 'theme-knight', 'theme-mage', 'theme-assassin');
+    this.cutinEl.classList.remove('hidden', 'theme-knight', 'theme-mage', 'theme-assassin', 'theme-blade');
     // Force reflow so rapid re-casts replay the sweep animation cleanly
     void this.cutinEl.offsetWidth;
     this.cutinEl.classList.add(`theme-${heroClass}`);
@@ -259,11 +258,8 @@ export class HudOverlayController {
     this.minimapWrap.classList.toggle('hidden', !inWorld);
     this.bottomBar.classList.toggle('hidden', !inWorld);
     this.btnTown.classList.toggle('hidden', vm.screen !== 'dungeon');
-    this.hudClassTabs.classList.toggle('hidden', vm.screen !== 'town');
+    this.btnCharHall.classList.toggle('hidden', vm.screen !== 'town');
     this.btnTower.classList.toggle('hidden', vm.screen !== 'town');
-    this.btnClsKnight.classList.toggle('active', vm.heroClass === 'knight');
-    this.btnClsMage.classList.toggle('active', vm.heroClass === 'mage');
-    this.btnClsAssassin.classList.toggle('active', vm.heroClass === 'assassin');
 
     const cMeta = CLASS_META[vm.heroClass];
     if (!this.heroPortraitImg.src.endsWith(cMeta.portraitSrc.replace('./', ''))) {
@@ -292,12 +288,18 @@ export class HudOverlayController {
             ['btn-open-bag', 'equip_mage_armor'],
             ['btn-open-smith', 'equip_mage_weapon'],
           ]
-        : vm.heroClass === 'assassin'
+        : vm.heroClass === 'blade'
           ? [
-              ['btn-open-char', 'equip_assassin_helmet'],
-              ['btn-open-bag', 'equip_assassin_armor'],
-              ['btn-open-smith', 'equip_assassin_weapon'],
+              ['btn-open-char', 'equip_blade_helmet'],
+              ['btn-open-bag', 'equip_blade_armor'],
+              ['btn-open-smith', 'equip_blade_weapon'],
             ]
+          : vm.heroClass === 'assassin'
+            ? [
+                ['btn-open-char', 'equip_assassin_helmet'],
+                ['btn-open-bag', 'equip_assassin_armor'],
+                ['btn-open-smith', 'equip_assassin_weapon'],
+              ]
           : [
               ['btn-open-char', 'equip_helmet'],
               ['btn-open-bag', 'equip_armor'],
@@ -371,8 +373,11 @@ export class HudOverlayController {
       this.drawMinimap(vm.screen, vm.minimapDots);
     }
 
-    // Full-screen overlay (Title / Victory / Defeat)
-    if (vm.screen === 'title') {
+    // Full-screen overlay (Title / Victory / Defeat) — stay hidden while Character Select Hall is open!
+    const charHallOpen = !document.getElementById('char-select-overlay')?.classList.contains('hidden');
+    if (charHallOpen) {
+      this.fullOverlay.classList.add('hidden');
+    } else if (vm.screen === 'title') {
       this.fullOverlay.classList.remove('hidden');
       this.overlayTitle.textContent = '安息镇物语 · 裂空圣剑';
       this.overlayCta.textContent = vm.hasSave ? `继续冒险（${vm.saveSummary}）` : '踏入安息镇';
