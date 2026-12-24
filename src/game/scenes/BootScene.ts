@@ -77,6 +77,7 @@ export default class BootScene extends Phaser.Scene {
     this.load.image('blade_walk_3', './assets/sprites/blade_walk_3.png');
     this.load.image('blade_attack', './assets/sprites/blade_attack.png');
     this.load.image('blade_atk_2', './assets/sprites/blade_atk_2.png');
+    this.load.image('blade_atk_3', './assets/sprites/blade_atk_3.png');
 
     // Abyss Party Demonic Monolith Pillar
     this.load.image('abyss_pillar', './assets/sprites/abyss_pillar.png');

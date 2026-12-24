@@ -3026,11 +3026,20 @@ export default class PlayScene extends Phaser.Scene {
         heroTex = 'mage_cast';
         heroScaleX = HERO_DUNGEON_SCALE * 1.05;
       } else if (isBlade) {
-        heroTex =
-          sk === 'atk3' || sk === 'draw_sword' || sk === 'dark_tempest' || sk === 'upper'
-            ? 'blade_atk_2'
-            : 'blade_attack';
-        heroScaleX = HERO_DUNGEON_SCALE * (sk === 'dark_tempest' || sk === 'draw_sword' ? 1.12 : 1.05);
+        if (sk === 'dark_tempest') {
+          const flurry = ['blade_attack', 'blade_atk_2', 'blade_atk_3'] as const;
+          heroTex = flurry[Math.floor(this.animClock * 16) % flurry.length];
+          heroScaleX = HERO_DUNGEON_SCALE * 1.08;
+        } else if (sk === 'atk2' || sk === 'upper' || sk === 'air_slash') {
+          heroTex = 'blade_atk_2';
+          heroScaleX = HERO_DUNGEON_SCALE * 1.04;
+        } else if (sk === 'atk3' || sk === 'draw_sword') {
+          heroTex = 'blade_atk_3';
+          heroScaleX = HERO_DUNGEON_SCALE * 1.08;
+        } else {
+          heroTex = 'blade_attack';
+          heroScaleX = HERO_DUNGEON_SCALE * 1.04;
+        }
       } else if (isAssassin) {
         heroTex = 'assassin_atk';
         heroScaleX = HERO_DUNGEON_SCALE * 1.08;
