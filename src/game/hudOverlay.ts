@@ -115,6 +115,12 @@ export class HudOverlayController {
   private bannerEl = document.getElementById('stage-banner')!;
   private bannerTimeout: number | null = null;
 
+  private cutinEl = document.getElementById('awakening-cutin')!;
+  private cutinPortraitImg = document.getElementById('cutin-portrait-img') as HTMLImageElement;
+  private cutinKicker = document.getElementById('cutin-kicker')!;
+  private cutinTitle = document.getElementById('cutin-title')!;
+  private cutinTimeout: number | null = null;
+
   private bottomBar = document.getElementById('hud-bottom')!;
   private heroPortraitImg = document.getElementById('hero-portrait-img') as HTMLImageElement;
   private heroLevelBadge = document.getElementById('hero-level-badge')!;
@@ -206,6 +212,24 @@ export class HudOverlayController {
       this.bannerEl.classList.add('hidden');
       this.bannerTimeout = null;
     }, 2600);
+  }
+
+  triggerAwakeningCutIn(heroClass: HeroClassId, titleZh: string, subtitleZh: string): void {
+    const meta = CLASS_META[heroClass];
+    this.cutinPortraitImg.src = meta.portraitSrc;
+    this.cutinKicker.textContent = subtitleZh;
+    this.cutinTitle.textContent = titleZh;
+    this.cutinEl.classList.remove('hidden', 'theme-knight', 'theme-mage', 'theme-assassin');
+    // Force reflow so rapid re-casts replay the sweep animation cleanly
+    void this.cutinEl.offsetWidth;
+    this.cutinEl.classList.add(`theme-${heroClass}`);
+    if (this.cutinTimeout !== null) {
+      window.clearTimeout(this.cutinTimeout);
+    }
+    this.cutinTimeout = window.setTimeout(() => {
+      this.cutinEl.classList.add('hidden');
+      this.cutinTimeout = null;
+    }, 930);
   }
 
   openDialogue(payload: DialoguePayload): void {

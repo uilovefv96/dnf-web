@@ -50,6 +50,7 @@ import storyJson from '../../data/story.json';
 import { arcadeSound } from '../audio';
 import { hudOverlay, type MinimapDot } from '../hudOverlay';
 import { rpgPanels } from '../rpgPanels';
+import { DnfVfxEngine } from '../vfxEngine';
 
 export const VIEW_W = 1280;
 export const VIEW_H = 720;
@@ -308,6 +309,7 @@ export default class PlayScene extends Phaser.Scene {
   public bounties!: BountyProgressState;
   public run!: WorldRunState;
   public feel!: GameFeelController;
+  private vfxEngine!: DnfVfxEngine;
   public dungeonKind: 'wilds' | 'crypt' | 'volcano' | 'trials' = 'wilds';
   private floorLoots: FloorLoot[] = [];
   private floorLootSeq = 1;
@@ -586,6 +588,8 @@ export default class PlayScene extends Phaser.Scene {
       .rectangle(VIEW_W / 2, VIEW_H / 2, VIEW_W, VIEW_H, 0xffffff, 0)
       .setScrollFactor(0)
       .setDepth(1000);
+
+    this.vfxEngine = new DnfVfxEngine(this);
 
     // Ambient floating blossoms / embers across the 1920x1080 world
     this.petals = Array.from({ length: 34 }, () => ({
@@ -951,6 +955,7 @@ export default class PlayScene extends Phaser.Scene {
     this.hitFlares = [];
     this.clearFloatTexts();
     this.clearAfterimages();
+    this.vfxEngine?.clear();
     this.enemyWasSwinging.clear();
     this.townMoveTarget = null;
     this.townClickAction = null;
@@ -988,6 +993,7 @@ export default class PlayScene extends Phaser.Scene {
     this.hitFlares = [];
     this.clearFloatTexts();
     this.clearAfterimages();
+    this.vfxEngine?.clear();
     this.enemyWasSwinging.clear();
     this.feel.reset();
 
@@ -1134,6 +1140,7 @@ export default class PlayScene extends Phaser.Scene {
     this.hitFlares = [];
     this.clearFloatTexts();
     this.clearAfterimages();
+    this.vfxEngine?.clear();
     this.enemyWasSwinging.clear();
     this.feel.reset();
 
@@ -1994,7 +2001,9 @@ export default class PlayScene extends Phaser.Scene {
         const dx = simXToScreen(ev.x);
         const dy = simYToScreen(ev.y);
         arcadeSound.playSlash(false);
-        this.spawnSparks(dx, dy - 34, ev.heroClass === 'mage' ? 0x38bdf8 : 0xfde047, 10);
+        const dCol = ev.heroClass === 'assassin' ? 0xf43f5e : ev.heroClass === 'mage' ? 0x38bdf8 : 0xfde047;
+        this.vfxEngine.spawnImpactBurst(dx, dy - 34, dCol, 0.85, 0.24);
+        this.vfxEngine.emitParticles({ x: dx, y: dy - 34, count: 14, colors: [dCol, 0xffffff], speedMax: 220 });
         this.slashes.push({
           x: dx,
           y: dy - 38,
@@ -2008,8 +2017,16 @@ export default class PlayScene extends Phaser.Scene {
         const dy = simYToScreen(ev.y);
         arcadeSound.playSkill(true);
         this.feel.triggerPerfectDodge();
-        this.spawnSparks(dx, dy - 48, 0xfef08a, 18);
-        this.spawnSparks(dx, dy - 48, 0xe879f9, 14);
+        this.vfxEngine.spawnGroundMagicCircle({ x: dx, y: dy, color: 0xfde047, scale: 1.5, maxLife: 0.65 });
+        this.vfxEngine.spawnImpactBurst(dx, dy - 46, 0xe879f9, 1.9, 0.42);
+        this.vfxEngine.emitParticles({
+          x: dx,
+          y: dy - 46,
+          count: 34,
+          colors: [0xfef08a, 0xe879f9, 0x38bdf8, 0xffffff],
+          speedMax: 340,
+          texture: 'vfx_star_burst',
+        });
         this.spawnFloatText(dx, dy - 102, '✦ 完美闪避!! 必爆反击 +25MP', '#fde047', true);
         this.slashes.push({
           x: dx,
@@ -2026,7 +2043,10 @@ export default class PlayScene extends Phaser.Scene {
         this.feel.triggerFlash(0.18);
         const spColor =
           ev.kind === 'magma_eruption' ? 0xf97316 : ev.kind === 'phantom_flame' ? 0x38bdf8 : 0xd946ef;
-        this.spawnSparks(hx, hy - 32, spColor, 16);
+        this.vfxEngine.spawnGroundCrack(hx, hy, spColor, 1.2, 1.8);
+        this.vfxEngine.spawnAdditiveBeam({ x: hx, y: hy, angleDeg: -90, length: 420, thickness: 92, color: spColor, maxLife: 0.48 });
+        this.vfxEngine.spawnImpactBurst(hx, hy - 22, spColor, 1.6, 0.36);
+        this.vfxEngine.emitParticles({ x: hx, y: hy - 24, count: 24, colors: [spColor, 0xfef08a, 0xffffff], biasVy: -180, speedMax: 320 });
         this.slashes.push({
           x: hx,
           y: hy - 36,
@@ -2042,38 +2062,142 @@ export default class PlayScene extends Phaser.Scene {
         const py = simYToScreen(this.run.player.y);
         const facing = this.run.player.facing;
         const heavy = ev.skillId === 'atk3' || ev.skillId === 'draw_sword' || ev.skillId === 'dark_tempest';
+        const runes = this.run.player.runes;
+
         if (ev.skillId === 'dark_tempest') {
           arcadeSound.playSkill(true);
-          this.feel.triggerFlash(isMage || isAssassin ? 0.42 : 0.36);
-          this.feel.addTrauma(isMage || isAssassin ? 0.72 : 0.56);
-          this.feel.zoomBoost = Math.max(this.feel.zoomBoost, isMage || isAssassin ? 0.08 : 0.065);
+          this.feel.triggerFlash(0.42);
+          this.feel.addTrauma(0.76);
+          this.feel.zoomBoost = Math.max(this.feel.zoomBoost, 0.085);
+          // DNF Full-Screen Awakening Character Portrait Cut-In!!
+          const cutInTitle = isAssassin
+            ? runes.s4 === 'B'
+              ? '觉醒 · 血月终焉'
+              : '觉醒 · 千影绝杀'
+            : isMage
+              ? runes.s4 === 'B'
+                ? '觉醒 · 灭世星河'
+                : '觉醒 · 陨星天降'
+              : runes.s4 === 'B'
+                ? '觉醒 · 终焉圣裁'
+                : '觉醒 · 暗月圣剑阵';
+          const cutInSub = isAssassin
+            ? 'SHADOW AWAKENING · 暗影真觉醒'
+            : isMage
+              ? 'ASTRAL AWAKENING · 星穹真觉醒'
+              : 'PALADIN AWAKENING · 圣光真觉醒';
+          hudOverlay.triggerAwakeningCutIn(this.heroClass, cutInTitle, cutInSub);
+
+          const cx = px + facing * 120;
+          if (isMage) {
+            this.vfxEngine.spawnGroundMagicCircle({ x: cx, y: py + 4, color: 0xe879f9, scale: 3.0, maxLife: 1.75, rotSpeed: 42 });
+            this.vfxEngine.spawnGroundMagicCircle({ x: cx, y: py + 4, color: 0xfde047, scale: 2.2, maxLife: 1.65, rotSpeed: -65 });
+            for (let m = 0; m < 6; m++) {
+              const mx = cx + (m - 2.5) * 98;
+              const my = py + (m % 2 === 0 ? -24 : 26);
+              this.time.delayedCall(120 + m * 135, () => {
+                if (this.mode !== 'dungeon') return;
+                this.feel.addTrauma(0.26);
+                this.vfxEngine.spawnGroundCrack(mx, my, 0xf97316, 1.35, 2.0);
+                this.vfxEngine.spawnAdditiveBeam({ x: mx, y: my, angleDeg: -90, length: 480, thickness: 98, color: m % 2 === 0 ? 0xf97316 : 0xe879f9, maxLife: 0.46 });
+                this.vfxEngine.spawnImpactBurst(mx, my - 18, 0xfde047, 1.85, 0.36);
+                this.vfxEngine.emitParticles({ x: mx, y: my - 12, count: 16, colors: [0xf97316, 0xfde047, 0xe879f9, 0xffffff], biasVy: -210, speedMax: 340 });
+              });
+            }
+          } else if (isAssassin) {
+            this.vfxEngine.spawnGroundMagicCircle({ x: cx, y: py + 4, color: 0xf43f5e, scale: 2.9, maxLife: 1.55, rotSpeed: 75 });
+            this.vfxEngine.spawnGroundCrack(cx, py + 6, 0xf43f5e, 1.8, 2.0);
+            for (let k = 0; k < 10; k++) {
+              this.time.delayedCall(60 + k * 78, () => {
+                if (this.mode !== 'dungeon') return;
+                const sx2 = cx + (Math.random() - 0.5) * 340;
+                const sy2 = py - 56 + (Math.random() - 0.5) * 120;
+                const ang = -55 + (k * 29) % 110;
+                const col = k % 3 === 0 ? 0x4ade80 : 0xf43f5e;
+                this.feel.addTrauma(0.18);
+                this.vfxEngine.spawnAdditiveBeam({ x: sx2, y: sy2, angleDeg: ang, length: 520, thickness: 34, color: col, maxLife: 0.28, originX: 0.5 });
+                this.vfxEngine.spawnImpactBurst(sx2, sy2, col, 1.35, 0.26);
+                this.vfxEngine.emitParticles({ x: sx2, y: sy2, count: 10, colors: [0xf43f5e, 0x4ade80, 0xffffff], speedMax: 300, texture: 'vfx_star_burst' });
+              });
+            }
+          } else {
+            // Knight Awakening: Giant Holy-Dark Magic Circle + 6 Sky Sword Judgement Beams!
+            this.vfxEngine.spawnGroundMagicCircle({ x: px, y: py + 4, color: 0xe879f9, scale: 2.8, maxLife: 1.35, rotSpeed: 55 });
+            this.vfxEngine.spawnGroundMagicCircle({ x: px, y: py + 4, color: 0xfde047, scale: 2.0, maxLife: 1.25, rotSpeed: -75 });
+            this.vfxEngine.spawnGroundCrack(px, py + 4, 0xfbbf24, 1.75, 2.0);
+            for (let k = 0; k < 6; k++) {
+              const ang = (Math.PI * 2 * k) / 6;
+              const bx = px + Math.cos(ang) * 165;
+              const by = py + Math.sin(ang) * 52;
+              this.time.delayedCall(70 + k * 95, () => {
+                if (this.mode !== 'dungeon') return;
+                const col = k % 2 === 0 ? 0xfbbf24 : 0xe879f9;
+                this.feel.addTrauma(0.22);
+                this.vfxEngine.spawnAdditiveBeam({ x: bx, y: by, angleDeg: -90, length: 440, thickness: 72, color: col, maxLife: 0.42 });
+                this.vfxEngine.spawnImpactBurst(bx, by - 16, col, 1.5, 0.3);
+                this.vfxEngine.emitParticles({ x: bx, y: by - 16, count: 12, colors: [0xfde047, 0xe879f9, 0xffffff], biasVy: -180, speedMax: 290 });
+              });
+            }
+          }
+
           this.slashes.push({
             x: px,
             y: py - 62,
             facing,
             vfx: isAssassin ? 'assassin_thousand_blades' : isMage ? 'meteor_starfall' : 'tempest_domain',
             life: 0,
-            maxLife: isAssassin ? 1.45 : isMage ? 1.65 : 0.92,
+            maxLife: isAssassin ? 1.45 : isMage ? 1.65 : 1.05,
           });
-          if (isMage) {
-            this.spawnSparks(px + facing * 120, py - 80, 0xf97316, 18);
-            this.spawnSparks(px + facing * 120, py - 95, 0xe879f9, 14);
-          } else if (isAssassin) {
-            this.spawnSparks(px + facing * 110, py - 70, 0xf43f5e, 20);
-            this.spawnSparks(px + facing * 110, py - 70, 0x22c55e, 14);
-          }
         } else if (ev.skillId === 'draw_sword') {
-          arcadeSound.playSkill(isMage || isAssassin);
-          this.feel.addTrauma(isMage || isAssassin ? 0.45 : 0.34);
-          this.feel.zoomBoost = Math.max(this.feel.zoomBoost, isMage || isAssassin ? 0.055 : 0.045);
+          arcadeSound.playSkill(true);
+          this.feel.addTrauma(0.45);
+          this.feel.zoomBoost = Math.max(this.feel.zoomBoost, 0.055);
+          this.feel.triggerFlash(0.24);
           if (isMage) {
-            this.feel.triggerFlash(0.24);
-            this.spawnSparks(px + facing * 64, py - 56, 0xfde047, 14);
-            this.spawnSparks(px + facing * 80, py - 56, 0xf97316, 12);
+            // Colossal Additive Solar Laser Beam(s) + Ground Scorch Cracks + 42 Blazing Embers!
+            const beamOffsets = runes.s3 === 'B' ? [-44, 0, 44] : [0];
+            for (const dy of beamOffsets) {
+              this.vfxEngine.spawnAdditiveBeam({
+                x: px + facing * 48,
+                y: py - 56 + dy,
+                angleDeg: facing > 0 ? 0 : 180,
+                length: 920,
+                thickness: runes.s3 === 'B' ? 74 : 118,
+                color: 0xf97316,
+                maxLife: 0.64,
+              });
+              this.vfxEngine.spawnAdditiveBeam({
+                x: px + facing * 48,
+                y: py - 56 + dy,
+                angleDeg: facing > 0 ? 0 : 180,
+                length: 900,
+                thickness: runes.s3 === 'B' ? 44 : 68,
+                color: 0xfde047,
+                maxLife: 0.56,
+              });
+            }
+            this.vfxEngine.spawnImpactBurst(px + facing * 52, py - 56, 0xfde047, 2.0, 0.42);
+            this.vfxEngine.spawnGroundCrack(px + facing * 220, py + 4, 0xf97316, 1.3, 1.5);
+            this.vfxEngine.spawnGroundCrack(px + facing * 460, py + 4, 0xf97316, 1.3, 1.5);
+            this.vfxEngine.emitParticles({ x: px + facing * 240, y: py - 56, count: 44, spreadX: 380, spreadY: 56, colors: [0xf97316, 0xfde047, 0xe879f9, 0xffffff], speedMax: 290, texture: 'vfx_star_burst' });
           } else if (isAssassin) {
-            this.feel.triggerFlash(0.22);
-            this.spawnSparks(px + facing * 96, py - 56, 0xf43f5e, 16);
-            this.spawnSparks(px + facing * 110, py - 56, 0x4ade80, 10);
+            // 3 Staggered Shadow Clone Intersecting Additive Crescent Pairs + Blood Cracks!
+            for (let c = 0; c < 3; c++) {
+              const cx = px + facing * (85 + c * 82);
+              const cy = py - 54 + (c === 1 ? -14 : 10);
+              this.vfxEngine.spawnSlashCrescent({ x: cx, y: cy, facing, color: 0xf43f5e, scale: 1.15, angleDeg: -26, maxLife: 0.34 });
+              this.vfxEngine.spawnSlashCrescent({ x: cx, y: cy, facing: (facing * -1) as 1 | -1, color: 0x4ade80, scale: 1.05, angleDeg: 26, maxLife: 0.34 });
+              this.vfxEngine.spawnImpactBurst(cx, cy, c === 1 ? 0x4ade80 : 0xf43f5e, 1.3, 0.3);
+              this.vfxEngine.spawnGroundCrack(cx, py + 4, 0xf43f5e, 0.9, 1.4);
+            }
+            this.vfxEngine.emitParticles({ x: px + facing * 165, y: py - 52, count: 36, spreadX: 240, colors: [0xf43f5e, 0x4ade80, 0xffffff], speedMax: 320, texture: 'vfx_star_burst' });
+          } else {
+            // Knight K 裂空圣光斩: Massive 1.85x Golden Crescent + Horizontal Light Beam + Ground Fissure!
+            this.vfxEngine.spawnSlashCrescent({ x: px + facing * 96, y: py - 54, facing, color: 0xfbbf24, scale: 1.85, maxLife: 0.36 });
+            this.vfxEngine.spawnAdditiveBeam({ x: px - facing * 20, y: py - 56, angleDeg: facing > 0 ? 0 : 180, length: 420, thickness: 64, color: 0xfde047, maxLife: 0.32 });
+            this.vfxEngine.spawnImpactBurst(px + facing * 130, py - 56, 0xfef08a, 1.8, 0.34);
+            this.vfxEngine.spawnGroundCrack(px + facing * 155, py + 4, 0xfbbf24, 1.45, 1.6);
+            this.vfxEngine.emitParticles({ x: px + facing * 140, y: py - 56, count: 34, spreadX: 220, colors: [0xfde047, 0xf97316, 0xffffff], speedMax: 310, texture: 'vfx_star_burst' });
           }
           this.slashes.push({
             x: px,
@@ -2081,18 +2205,27 @@ export default class PlayScene extends Phaser.Scene {
             facing,
             vfx: isAssassin ? 'assassin_shadow_clones' : isMage ? 'solar_cannon_beam' : 'draw_flash',
             life: 0,
-            maxLife: isAssassin ? 0.56 : isMage ? 0.72 : 0.3,
+            maxLife: isAssassin ? 0.56 : isMage ? 0.72 : 0.32,
           });
         } else if (ev.skillId === 'wave_sword') {
           arcadeSound.playSkill(false);
-          this.feel.addTrauma(isMage || isAssassin ? 0.3 : 0.24);
+          this.feel.addTrauma(0.3);
+          this.feel.triggerFlash(0.16);
           if (isMage) {
-            this.feel.triggerFlash(0.16);
-            this.spawnSparks(px, py - 56, 0x38bdf8, 12);
-            this.spawnSparks(px + facing * 48, py - 56, 0xfef08a, 10);
+            this.vfxEngine.spawnGroundMagicCircle({ x: px, y: py + 4, color: 0x38bdf8, scale: 1.8, maxLife: 0.75, rotSpeed: 65 });
+            for (const bx of [px - 88, px, px + 88]) {
+              this.vfxEngine.spawnAdditiveBeam({ x: bx, y: py + 4, angleDeg: -90, length: 400, thickness: 48, color: 0x38bdf8, maxLife: 0.36 });
+            }
+            this.vfxEngine.spawnImpactBurst(px, py - 54, 0x67e8f9, 1.5, 0.34);
+            this.vfxEngine.emitParticles({ x: px, y: py - 48, count: 28, spreadX: 140, colors: [0x38bdf8, 0xfef08a, 0xffffff], speedMax: 290, texture: 'vfx_star_burst' });
           } else if (isAssassin) {
-            this.spawnSparks(px, py - 48, 0x22c55e, 16);
-            this.spawnSparks(px + facing * 42, py - 48, 0xf43f5e, 8);
+            this.vfxEngine.spawnGroundMagicCircle({ x: px, y: py + 4, color: 0x22c55e, scale: 1.9, maxLife: 0.72, rotSpeed: 110 });
+            this.vfxEngine.spawnSlashCrescent({ x: px + facing * 34, y: py - 46, facing, color: 0x22c55e, scale: 1.25, maxLife: 0.28 });
+            this.vfxEngine.emitParticles({ x: px, y: py - 46, count: 32, spreadX: 120, colors: [0x22c55e, 0x86efac, 0xf43f5e], speedMax: 300 });
+          } else {
+            this.vfxEngine.spawnGroundMagicCircle({ x: px, y: py + 4, color: 0xfde047, scale: 1.65, maxLife: 0.68, rotSpeed: 55 });
+            this.vfxEngine.spawnSlashCrescent({ x: px + facing * 46, y: py - 52, facing, color: 0x38bdf8, scale: 1.3, maxLife: 0.28 });
+            this.vfxEngine.emitParticles({ x: px, y: py - 48, count: 22, colors: [0xfde047, 0x38bdf8, 0xffffff], biasVy: -150, speedMax: 240 });
           }
           this.slashes.push({
             x: px,
@@ -2100,20 +2233,25 @@ export default class PlayScene extends Phaser.Scene {
             facing,
             vfx: isAssassin ? 'assassin_venom_storm' : isMage ? 'thunder_barrier' : 'shield_dome',
             life: 0,
-            maxLife: isAssassin ? 0.52 : isMage ? 0.58 : 0.34,
+            maxLife: isAssassin ? 0.52 : isMage ? 0.58 : 0.36,
           });
         } else if (ev.skillId === 'dash_slash') {
           arcadeSound.playSkill(false);
+          this.feel.addTrauma(0.28);
+          this.feel.triggerFlash(0.16);
           if (isMage) {
-            this.feel.addTrauma(0.28);
-            this.feel.triggerFlash(0.18);
-            this.spawnSparks(px, py - 38, 0x67e8f9, 16);
-            this.spawnSparks(px, py - 48, 0xe0f2fe, 10);
+            this.vfxEngine.spawnGroundMagicCircle({ x: px, y: py + 4, color: 0x67e8f9, scale: 2.35, maxLife: 0.85, rotSpeed: 48 });
+            this.vfxEngine.spawnGroundCrack(px, py + 4, 0x38bdf8, 1.55, 1.5);
+            this.vfxEngine.spawnImpactBurst(px, py - 38, 0x67e8f9, 1.7, 0.36);
+            this.vfxEngine.emitParticles({ x: px, y: py - 34, count: 38, spreadX: 200, colors: [0x38bdf8, 0xe0f2fe, 0xffffff], biasVy: -160, speedMax: 310, texture: 'vfx_star_burst' });
           } else if (isAssassin) {
-            this.feel.addTrauma(0.32);
-            this.feel.triggerFlash(0.16);
-            this.spawnSparks(px, py - 46, 0xf43f5e, 16);
-            this.spawnSparks(px, py - 46, 0x18181b, 10);
+            this.vfxEngine.spawnSlashCrescent({ x: px + facing * 30, y: py - 48, facing, color: 0xf43f5e, scale: 1.35, angleDeg: -22, maxLife: 0.3 });
+            this.vfxEngine.spawnSlashCrescent({ x: px + facing * 30, y: py - 48, facing: (facing * -1) as 1 | -1, color: 0x4ade80, scale: 1.2, angleDeg: 22, maxLife: 0.3 });
+            this.vfxEngine.spawnImpactBurst(px + facing * 30, py - 48, 0xf43f5e, 1.65, 0.32);
+            this.vfxEngine.emitParticles({ x: px + facing * 28, y: py - 48, count: 28, colors: [0xf43f5e, 0x4ade80, 0xffffff], speedMax: 320, texture: 'vfx_star_burst' });
+          } else {
+            this.vfxEngine.spawnSlashCrescent({ x: px + facing * 52, y: py - 48, facing, color: 0x22d3ee, scale: 1.35, maxLife: 0.26 });
+            this.vfxEngine.emitParticles({ x: px + facing * 42, y: py - 48, count: 22, colors: [0x22d3ee, 0xfde047, 0xffffff], speedMax: 280 });
           }
           this.slashes.push({
             x: px,
@@ -2126,13 +2264,34 @@ export default class PlayScene extends Phaser.Scene {
         } else {
           arcadeSound.playSlash(heavy);
           if (isMage && ev.skillId === 'upper') {
+            const tx = px + facing * 195;
             this.feel.addTrauma(0.24);
-            this.spawnSparks(px + facing * 195, py - 58, 0x38bdf8, 12);
-            this.spawnSparks(px + facing * 195, py - 74, 0xfde047, 8);
+            this.vfxEngine.spawnGroundMagicCircle({ x: tx, y: py + 4, color: 0x38bdf8, scale: 1.45, maxLife: 0.65, rotSpeed: 80 });
+            this.vfxEngine.spawnAdditiveBeam({ x: tx, y: py + 4, angleDeg: -90, length: 440, thickness: 72, color: 0x38bdf8, maxLife: 0.42 });
+            this.vfxEngine.spawnGroundCrack(tx, py + 4, 0x67e8f9, 1.05, 1.3);
+            this.vfxEngine.emitParticles({ x: tx, y: py - 32, count: 24, colors: [0x38bdf8, 0xfde047, 0xffffff], biasVy: -220, speedMax: 280, texture: 'vfx_star_burst' });
           } else if (isMage) {
-            this.spawnSparks(px + facing * 46, py - 58, heavy ? 0xe879f9 : 0x38bdf8, heavy ? 10 : 5);
+            this.vfxEngine.spawnImpactBurst(px + facing * 44, py - 58, heavy ? 0xe879f9 : 0x38bdf8, heavy ? 1.15 : 0.78, 0.22);
+            this.vfxEngine.emitParticles({ x: px + facing * 44, y: py - 58, count: heavy ? 14 : 7, colors: [0x38bdf8, 0xe879f9, 0xfde047], speedMax: 200 });
           } else if (isAssassin) {
-            this.spawnSparks(px + facing * 44, py - 52, heavy ? 0x22c55e : 0xf43f5e, heavy ? 10 : 6);
+            const col = ev.skillId === 'atk2' ? 0x4ade80 : 0xf43f5e;
+            this.vfxEngine.spawnSlashCrescent({ x: px + facing * 44, y: py - 50, facing, color: col, scale: heavy ? 1.15 : 0.85, angleDeg: ev.skillId === 'atk2' ? 20 : -14, maxLife: 0.2 });
+            if (heavy) {
+              this.vfxEngine.spawnSlashCrescent({ x: px + facing * 48, y: py - 50, facing, color: 0x4ade80, scale: 1.1, angleDeg: 24, maxLife: 0.24 });
+            }
+            this.vfxEngine.emitParticles({ x: px + facing * 48, y: py - 50, count: heavy ? 14 : 7, colors: [0xf43f5e, 0x4ade80, 0xffffff], speedMax: 240 });
+          } else {
+            const col = heavy ? 0xfbbf24 : ev.skillId === 'upper' ? 0x67e8f9 : 0xf43f5e;
+            this.vfxEngine.spawnSlashCrescent({
+              x: px + facing * 46,
+              y: py - 52,
+              facing,
+              color: col,
+              scale: heavy ? 1.25 : 0.92,
+              angleDeg: ev.skillId === 'upper' ? -42 : ev.skillId === 'atk2' ? 18 : -10,
+              maxLife: heavy ? 0.25 : 0.19,
+            });
+            this.vfxEngine.emitParticles({ x: px + facing * 52, y: py - 52, count: heavy ? 14 : 6, colors: [col, 0xfef08a, 0xffffff], speedMax: 220 });
           }
           this.slashes.push({
             x: px + (isMage && ev.skillId === 'upper' ? facing * 195 : 0),
@@ -2164,18 +2323,45 @@ export default class PlayScene extends Phaser.Scene {
         if (ev.target === 'player') {
           arcadeSound.playHit(false, true);
           this.feel.addTrauma(0.32);
+          this.vfxEngine.spawnImpactBurst(sx, sy, 0xfb7185, 1.0, 0.22);
           this.hitFlares.push({ x: sx, y: sy, color: 0xfb7185, radius: 44, life: 0, maxLife: 0.18 });
           this.spawnFloatText(sx, sy, `-${ev.damage}`, '#fb7185', true);
           this.spawnSparks(sx, sy, 0xfb7185, 10);
         } else {
           const isMage = this.heroClass === 'mage';
+          const isAssassin = this.heroClass === 'assassin';
           arcadeSound.playHit(Boolean(ev.crit), Boolean(ev.crit || ev.armorBroken));
           this.feel.trigger(ev.tier);
+          const impactCol = ev.armorBroken
+            ? 0xfacc15
+            : isAssassin
+              ? ev.crit
+                ? 0x4ade80
+                : 0xf43f5e
+              : isMage
+                ? ev.crit
+                  ? 0xe879f9
+                  : 0x38bdf8
+                : ev.crit
+                  ? 0xfde047
+                  : 0xf43f5e;
+          this.vfxEngine.spawnImpactBurst(sx, sy, impactCol, ev.armorBroken ? 1.85 : ev.crit ? 1.35 : 0.85, ev.crit ? 0.28 : 0.18);
+          this.vfxEngine.emitParticles({
+            x: sx,
+            y: sy,
+            count: ev.armorBroken ? 22 : ev.crit ? 14 : 6,
+            colors: [impactCol, 0xfef08a, 0xffffff],
+            speedMax: ev.crit ? 280 : 190,
+            texture: ev.crit ? 'vfx_star_burst' : 'vfx_soft_glow',
+          });
+          if (ev.armorBroken) {
+            this.vfxEngine.spawnGroundCrack(sx, simYToScreen(ev.y), 0xfacc15, 1.2, 1.4);
+          }
           this.hitFlares.push({
             x: sx,
             y: sy,
-            color: ev.armorBroken ? 0xfacc15 : isMage ? (ev.crit ? 0xe879f9 : 0x38bdf8) : ev.crit ? 0xfef08a : 0xffffff,
-            radius: ev.armorBroken ? 88 : ev.crit ? (isMage ? 74 : 62) : isMage ? 48 : 38,
+            color: impactCol,
+            radius: ev.armorBroken ? 88 : ev.crit ? 72 : 44,
             life: 0,
             maxLife: ev.crit || ev.armorBroken ? 0.24 : 0.16,
           });
@@ -2187,15 +2373,9 @@ export default class PlayScene extends Phaser.Scene {
             sx + (Math.random() - 0.5) * 24,
             sy,
             ev.crit ? `暴击 ${ev.damage}!` : `${ev.damage}`,
-            ev.crit ? '#fde047' : isMage ? '#e0f2fe' : '#ffffff',
+            ev.crit ? '#fde047' : isMage ? '#e0f2fe' : isAssassin ? '#fda4af' : '#ffffff',
             Boolean(ev.crit),
           );
-          if (isMage) {
-            this.spawnSparks(sx, sy, ev.crit ? 0xe879f9 : 0x38bdf8, ev.crit ? 14 : 8);
-            this.spawnSparks(sx, sy, 0xfde047, ev.crit ? 8 : 4);
-          } else {
-            this.spawnSparks(sx, sy, ev.crit ? 0xfde047 : 0xf43f5e, ev.crit ? 14 : 7);
-          }
         }
       } else if (ev.type === 'enemy_die') {
         const sx = simXToScreen(ev.x);
@@ -2646,6 +2826,7 @@ export default class PlayScene extends Phaser.Scene {
   }
 
   private renderDungeonVfx(dt: number): void {
+    this.vfxEngine?.update(dt);
     const v = this.vfxLayer;
     v.clear();
     this.renderDustPuffs(dt, v);
