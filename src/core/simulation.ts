@@ -1008,9 +1008,11 @@ function stepPlayer(
             ? 24
             : isBlade
               ? Math.round(def.offsetX * 1.12)
-              : isAssassin && p.activeSkill === 'draw_sword'
-                ? 105
-                : def.offsetX;
+              : isGunner && (p.activeSkill === 'dark_tempest' || p.activeSkill === 'neo_awakening')
+                ? 240
+                : isAssassin && p.activeSkill === 'draw_sword'
+                  ? 105
+                  : def.offsetX;
       let effRangeX =
         isMage && p.activeSkill === 'dash_slash'
           ? runes.s1 === 'B'
