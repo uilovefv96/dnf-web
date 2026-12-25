@@ -1,0 +1,249 @@
+/* ======================== Mobile / Tablet Virtual Joystick & Arc Action Wheel ======================== */
+html,
+body,
+#game-shell,
+#stage-frame {
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+#touch-controls-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 68;
+  pointer-events: none;
+}
+
+#touch-controls-layer.hidden {
+  display: none;
+}
+
+/* Left-bottom 360° Virtual Joystick */
+.touch-joy-zone {
+  position: absolute;
+  left: 34px;
+  bottom: 108px;
+  width: 136px;
+  height: 136px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(24, 19, 38, 0.45), rgba(10, 8, 18, 0.72));
+  border: 2px solid rgba(226, 188, 108, 0.42);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5), inset 0 0 18px rgba(245, 194, 96, 0.12);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: auto;
+  touch-action: none;
+}
+
+.touch-joy-zone.active {
+  border-color: rgba(250, 204, 21, 0.85);
+  box-shadow: 0 0 22px rgba(250, 204, 21, 0.25), inset 0 0 18px rgba(250, 204, 21, 0.18);
+}
+
+.touch-joy-ring {
+  position: absolute;
+  width: 82px;
+  height: 82px;
+  border-radius: 50%;
+  border: 1px dashed rgba(226, 188, 108, 0.25);
+  pointer-events: none;
+}
+
+.touch-joy-knob {
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, #f5cf6b, #a16207);
+  border: 2px solid #fef3c7;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.65);
+  pointer-events: none;
+  transition: transform 0.04s linear;
+}
+
+/* Right-bottom Action Clusters */
+.touch-right-cluster {
+  position: absolute;
+  right: 26px;
+  bottom: 102px;
+  width: 280px;
+  height: 220px;
+  pointer-events: none;
+}
+
+.touch-right-cluster.hidden {
+  display: none;
+}
+
+.touch-btn {
+  position: absolute;
+  border-radius: 50%;
+  border: 1.5px solid rgba(226, 188, 108, 0.55);
+  background: radial-gradient(circle at 35% 28%, rgba(44, 34, 66, 0.86), rgba(14, 11, 24, 0.92));
+  color: #fef3c7;
+  font-weight: 800;
+  font-size: 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  line-height: 1.1;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.6);
+  pointer-events: auto;
+  touch-action: none;
+  cursor: pointer;
+  transition: transform 0.08s ease, border-color 0.08s ease;
+}
+
+.touch-btn.pressed {
+  transform: scale(0.9);
+  border-color: #fde047;
+  background: radial-gradient(circle, rgba(217, 155, 45, 0.65), rgba(120, 53, 15, 0.9));
+}
+
+.touch-btn-atk {
+  right: 6px;
+  bottom: 4px;
+  width: 78px;
+  height: 78px;
+  font-size: 15px;
+  border-width: 2px;
+  border-color: rgba(250, 204, 21, 0.82);
+  background: radial-gradient(circle at 35% 30%, rgba(185, 28, 28, 0.85), rgba(69, 10, 10, 0.94));
+}
+
+.touch-btn-upper {
+  right: 94px;
+  bottom: 6px;
+  width: 52px;
+  height: 52px;
+}
+
+.touch-btn-jump {
+  right: 12px;
+  bottom: 92px;
+  width: 50px;
+  height: 50px;
+}
+
+.touch-btn-dodge {
+  right: 92px;
+  bottom: 68px;
+  width: 52px;
+  height: 52px;
+  border-color: rgba(56, 189, 248, 0.72);
+}
+
+.touch-btn-pet {
+  right: 154px;
+  bottom: 8px;
+  width: 46px;
+  height: 46px;
+  font-size: 11px;
+  border-color: rgba(192, 132, 252, 0.65);
+}
+
+/* 5 Skills Arc Row */
+.touch-btn-s1 {
+  right: 154px;
+  bottom: 66px;
+  width: 48px;
+  height: 48px;
+}
+.touch-btn-s2 {
+  right: 138px;
+  bottom: 124px;
+  width: 48px;
+  height: 48px;
+}
+.touch-btn-s3 {
+  right: 84px;
+  bottom: 152px;
+  width: 48px;
+  height: 48px;
+}
+.touch-btn-s4 {
+  right: 26px;
+  bottom: 154px;
+  width: 50px;
+  height: 50px;
+  border-color: rgba(244, 63, 94, 0.78);
+}
+.touch-btn-s5 {
+  right: 210px;
+  bottom: 108px;
+  width: 50px;
+  height: 50px;
+  border-color: rgba(250, 204, 21, 0.85);
+}
+
+/* Quick Potions */
+.touch-btn-hp {
+  right: 212px;
+  bottom: 46px;
+  width: 42px;
+  height: 42px;
+  font-size: 11px;
+  border-color: rgba(248, 113, 113, 0.75);
+}
+
+.touch-btn-mp {
+  right: 212px;
+  bottom: 0;
+  width: 42px;
+  height: 42px;
+  font-size: 11px;
+  border-color: rgba(96, 165, 250, 0.75);
+}
+
+/* Town Interact Big Button */
+.touch-btn-interact {
+  right: 16px;
+  bottom: 12px;
+  width: 82px;
+  height: 82px;
+  font-size: 15px;
+  border-width: 2px;
+  border-color: rgba(74, 222, 128, 0.85);
+  background: radial-gradient(circle at 35% 30%, rgba(21, 128, 61, 0.85), rgba(5, 46, 22, 0.94));
+}
+
+/* Portrait Orientation Friendly Banner (only shown on narrow portrait mobile screens) */
+#mobile-rotate-hint {
+  display: none;
+}
+
+@media (orientation: portrait) and (max-width: 900px) {
+  #mobile-rotate-hint:not(.dismissed) {
+    position: fixed;
+    top: 8px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 9999;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 7px 14px;
+    border-radius: 999px;
+    background: rgba(18, 13, 28, 0.94);
+    border: 1px solid rgba(245, 200, 105, 0.65);
+    color: #fef3c7;
+    font-size: 12px;
+    font-weight: 700;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.65);
+    white-space: nowrap;
+  }
+
+  #btn-dismiss-rotate {
+    border: none;
+    background: rgba(255, 255, 255, 0.14);
+    color: #fef3c7;
+    border-radius: 50%;
+    width: 20px;
+    height: 20px;
+    font-size: 11px;
+    cursor: pointer;
+  }
+}

@@ -3,6 +3,7 @@ import {
   countClaimableBounties,
   type BountyProgressState,
 } from '../core/bounty';
+import type { DungeonUnlockState } from '../core/storyEngine';
 import {
   amplifyEquipment,
   canEquipForClass,
@@ -75,6 +76,7 @@ export interface RpgPanelHost {
   onSelectTitle: (title: TitleId) => void;
   onClaimBounty: (bountyId: string) => void;
   onQuickTravel: (dest: 'wilds' | 'crypt' | 'volcano' | 'trials' | 'frost' | 'skycity' | 'raid') => void;
+  getDungeonUnlocks?: () => DungeonUnlockState;
   onStatsChanged: (bannerMsg?: string) => void;
   playClickSound: (epic?: boolean) => void;
 }
@@ -1086,7 +1088,24 @@ export class RpgPanelsController {
     const list = document.getElementById('bounty-list')!;
     list.innerHTML = '';
 
-    for (const def of BOUNTY_LIST) {
+    const unlocks = this.host.getDungeonUnlocks?.();
+    const visibleBounties = BOUNTY_LIST.filter((def) => {
+      if (!unlocks) return true;
+      if (def.id === 'bounty_wilds_kills' || def.id === 'bounty_hunter_loop') return unlocks.wilds;
+      if (def.id === 'bounty_crypt_boss') return unlocks.crypt;
+      if (def.id === 'bounty_volcano_boss') return unlocks.volcano;
+      if (def.id === 'bounty_abyss_slayer') return unlocks.trials;
+      if (def.id === 'bounty_frost_queen') return unlocks.frost;
+      if (def.id === 'bounty_sky_seraphim') return unlocks.skycity;
+      return true;
+    });
+
+    if (visibleBounties.length === 0) {
+      list.innerHTML = `<div class="bounty-card"><div class="bounty-desc" style="color:#fde68a;">✦ 当前尚未解锁野外讨伐悬赏：请先与中央广场的【炼金师·澄月】和【铁匠·铁砧】对话推进主线剧情！</div></div>`;
+      return;
+    }
+
+    for (const def of visibleBounties) {
       const prog = Math.min(def.targetCount, st.progress[def.id] ?? 0);
       const isClaimed = !def.repeatable && Boolean(st.claimed[def.id]);
       const isReady = !isClaimed && prog >= def.targetCount;
@@ -1098,7 +1117,8 @@ export class RpgPanelsController {
       const rewardStr = [
         `+${def.rewardGold} G`,
         ...matParts,
-        def.rewardEquip ? '✦ 高阶星辉/传说装备×1' : '',
+        def.rewardMarks ? `♛ 使徒印记×${def.rewardMarks}` : '',
+        def.rewardEquip ? '✦ 高阶星辉/神话装备×1' : '',
       ]
         .filter(Boolean)
         .join(' · ');

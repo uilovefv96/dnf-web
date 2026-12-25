@@ -1,4 +1,5 @@
 import { getArenaRank } from '../core/arena';
+import type { DungeonUnlockState } from '../core/storyEngine';
 
 export type AdventureTabId = 'dungeon' | 'endgame' | 'roguelike' | 'arena';
 
@@ -12,6 +13,8 @@ export interface AdventureHubSnapshot {
   pvpWins: number;
   pvpStreak: number;
   bestTraining20s: number;
+  unlocks?: DungeonUnlockState;
+  chapterTitle?: string;
 }
 
 export interface AdventureHubCallbacks {
@@ -26,6 +29,7 @@ export interface AdventureHubCallbacks {
 
 interface HubCardDef {
   tab: AdventureTabId;
+  unlockKey?: keyof DungeonUnlockState;
   bgSrc: string;
   badge: string;
   badgeColor: string;
@@ -39,16 +43,17 @@ interface HubCardDef {
 }
 
 const HUB_TABS: Array<{ id: AdventureTabId; label: string }> = [
-  { id: 'dungeon', label: '⚔ 常规地下城 (6)' },
-  { id: 'endgame', label: '👑 团本与爬塔 (3)' },
-  { id: 'roguelike', label: '🎲 异界肉鸽 (1)' },
-  { id: 'arena', label: '🥊 竞技与修炼 (2)' },
+  { id: 'dungeon', label: '⚔ 常规地下城' },
+  { id: 'endgame', label: '👑 团本与爬塔' },
+  { id: 'roguelike', label: '🎲 异界肉鸽' },
+  { id: 'arena', label: '🥊 竞技与修炼' },
 ];
 
 const HUB_CARDS: HubCardDef[] = [
-  // ---- ⚔ 常规地下城（6 张 3x3 格子图，3x2 一屏海报级展示） ----
+  // ---- ⚔ 常规地下城（6 张 3x3 格子图，按主线进度逐步解锁显示） ----
   {
     tab: 'dungeon',
+    unlockKey: 'wilds',
     bgSrc: './assets/bg/wilds_bg.webp',
     badge: '入门 · 战力 160+',
     badgeColor: '#4ade80',
@@ -62,6 +67,7 @@ const HUB_CARDS: HubCardDef[] = [
   },
   {
     tab: 'dungeon',
+    unlockKey: 'crypt',
     bgSrc: './assets/bg/crypt_bg.webp',
     badge: '进阶 · 战力 240+',
     badgeColor: '#c084fc',
@@ -75,6 +81,7 @@ const HUB_CARDS: HubCardDef[] = [
   },
   {
     tab: 'dungeon',
+    unlockKey: 'volcano',
     bgSrc: './assets/bg/volcano_bg.webp',
     badge: '进阶 · 战力 300+',
     badgeColor: '#fb923c',
@@ -88,6 +95,7 @@ const HUB_CARDS: HubCardDef[] = [
   },
   {
     tab: 'dungeon',
+    unlockKey: 'trials',
     bgSrc: './assets/bg/sanctum_bg.webp',
     badge: '主线 · 战力 360+',
     badgeColor: '#f43f5e',
@@ -101,6 +109,7 @@ const HUB_CARDS: HubCardDef[] = [
   },
   {
     tab: 'dungeon',
+    unlockKey: 'frost',
     bgSrc: './assets/bg/frost_bg.webp',
     badge: '高阶 · 战力 440+',
     badgeColor: '#38bdf8',
@@ -114,6 +123,7 @@ const HUB_CARDS: HubCardDef[] = [
   },
   {
     tab: 'dungeon',
+    unlockKey: 'skycity',
     bgSrc: './assets/bg/skycity_bg.webp',
     badge: '巅峰 · 战力 520+',
     badgeColor: '#fde047',
@@ -129,6 +139,7 @@ const HUB_CARDS: HubCardDef[] = [
   // ---- 👑 团本与爬塔 ----
   {
     tab: 'endgame',
+    unlockKey: 'raid',
     bgSrc: './assets/bg/raid_bg.webp',
     badge: '三阶段使徒攻坚',
     badgeColor: '#f43f5e',
@@ -142,6 +153,7 @@ const HUB_CARDS: HubCardDef[] = [
   },
   {
     tab: 'endgame',
+    unlockKey: 'raid',
     bgSrc: './assets/bg/treasury_bg.webp',
     badge: '保底毕业商店',
     badgeColor: '#facc15',
@@ -155,6 +167,7 @@ const HUB_CARDS: HubCardDef[] = [
   },
   {
     tab: 'endgame',
+    unlockKey: 'tower',
     bgSrc: './assets/bg/abyss_cathedral_bg.webp',
     badge: '5 大地图轮换爬塔',
     badgeColor: '#a855f7',
@@ -170,6 +183,7 @@ const HUB_CARDS: HubCardDef[] = [
   // ---- 🎲 异界肉鸽 ----
   {
     tab: 'roguelike',
+    unlockKey: 'rift',
     bgSrc: './assets/bg/abyss_cathedral_bg.webp',
     badge: '5 关构筑 · 双流派共鸣',
     badgeColor: '#f59e0b',
@@ -185,6 +199,7 @@ const HUB_CARDS: HubCardDef[] = [
   // ---- 🥊 竞技与修炼 ----
   {
     tab: 'arena',
+    unlockKey: 'arena',
     bgSrc: './assets/bg/town_dojo_bg.webp',
     badge: '公平天平 · 8 阶排位',
     badgeColor: '#f43f5e',
@@ -264,10 +279,19 @@ export class AdventureHubOverlayController {
         `<span>使徒印记 <strong>${snap.apostleMarks}</strong></span>`;
     }
 
-    this.tabsWrap.innerHTML = HUB_TABS.map(
-      (t) =>
-        `<button type="button" class="hub-tab-btn${t.id === this.activeTab ? ' active' : ''}" data-hub-tab="${t.id}">${t.label}</button>`,
-    ).join('');
+    const isUnlocked = (c: HubCardDef) => !c.unlockKey || !snap.unlocks || Boolean(snap.unlocks[c.unlockKey]);
+    const visibleAll = HUB_CARDS.filter(isUnlocked);
+    const visibleTabs = HUB_TABS.filter((t) => visibleAll.some((c) => c.tab === t.id) || t.id === 'dungeon');
+    if (!visibleTabs.some((t) => t.id === this.activeTab)) {
+      this.activeTab = visibleTabs[0]?.id ?? 'arena';
+    }
+
+    this.tabsWrap.innerHTML = visibleTabs
+      .map((t) => {
+        const cnt = visibleAll.filter((c) => c.tab === t.id).length;
+        return `<button type="button" class="hub-tab-btn${t.id === this.activeTab ? ' active' : ''}" data-hub-tab="${t.id}">${t.label} (${cnt})</button>`;
+      })
+      .join('');
 
     this.tabsWrap.querySelectorAll<HTMLButtonElement>('[data-hub-tab]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -279,7 +303,20 @@ export class AdventureHubOverlayController {
       });
     });
 
-    const cards = HUB_CARDS.filter((c) => c.tab === this.activeTab);
+    const cards = visibleAll.filter((c) => c.tab === this.activeTab);
+    if (cards.length === 0) {
+      this.gridWrap.className = 'adventure-hub-grid cols-1';
+      this.gridWrap.innerHTML = `
+        <div class="hub-card" style="--hub-accent:#fbbf24;cursor:default;">
+          <div class="hub-card-body" style="padding:26px;text-align:center;gap:10px;">
+            <div class="hub-card-title" style="position:static;font-size:18px;color:#fde68a;">✦ 当前尚未解锁野外秘境</div>
+            <div class="hub-card-sub" style="font-size:13.5px;color:#e2e8f0;">请先在安息镇广场与【炼金师·澄月】及【铁匠·铁砧】对话推进主线剧情，后续秘境将随剧情推进逐章现身！</div>
+            <div class="hub-card-reward">💡 可先切到「🥊 竞技与修炼」进修炼场试手，或在右上角「设置」勾选【测试模式：解锁全部副本】体验全部地图</div>
+          </div>
+        </div>`;
+      return;
+    }
+
     this.gridWrap.className = `adventure-hub-grid cols-${cards.length === 1 ? 1 : cards.length === 2 ? 2 : 3}`;
     this.gridWrap.innerHTML = cards
       .map(

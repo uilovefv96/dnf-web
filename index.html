@@ -2,7 +2,7 @@
 <html lang="zh-CN">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
     <title>安息镇物语 · 裂空圣剑 (HD 2.5D ARPG)</title>
   </head>
   <body>
@@ -454,7 +454,7 @@
           <div id="story-chronicle-overlay" class="hidden">
             <div class="chron-modal-box">
               <div class="rpg-modal-header" style="margin-bottom: 8px">
-                <span class="rpg-modal-title">📖 安息镇冒险编年史 · 主线 8 章剧情回看</span>
+                <span class="rpg-modal-title">📖 安息镇冒险编年史 · 主线 10 章剧情回看</span>
                 <button id="btn-close-chronicle" class="rpg-close-btn">✕</button>
               </div>
               <div id="chron-meta" class="chron-meta">已解锁剧幕 0 / 11</div>
@@ -521,8 +521,20 @@
                 </select>
               </div>
               <div class="settings-row">
+                <span>触屏虚拟手柄 (手机/平板)</span>
+                <select id="set-touch-mode" style="background:#1c1726;color:#f8fafc;border:1px solid #6b5a3e;border-radius:6px;padding:4px 8px;font-size:12px;">
+                  <option value="auto">自动（触屏设备自动显示）</option>
+                  <option value="on">始终显示（PC 也可测试）</option>
+                  <option value="off">关闭</option>
+                </select>
+              </div>
+              <div class="settings-row">
                 <span>精简特效模式（低配优化）</span>
                 <input id="set-low-vfx" type="checkbox" />
+              </div>
+              <div class="settings-row">
+                <span>🧪 测试模式：解锁全部副本（跳过剧情门禁）</span>
+                <input id="set-unlock-all" type="checkbox" />
               </div>
               <div id="hof-record-box" class="hof-record-box"></div>
               <div class="save-code-box">
@@ -534,6 +546,31 @@
                 </div>
                 <div id="save-code-msg" class="save-code-msg"></div>
               </div>
+            </div>
+          </div>
+
+          <!-- Mobile / Tablet Virtual Joystick & Arc Action Wheel -->
+          <div id="touch-controls-layer" class="hidden">
+            <div id="touch-joy-zone" class="touch-joy-zone">
+              <div class="touch-joy-ring"></div>
+              <div id="touch-joy-knob" class="touch-joy-knob"></div>
+            </div>
+            <div id="touch-combat-cluster" class="touch-right-cluster hidden">
+              <button id="touch-btn-atk" type="button" class="touch-btn touch-btn-atk">⚔<br />平A</button>
+              <button id="touch-btn-upper" type="button" class="touch-btn touch-btn-upper">上挑</button>
+              <button id="touch-btn-jump" type="button" class="touch-btn touch-btn-jump">跳跃</button>
+              <button id="touch-btn-dodge" type="button" class="touch-btn touch-btn-dodge">闪避</button>
+              <button id="touch-btn-pet" type="button" class="touch-btn touch-btn-pet">🐾<br />宠技</button>
+              <button id="touch-btn-s1" type="button" class="touch-btn touch-btn-s1">技1</button>
+              <button id="touch-btn-s2" type="button" class="touch-btn touch-btn-s2">技2</button>
+              <button id="touch-btn-s3" type="button" class="touch-btn touch-btn-s3">技3</button>
+              <button id="touch-btn-s4" type="button" class="touch-btn touch-btn-s4">觉醒</button>
+              <button id="touch-btn-s5" type="button" class="touch-btn touch-btn-s5">二觉</button>
+              <button id="touch-btn-hp" type="button" class="touch-btn touch-btn-hp">红药</button>
+              <button id="touch-btn-mp" type="button" class="touch-btn touch-btn-mp">蓝药</button>
+            </div>
+            <div id="touch-town-cluster" class="touch-right-cluster hidden">
+              <button id="touch-btn-interact" type="button" class="touch-btn touch-btn-interact">💬<br />交互</button>
             </div>
           </div>
 
@@ -603,6 +640,10 @@
           </div>
         </div>
       </div>
+    </div>
+    <div id="mobile-rotate-hint">
+      <span>📱 建议横屏游玩，获得最佳 DNF 触屏连招手感</span>
+      <button id="btn-dismiss-rotate" type="button">✕</button>
     </div>
     <div id="item-tooltip" class="hidden"></div>
     <script type="module" src="/src/main.ts"></script>

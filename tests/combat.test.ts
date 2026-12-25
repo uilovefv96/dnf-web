@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   getChapterMeta,
+  getDungeonUnlocks,
   grantStorySceneReward,
   resolveStoryScene,
   STORY_CHAPTERS,
@@ -1331,4 +1332,56 @@ test('Frostmoon Queen & Fallen Seraphim Boss AI, Ch9-10 True Ending, New Bountie
   const skyStats = computeHeroStats(inv, 0, { str: 0, vit: 0, agi: 0 }, 'gunner', 'sky_sovereign');
   assert.ok(skyStats.maxHp >= baseStats.maxHp + 480);
   assert.ok(skyStats.combatPower > baseStats.combatPower);
+});
+
+test('Story-gated dungeon visibility hides unreached dungeons and respects Settings unlockAll test toggle', () => {
+  // Fresh Ch.0 hero: no dungeons unlocked yet
+  const u0 = getDungeonUnlocks({ chapter: 0, wildsCleared: false, bossCleared: false, apostleCleared: false });
+  assert.equal(u0.wilds, false);
+  assert.equal(u0.crypt, false);
+  assert.equal(u0.frost, false);
+  assert.equal(u0.skycity, false);
+
+  // Ch.2 (after Blacksmith intro): only Wilds & Arena unlocked
+  const u2 = getDungeonUnlocks({ chapter: 2, wildsCleared: false, bossCleared: false, apostleCleared: false });
+  assert.equal(u2.wilds, true);
+  assert.equal(u2.crypt, false);
+  assert.equal(u2.volcano, false);
+  assert.equal(u2.raid, false);
+
+  // Ch.3 (after Wilds clear): Crypt unlocked, Volcano still hidden
+  const u3 = getDungeonUnlocks({ chapter: 3, wildsCleared: true, bossCleared: false, apostleCleared: false });
+  assert.equal(u3.crypt, true);
+  assert.equal(u3.volcano, false);
+
+  // Ch.6 (after Trials clear): Raid / Tower / Rift unlocked, Frost still hidden until Raid clear
+  const u6 = getDungeonUnlocks({ chapter: 6, wildsCleared: true, bossCleared: true, apostleCleared: false });
+  assert.equal(u6.trials, true);
+  assert.equal(u6.raid, true);
+  assert.equal(u6.tower, true);
+  assert.equal(u6.rift, true);
+  assert.equal(u6.frost, false);
+  assert.equal(u6.skycity, false);
+
+  // Ch.8 (after Raid clear): Frost unlocked, Sky City still hidden until Frost clear
+  const u8 = getDungeonUnlocks({ chapter: 8, wildsCleared: true, bossCleared: true, apostleCleared: true });
+  assert.equal(u8.frost, true);
+  assert.equal(u8.skycity, false);
+
+  // Ch.9 (after Frost clear): Sky City unlocked!
+  const u9 = getDungeonUnlocks({ chapter: 9, wildsCleared: true, bossCleared: true, apostleCleared: true });
+  assert.equal(u9.skycity, true);
+
+  // Settings test toggle unlocks everything immediately even at Ch.0
+  const uTest = getDungeonUnlocks({
+    chapter: 0,
+    wildsCleared: false,
+    bossCleared: false,
+    apostleCleared: false,
+    unlockAll: true,
+  });
+  assert.equal(uTest.wilds, true);
+  assert.equal(uTest.frost, true);
+  assert.equal(uTest.skycity, true);
+  assert.equal(uTest.raid, true);
 });
