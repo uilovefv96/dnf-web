@@ -79,8 +79,10 @@ export default class BootScene extends Phaser.Scene {
     this.load.image('blade_atk_2', './assets/sprites/blade_atk_2.png');
     this.load.image('blade_atk_3', './assets/sprites/blade_atk_3.png');
 
-    // Abyss Party Demonic Monolith Pillar
+    // Abyss Party Demonic Monolith Pillar & DNF 3x3 Runic Stone Archway Portals
     this.load.image('abyss_pillar', './assets/sprites/abyss_pillar.png');
+    this.load.image('portal_gate_rune', './assets/sprites/portal_gate_rune.png');
+    this.load.image('portal_gate_boss', './assets/sprites/portal_gate_boss.png');
 
     // Assassin sprites
     this.load.image('assassin_idle', './assets/sprites/assassin_idle.png');

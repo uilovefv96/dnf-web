@@ -30,6 +30,7 @@ export interface GameSettings {
   shakeEnabled: boolean;
   lowVfx: boolean;
   controlScheme: ControlScheme;
+  unlockAllDungeons: boolean;
 }
 
 export function createDefaultSettings(): GameSettings {
@@ -41,6 +42,7 @@ export function createDefaultSettings(): GameSettings {
     shakeEnabled: true,
     lowVfx: false,
     controlScheme: 'wasd',
+    unlockAllDungeons: false,
   };
 }
 
@@ -164,6 +166,7 @@ function parseSettings(raw: unknown): GameSettings {
     shakeEnabled: typeof raw.shakeEnabled === 'boolean' ? raw.shakeEnabled : def.shakeEnabled,
     lowVfx: typeof raw.lowVfx === 'boolean' ? raw.lowVfx : def.lowVfx,
     controlScheme: raw.controlScheme === 'dnf' ? 'dnf' : 'wasd',
+    unlockAllDungeons: typeof raw.unlockAllDungeons === 'boolean' ? raw.unlockAllDungeons : false,
   };
 }
 
