@@ -112,6 +112,11 @@ export class CharSelectOverlayController {
       const val = (e.target as HTMLSelectElement).value === 'dnf' ? 'dnf' : 'wasd';
       this.cb?.onUpdateSettings({ controlScheme: val, controlSchemeChosen: true });
     });
+    document.getElementById('set-touch-mode')?.addEventListener('change', (e) => {
+      const raw = (e.target as HTMLSelectElement).value;
+      const val = raw === 'on' || raw === 'off' ? raw : 'auto';
+      this.cb?.onUpdateSettings({ touchControlsMode: val });
+    });
 
     const pickOnboard = (scheme: 'wasd' | 'dnf') => {
       this.cb?.onUpdateSettings({ controlScheme: scheme, controlSchemeChosen: true });
@@ -186,6 +191,8 @@ export class CharSelectOverlayController {
     (document.getElementById('set-low-vfx') as HTMLInputElement).checked = s.lowVfx;
     const schemeSel = document.getElementById('set-control-scheme') as HTMLSelectElement | null;
     if (schemeSel) schemeSel.value = s.controlScheme ?? 'wasd';
+    const touchSel = document.getElementById('set-touch-mode') as HTMLSelectElement | null;
+    if (touchSel) touchSel.value = s.touchControlsMode ?? 'auto';
     (document.getElementById('set-sfx-vol') as HTMLInputElement).value = String(Math.round(s.sfxVolume * 100));
     (document.getElementById('set-bgm-vol') as HTMLInputElement).value = String(Math.round(s.bgmVolume * 100));
     document.getElementById('set-sfx-vol-val')!.textContent = `${Math.round(s.sfxVolume * 100)}%`;

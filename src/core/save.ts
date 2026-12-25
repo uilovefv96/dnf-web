@@ -21,6 +21,7 @@ export const MAX_CHARACTER_SLOTS = 4;
 export type DungeonDifficulty = 'normal' | 'abyss' | 'inferno';
 
 export type ControlScheme = 'wasd' | 'dnf';
+export type TouchControlsMode = 'auto' | 'on' | 'off';
 
 export interface GameSettings {
   sfxEnabled: boolean;
@@ -31,6 +32,7 @@ export interface GameSettings {
   lowVfx: boolean;
   controlScheme: ControlScheme;
   controlSchemeChosen?: boolean;
+  touchControlsMode?: TouchControlsMode;
 }
 
 export function createDefaultSettings(): GameSettings {
@@ -43,6 +45,7 @@ export function createDefaultSettings(): GameSettings {
     lowVfx: false,
     controlScheme: 'wasd',
     controlSchemeChosen: false,
+    touchControlsMode: 'auto',
   };
 }
 
@@ -167,6 +170,8 @@ function parseSettings(raw: unknown): GameSettings {
     lowVfx: typeof raw.lowVfx === 'boolean' ? raw.lowVfx : def.lowVfx,
     controlScheme: raw.controlScheme === 'dnf' ? 'dnf' : 'wasd',
     controlSchemeChosen: typeof raw.controlSchemeChosen === 'boolean' ? raw.controlSchemeChosen : false,
+    touchControlsMode:
+      raw.touchControlsMode === 'on' || raw.touchControlsMode === 'off' ? raw.touchControlsMode : 'auto',
   };
 }
 

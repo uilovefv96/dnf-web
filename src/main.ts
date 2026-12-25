@@ -1,5 +1,9 @@
 import './style.css';
+import './styles/rpgModals.css';
+import './styles/overlays.css';
 import './styles/charSelect.css';
+import './styles/adventureHub.css';
+import './styles/touchControls.css';
 import Phaser from 'phaser';
 import BootScene from './game/scenes/BootScene';
 import PlayScene, { VIEW_H, VIEW_W } from './game/scenes/PlayScene';
