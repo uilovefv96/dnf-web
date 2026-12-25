@@ -223,6 +223,10 @@ export interface EnemyState {
   telegraph: EnemyTelegraph | null;
   superArmor: boolean;
   enraged: boolean;
+  /** Present when this enemy is a PKC 1v1 AI Hero opponent */
+  arenaHeroClass?: HeroClassId;
+  arenaComboDmg?: number;
+  arenaComboResetTimer?: number;
 }
 
 export interface SafeZoneMechanic {

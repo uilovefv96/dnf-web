@@ -1,9 +1,12 @@
 import Phaser from 'phaser';
 import { TOWN_ZONES, type TownZoneId } from '../../core/townZones';
 
-export type DungeonAssetKind = 'wilds' | 'crypt' | 'volcano' | 'trials' | 'raid' | 'training';
+export type DungeonAssetKind = 'wilds' | 'crypt' | 'volcano' | 'trials' | 'raid' | 'training' | 'arena';
 
 const DUNGEON_BUNDLES: Record<DungeonAssetKind, Array<[string, string]>> = {
+  arena: [
+    ['bg_town_dojo', './assets/bg/town_dojo_bg.webp'],
+  ],
   training: [
     ['bg_sanctum', './assets/bg/sanctum_bg.webp'],
     ['abyss_pillar', './assets/sprites/abyss_pillar.png'],

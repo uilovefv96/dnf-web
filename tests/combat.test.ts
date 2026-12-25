@@ -6,6 +6,14 @@ import {
   pickClearCard,
 } from '../src/core/clearCards.ts';
 import {
+  ARENA_FAIR_HP,
+  decideArenaWinnerOnTimeout,
+  getArenaRank,
+  rollArenaOpponent,
+  settleArenaMatch,
+  shouldTriggerBlueProtection,
+} from '../src/core/arena.ts';
+import {
   claimBountyReward,
   countClaimableBounties,
   createInitialBountyState,
@@ -72,7 +80,7 @@ import {
   moveGridCell,
 } from '../src/core/dungeonMap.ts';
 import { getTownActorsForZone, TOWN_ZONE_ORDER, TOWN_ZONES } from '../src/core/townZones.ts';
-import { createRunState, enterCustomRoom, enterRoom, stepSimulation } from '../src/core/simulation.ts';
+import { createRunState, enterArenaMatch, enterCustomRoom, enterRoom, stepSimulation } from '../src/core/simulation.ts';
 import type { InputSnapshot } from '../src/core/types.ts';
 
 function idleInput(): InputSnapshot {
@@ -1053,6 +1061,37 @@ test('Red Amplification, Raid Shop Mythic Pity Exchange, and Portable Save Expor
   assert.equal(imported.account!.hallOfFame?.bestTowerFloor, 7);
   assert.equal(imported.account!.hallOfFame?.bestTraining20s, 128500);
   assert.equal(importAccountSaveCode('BROKEN_CODE').account, null, 'Invalid save code must be rejected');
+});
+
+test('PKC 1v1 AI Arena (fair scaling, opening CDs, blue gravity protection, ranks & timeout) works end-to-end', () => {
+  // 1. Rank progression & floor protection
+  assert.equal(getArenaRank(1000).id, 'bronze');
+  assert.equal(getArenaRank(1800).id, 'supreme');
+  assert.equal(getArenaRank(2200).id, 'warlord');
+
+  const winRes = settleArenaMatch(1120, 3, 2, true, true);
+  assert.equal(winRes.promoted, true, 'Crossing 1150 must promote Bronze -> Silver');
+  assert.equal(winRes.newRank.id, 'silver');
+  assert.ok(winRes.ratingDelta >= 44, 'Win streak must grant bonus rating');
+
+  const lossFloor = settleArenaMatch(1005, 0, 0, false, true);
+  assert.equal(lossFloor.newRating, 1000, 'Bronze floor must prevent dropping below 1000');
+
+  // 2. Timeout arbitration & blue gravity protection threshold
+  assert.equal(decideArenaWinnerOnTimeout(0.65, 0.42), true);
+  assert.equal(decideArenaWinnerOnTimeout(0.3, 0.55), false);
+  assert.equal(shouldTriggerBlueProtection(700, 2400, 3), true, '>= 28% HP combo must trigger blue protection');
+  assert.equal(shouldTriggerBlueProtection(100, 2400, 6), true, '>= 6 air juggle hits must trigger blue protection');
+
+  // 3. enterArenaMatch fair PvP scaling + opening high-tier CDs + mirror opponent spawn
+  const opp = rollArenaOpponent('blade', () => 0.4);
+  assert.notEqual(opp.heroClass, 'blade', 'Ranked roll should prefer a different class');
+  const run = createRunState(false);
+  enterArenaMatch(run, opp.heroClass, getArenaRank(1300));
+  assert.equal(run.player.maxHp, ARENA_FAIR_HP);
+  assert.ok(run.player.cooldowns.dark_tempest >= 15, 'Awakening must start on opening CD in PKC');
+  assert.equal(run.enemies.length, 1);
+  assert.equal(run.enemies[0].arenaHeroClass, opp.heroClass);
 });
 
 test('All 4 themed 3x3 DNF Grid Dungeons and 4-pick-1 Golden Clear Card Flip work end-to-end', () => {

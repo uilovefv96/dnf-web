@@ -88,6 +88,9 @@ export interface CharacterSaveSlot {
   difficulty: DungeonDifficulty;
   highestTowerFloor?: number;
   highestRiftClear?: number;
+  pvpRating?: number;
+  pvpWins?: number;
+  pvpStreak?: number;
   runesByClass?: Record<HeroClassId, SkillRuneLoadout>;
   skillLevels?: SkillLevelLoadout;
   activePet?: PetId;
