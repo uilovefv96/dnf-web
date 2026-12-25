@@ -4,7 +4,7 @@ export type GridDir = 'N' | 'S' | 'W' | 'E';
 
 export type GridCellKind = 'start' | 'combat' | 'treasure' | 'fountain' | 'abyss' | 'boss';
 
-export type GridThemeId = 'wilds' | 'crypt' | 'volcano' | 'trials';
+export type GridThemeId = 'wilds' | 'crypt' | 'volcano' | 'trials' | 'frost' | 'skycity';
 
 export interface GridCell {
   col: number; // 0..2
@@ -82,9 +82,30 @@ const CELL_LABELS_BY_THEME: Record<GridThemeId, Record<GridCellKind, string>> = 
     abyss: '🟣 暗月深渊神柱',
     boss: '👑 暗月领主 · 马拉科尔王座',
   },
+  frost: {
+    start: '冰川入口 · 霜月雪桥',
+    combat: '极寒晶柱 · 冰霜方阵',
+    treasure: '🪙 冰封王室宝库',
+    fountain: '💚 极光翡翠圣泉',
+    abyss: '🟣 冰渊血月裂柱',
+    boss: '👑 霜月巨像 · 极寒统治者',
+  },
+  skycity: {
+    start: '浮空入口 · 圣光云桥',
+    combat: '天界回廊 · 圣殿骑士团',
+    treasure: '🪙 天界黄金密宝殿',
+    fountain: '💚 云端圣羽治愈泉',
+    abyss: '🟣 坠天使血月大教堂',
+    boss: '👑 天界炽天使 · 圣裁使徒',
+  },
 };
 
 export function getGridThemeBgKey(theme: GridThemeId, cellKind: GridCellKind): string {
+  // Special grid rooms switch to dedicated high-art interiors so every cell feels distinct!
+  if (cellKind === 'treasure' || cellKind === 'fountain') return 'bg_treasury';
+  if (cellKind === 'abyss') return 'bg_abyss_cathedral';
+  if (theme === 'frost') return 'bg_frost';
+  if (theme === 'skycity') return 'bg_skycity';
   if (theme === 'crypt') return 'bg_crypt';
   if (theme === 'volcano') return 'bg_volcano';
   if (theme === 'trials') return 'bg_sanctum';
@@ -285,20 +306,40 @@ export function buildGridRoomDef(cell: GridCell, theme: GridThemeId = 'wilds'): 
   const id = `grid_${theme}_${cell.col}_${cell.row}_${cell.kind}`;
   const spawn = (type: EnemyTypeId, x: number, y: number) => ({ type, x, y });
   const roomTheme: RoomDef['theme'] =
-    theme === 'crypt'
-      ? 'crypt'
-      : theme === 'volcano'
-        ? 'volcano'
-        : theme === 'trials'
-          ? 'throne'
-          : cell.kind === 'boss'
-            ? 'throne'
-            : cell.kind === 'combat' || cell.kind === 'abyss'
-              ? 'altar'
-              : 'ruins';
+    theme === 'frost'
+      ? 'frost'
+      : theme === 'skycity'
+        ? 'skycity'
+        : theme === 'crypt'
+          ? 'crypt'
+          : theme === 'volcano'
+            ? 'volcano'
+            : theme === 'trials'
+              ? 'throne'
+              : cell.kind === 'boss'
+                ? 'throne'
+                : cell.kind === 'combat' || cell.kind === 'abyss'
+                  ? 'altar'
+                  : 'ruins';
 
   switch (cell.kind) {
     case 'start':
+      if (theme === 'frost') {
+        return {
+          id,
+          nameZh: cell.nameZh,
+          theme: roomTheme,
+          waves: [[spawn('elite_knight', 620, 266), spawn('skeleton_archer', 760, 238), spawn('skeleton_archer', 780, 296)]],
+        };
+      }
+      if (theme === 'skycity') {
+        return {
+          id,
+          nameZh: cell.nameZh,
+          theme: roomTheme,
+          waves: [[spawn('elite_knight', 590, 246), spawn('elite_knight', 680, 294), spawn('skeleton_archer', 810, 266)]],
+        };
+      }
       if (theme === 'crypt') {
         return {
           id,
@@ -330,7 +371,18 @@ export function buildGridRoomDef(cell: GridCell, theme: GridThemeId = 'wilds'): 
         waves: [[spawn('goblin', 560, 245), spawn('goblin', 660, 292), spawn('goblin', 740, 256)]],
       };
     case 'combat':
-      if (theme === 'volcano' || theme === 'trials') {
+      if (theme === 'skycity') {
+        return {
+          id,
+          nameZh: cell.nameZh,
+          theme: roomTheme,
+          waves: [
+            [spawn('elite_knight', 560, 242), spawn('elite_knight', 650, 296), spawn('skeleton_archer', 800, 266)],
+            [spawn('elite_knight', 580, 250), spawn('elite_knight', 700, 292), spawn('skeleton_archer', 820, 238), spawn('skeleton_archer', 830, 302)],
+          ],
+        };
+      }
+      if (theme === 'frost' || theme === 'volcano' || theme === 'trials') {
         return {
           id,
           nameZh: cell.nameZh,
@@ -379,6 +431,24 @@ export function buildGridRoomDef(cell: GridCell, theme: GridThemeId = 'wilds'): 
         ],
       };
     case 'boss':
+      if (theme === 'frost') {
+        return {
+          id,
+          nameZh: cell.nameZh,
+          theme: roomTheme,
+          isBossRoom: true,
+          waves: [[spawn('boss_golem', 755, 266), spawn('skeleton_archer', 610, 232), spawn('elite_knight', 640, 298)]],
+        };
+      }
+      if (theme === 'skycity') {
+        return {
+          id,
+          nameZh: cell.nameZh,
+          theme: roomTheme,
+          isBossRoom: true,
+          waves: [[spawn('boss_apostle', 755, 266), spawn('elite_knight', 600, 234), spawn('elite_knight', 630, 300)]],
+        };
+      }
       if (theme === 'crypt') {
         return {
           id,

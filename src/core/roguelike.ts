@@ -281,7 +281,7 @@ export function rollBoonChoices(
 export interface RiftStageConfig {
   stage: number; // 1..5
   titleZh: string;
-  assetKind: 'wilds' | 'crypt' | 'volcano' | 'trials';
+  assetKind: 'wilds' | 'crypt' | 'volcano' | 'trials' | 'frost' | 'skycity';
   bgKey: string;
   roomIndex: number;
   hpMult: number;
@@ -304,9 +304,9 @@ export const RIFT_STAGES: RiftStageConfig[] = [
   },
   {
     stage: 2,
-    titleZh: '星渊轮回 · 第 2 关（精英突袭）',
-    assetKind: 'wilds',
-    bgKey: 'bg_wilds',
+    titleZh: '星渊轮回 · 第 2 关（霜月冰川 · 极寒突袭）',
+    assetKind: 'frost',
+    bgKey: 'bg_frost',
     roomIndex: 1,
     hpMult: 1.55,
     atkMult: 1.25,
@@ -315,9 +315,9 @@ export const RIFT_STAGES: RiftStageConfig[] = [
   },
   {
     stage: 3,
-    titleZh: '星渊轮回 · 第 3 关（中继领主 · 亡灵圣骑）',
+    titleZh: '星渊轮回 · 第 3 关（深渊血月大教堂 · 亡灵圣骑）',
     assetKind: 'crypt',
-    bgKey: 'bg_crypt',
+    bgKey: 'bg_abyss_cathedral',
     roomIndex: 3,
     hpMult: 2.05,
     atkMult: 1.45,
@@ -326,7 +326,7 @@ export const RIFT_STAGES: RiftStageConfig[] = [
   },
   {
     stage: 4,
-    titleZh: '星渊轮回 · 第 4 关（熔岩高压试炼）',
+    titleZh: '星渊轮回 · 第 4 关（炽焰矿坑 · 熔岩试炼）',
     assetKind: 'volcano',
     bgKey: 'bg_volcano',
     roomIndex: 4,
@@ -337,9 +337,9 @@ export const RIFT_STAGES: RiftStageConfig[] = [
   },
   {
     stage: 5,
-    titleZh: '星渊轮回 · 终幕（暗月领主 · 终极审判）',
-    assetKind: 'trials',
-    bgKey: 'bg_sanctum',
+    titleZh: '星渊轮回 · 终幕（天界浮空城 · 终极审判）',
+    assetKind: 'skycity',
+    bgKey: 'bg_skycity',
     roomIndex: 2,
     hpMult: 3.3,
     atkMult: 2.0,

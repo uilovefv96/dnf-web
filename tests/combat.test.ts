@@ -48,6 +48,7 @@ import {
 import {
   computeBoonEffects,
   previewUnlockedDuos,
+  RIFT_STAGES,
   rollBoonChoices,
 } from '../src/core/roguelike.ts';
 import {
@@ -73,6 +74,7 @@ import {
   generateDungeonGrid,
   getCurrentGridCell,
   getGridMinimapSnapshot,
+  getGridThemeBgKey,
   getSpawnForEntryDirection,
   isBossReachable,
   markCurrentGridCellCleared,
@@ -1164,4 +1166,41 @@ test('8-Chapter Epic Story Engine resolves class-specific lore, branching epilog
   assert.equal(r1.equip?.heroClass, 'gunner');
   const r2 = grantStorySceneReward('ch6_raid_clear', seen, inv, 'gunner', () => 0.2);
   assert.equal(r2.granted, false, 'Replaying a seen story scene must not grant duplicate rewards');
+});
+
+test('Map Expansion: Frostmoon Glacier & Celestial Sky City 3x3 grids, per-room special backgrounds, and 5-stage Rift backdrop diversity', () => {
+  // Frostmoon Glacier 3x3 grid
+  const frostGrid = generateDungeonGrid(() => 0.35, 'frost');
+  assert.equal(frostGrid.theme, 'frost');
+  assert.equal(isBossReachable(frostGrid), true, 'Frostmoon Glacier boss must be reachable via BFS');
+  const frostBossCell = frostGrid.cells[frostGrid.bossRow][frostGrid.bossCol]!;
+  const frostBossRoom = buildGridRoomDef(frostBossCell, 'frost');
+  assert.equal(frostBossRoom.theme, 'frost');
+  assert.ok(frostBossRoom.waves[0].some((w) => w.type === 'boss_golem'));
+
+  // Celestial Sky City 3x3 grid
+  const skyGrid = generateDungeonGrid(() => 0.65, 'skycity');
+  assert.equal(skyGrid.theme, 'skycity');
+  assert.equal(isBossReachable(skyGrid), true, 'Celestial Sky City boss must be reachable via BFS');
+  const skyBossCell = skyGrid.cells[skyGrid.bossRow][skyGrid.bossCol]!;
+  const skyBossRoom = buildGridRoomDef(skyBossCell, 'skycity');
+  assert.equal(skyBossRoom.theme, 'skycity');
+  assert.ok(skyBossRoom.waves[0].some((w) => w.type === 'boss_apostle'));
+
+  // Per-room special background switching across all 6 grid themes
+  assert.equal(getGridThemeBgKey('frost', 'start'), 'bg_frost');
+  assert.equal(getGridThemeBgKey('frost', 'boss'), 'bg_frost');
+  assert.equal(getGridThemeBgKey('skycity', 'start'), 'bg_skycity');
+  assert.equal(getGridThemeBgKey('skycity', 'combat'), 'bg_skycity');
+  assert.equal(getGridThemeBgKey('wilds', 'treasure'), 'bg_treasury');
+  assert.equal(getGridThemeBgKey('frost', 'fountain'), 'bg_treasury');
+  assert.equal(getGridThemeBgKey('skycity', 'abyss'), 'bg_abyss_cathedral');
+  assert.equal(getGridThemeBgKey('crypt', 'abyss'), 'bg_abyss_cathedral');
+
+  // Roguelike Rift rotates 5 unique backgrounds across its 5 stages
+  const riftBgSet = new Set(RIFT_STAGES.map((s) => s.bgKey));
+  assert.equal(riftBgSet.size, 5, 'All 5 Roguelike Rift stages must have distinct backgrounds');
+  assert.ok(riftBgSet.has('bg_frost'));
+  assert.ok(riftBgSet.has('bg_skycity'));
+  assert.ok(riftBgSet.has('bg_abyss_cathedral'));
 });

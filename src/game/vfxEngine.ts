@@ -61,7 +61,7 @@ export class DnfVfxEngine {
   }
 
   private ensureProceduralTextures(): void {
-    if (DnfVfxEngine.texturesReady && this.scene.textures.exists('vfx_muzzle_burst')) return;
+    if (DnfVfxEngine.texturesReady && this.scene.textures.exists('vfx_judgement_hammer')) return;
     DnfVfxEngine.texturesReady = true;
 
     this.buildSoftGlowTexture();
@@ -77,6 +77,14 @@ export class DnfVfxEngine {
     this.buildRavenFeatherTexture();
     this.buildBrassShellTexture();
     this.buildBulletCometTexture();
+    // Legacy 4-Class AAA VFX & Second Awakening Procedural Textures
+    this.buildSakuraPetalTexture();
+    this.buildImperialSwordTexture();
+    this.buildArcaneSingularityTexture();
+    this.buildIceCrystalTexture();
+    this.buildShadowMarkTexture();
+    this.buildHolyWingTexture();
+    this.buildJudgementHammerTexture();
   }
 
   private makeCanvasTex(key: string, w: number, h: number, draw: (ctx: CanvasRenderingContext2D) => void): void {
@@ -664,6 +672,268 @@ export class DnfVfxEngine {
     });
   }
 
+  private buildSakuraPetalTexture(): void {
+    // Glowing hand-drawn sakura cherry blossom petal for Sword Empress (Blade)
+    this.makeCanvasTex('vfx_sakura_petal', 64, 64, (ctx) => {
+      ctx.save();
+      ctx.translate(32, 32);
+      ctx.shadowColor = 'rgba(255,180,220,0.95)';
+      ctx.shadowBlur = 8;
+      const g = ctx.createRadialGradient(0, -4, 2, 0, 0, 26);
+      g.addColorStop(0, 'rgba(255,255,255,1)');
+      g.addColorStop(0.45, 'rgba(255,192,226,0.95)');
+      g.addColorStop(1, 'rgba(244,114,182,0.55)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.moveTo(0, 22);
+      ctx.bezierCurveTo(-20, 10, -22, -14, -4, -22);
+      ctx.lineTo(0, -14); // classic sakura petal notch
+      ctx.lineTo(4, -22);
+      ctx.bezierCurveTo(22, -14, 20, 10, 0, 22);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    });
+  }
+
+  private buildImperialSwordTexture(): void {
+    // Colossal vertical radiant silver-rose Imperial Greatsword pointing DOWN (for Blade 2nd Awakening)
+    this.makeCanvasTex('vfx_imperial_sword', 128, 384, (ctx) => {
+      const cx = 64;
+      ctx.save();
+      ctx.shadowColor = 'rgba(244,114,182,0.95)';
+      ctx.shadowBlur = 18;
+      // Soft crimson-rose energy aura around blade
+      const aura = ctx.createLinearGradient(cx, 36, cx, 368);
+      aura.addColorStop(0, 'rgba(255,255,255,0.2)');
+      aura.addColorStop(0.5, 'rgba(244,114,182,0.58)');
+      aura.addColorStop(1, 'rgba(255,255,255,0.95)');
+      ctx.fillStyle = aura;
+      ctx.beginPath();
+      ctx.moveTo(cx, 374);
+      ctx.lineTo(cx - 26, 114);
+      ctx.lineTo(cx + 26, 114);
+      ctx.closePath();
+      ctx.fill();
+      // Razor-sharp white-hot greatsword blade
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.moveTo(cx, 364);
+      ctx.lineTo(cx - 14, 114);
+      ctx.lineTo(cx + 14, 114);
+      ctx.closePath();
+      ctx.fill();
+      // Ornate winged imperial crossguard + pommel
+      ctx.fillStyle = 'rgba(254,240,138,0.98)';
+      ctx.beginPath();
+      ctx.moveTo(cx - 52, 104);
+      ctx.quadraticCurveTo(cx, 128, cx + 52, 104);
+      ctx.quadraticCurveTo(cx, 94, cx - 52, 104);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillRect(cx - 5, 42, 10, 68);
+      ctx.beginPath();
+      ctx.arc(cx, 36, 11, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    });
+  }
+
+  private buildArcaneSingularityTexture(): void {
+    // Swirling cosmic black-hole nebula vortex for Mage 2nd Awakening
+    this.makeCanvasTex('vfx_arcane_singularity', 256, 256, (ctx) => {
+      const cx = 128;
+      const cy = 128;
+      ctx.save();
+      const halo = ctx.createRadialGradient(cx, cy, 18, cx, cy, 122);
+      halo.addColorStop(0, 'rgba(255,255,255,0.95)');
+      halo.addColorStop(0.26, 'rgba(192,132,252,0.88)');
+      halo.addColorStop(0.54, 'rgba(56,189,248,0.48)');
+      halo.addColorStop(0.82, 'rgba(124,58,237,0.16)');
+      halo.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = halo;
+      ctx.beginPath();
+      ctx.arc(cx, cy, 122, 0, Math.PI * 2);
+      ctx.fill();
+      // 6 spiral accretion arms
+      ctx.strokeStyle = 'rgba(255,255,255,0.9)';
+      ctx.shadowColor = 'rgba(192,132,252,0.95)';
+      ctx.shadowBlur = 10;
+      for (let arm = 0; arm < 6; arm++) {
+        ctx.lineWidth = arm % 2 === 0 ? 4 : 2.5;
+        ctx.beginPath();
+        const base = (arm * Math.PI * 2) / 6;
+        for (let k = 0; k <= 24; k++) {
+          const frac = k / 24;
+          const r = 22 + frac * 92;
+          const a = base + frac * 2.1;
+          const px = cx + Math.cos(a) * r;
+          const py = cy + Math.sin(a) * r;
+          if (k === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.stroke();
+      }
+      // Bright event-horizon ring
+      ctx.lineWidth = 5;
+      ctx.strokeStyle = 'rgba(255,255,255,1)';
+      ctx.beginPath();
+      ctx.arc(cx, cy, 34, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    });
+  }
+
+  private buildIceCrystalTexture(): void {
+    // Sharp faceted diamond elemental crystal shard (ice / arcane / fire)
+    this.makeCanvasTex('vfx_ice_crystal', 64, 96, (ctx) => {
+      ctx.save();
+      ctx.shadowColor = 'rgba(255,255,255,0.95)';
+      ctx.shadowBlur = 10;
+      const g = ctx.createLinearGradient(32, 6, 32, 90);
+      g.addColorStop(0, 'rgba(255,255,255,1)');
+      g.addColorStop(0.5, 'rgba(224,242,254,0.95)');
+      g.addColorStop(1, 'rgba(125,211,252,0.6)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.moveTo(32, 6);
+      ctx.lineTo(52, 42);
+      ctx.lineTo(32, 90);
+      ctx.lineTo(12, 42);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255,255,255,1)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(32, 6);
+      ctx.lineTo(32, 90);
+      ctx.moveTo(12, 42);
+      ctx.lineTo(52, 42);
+      ctx.stroke();
+      ctx.restore();
+    });
+  }
+
+  private buildShadowMarkTexture(): void {
+    // Crimson-emerald Assassin Death-Mark Execution Seal (locking onto enemies!)
+    this.makeCanvasTex('vfx_shadow_mark', 192, 192, (ctx) => {
+      const cx = 96;
+      const cy = 96;
+      ctx.save();
+      ctx.shadowColor = 'rgba(244,63,94,0.95)';
+      ctx.shadowBlur = 12;
+      ctx.strokeStyle = 'rgba(255,255,255,0.96)';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.arc(cx, cy, 66, 0, Math.PI * 2);
+      ctx.stroke();
+      // Razor X execution cross extending outside the ring
+      ctx.lineWidth = 6;
+      ctx.beginPath();
+      ctx.moveTo(cx - 82, cy - 82);
+      ctx.lineTo(cx + 82, cy + 82);
+      ctx.moveTo(cx + 82, cy - 82);
+      ctx.lineTo(cx - 82, cy + 82);
+      ctx.stroke();
+      // 4 cardinal kunai fangs pointing inward
+      ctx.fillStyle = 'rgba(255,255,255,1)';
+      for (let i = 0; i < 4; i++) {
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.rotate((i * Math.PI) / 2);
+        ctx.beginPath();
+        ctx.moveTo(0, -86);
+        ctx.lineTo(9, -56);
+        ctx.lineTo(0, -40);
+        ctx.lineTo(-9, -56);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
+      ctx.restore();
+    });
+  }
+
+  private buildHolyWingTexture(): void {
+    // Radiant 6-Wing Golden Seraph Aura (pair of luminous angel wings for Knight 2nd Awakening)
+    this.makeCanvasTex('vfx_holy_wing', 384, 256, (ctx) => {
+      const cx = 192;
+      const cy = 148;
+      ctx.save();
+      ctx.shadowColor = 'rgba(253,224,71,0.95)';
+      ctx.shadowBlur = 16;
+      for (const side of [-1, 1]) {
+        const tiers: Array<[number, number, number]> = [
+          [-0.45, 168, 46],
+          [-0.08, 152, 38],
+          [0.32, 120, 30],
+        ];
+        for (const [ang, len, wid] of tiers) {
+          ctx.save();
+          ctx.translate(cx + side * 14, cy);
+          ctx.scale(side, 1);
+          ctx.rotate(ang);
+          const lg = ctx.createLinearGradient(0, 0, len, 0);
+          lg.addColorStop(0, 'rgba(255,255,255,0.95)');
+          lg.addColorStop(0.5, 'rgba(254,240,138,0.88)');
+          lg.addColorStop(1, 'rgba(251,191,36,0.12)');
+          ctx.fillStyle = lg;
+          ctx.beginPath();
+          ctx.moveTo(0, 0);
+          ctx.quadraticCurveTo(len * 0.48, -wid, len, -wid * 0.25);
+          ctx.quadraticCurveTo(len * 0.62, wid * 0.55, 0, wid * 0.22);
+          ctx.closePath();
+          ctx.fill();
+          ctx.restore();
+        }
+      }
+      // Radiant holy halo crown above center
+      ctx.strokeStyle = 'rgba(255,255,255,0.98)';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.ellipse(cx, 54, 46, 13, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    });
+  }
+
+  private buildJudgementHammerTexture(): void {
+    // Colossal Radiant Golden Paladin Judgement Hammer / Sanctum War-Mace slamming DOWN!
+    this.makeCanvasTex('vfx_judgement_hammer', 256, 384, (ctx) => {
+      const cx = 128;
+      ctx.save();
+      ctx.shadowColor = 'rgba(251,191,36,0.98)';
+      ctx.shadowBlur = 20;
+      // Glowing shaft
+      const shaft = ctx.createLinearGradient(cx - 10, 24, cx + 10, 24);
+      shaft.addColorStop(0, 'rgba(251,191,36,0.75)');
+      shaft.addColorStop(0.5, 'rgba(255,255,255,1)');
+      shaft.addColorStop(1, 'rgba(251,191,36,0.75)');
+      ctx.fillStyle = shaft;
+      ctx.fillRect(cx - 10, 28, 20, 210);
+      // Massive beveled golden warhammer head at bottom
+      const head = ctx.createLinearGradient(cx - 104, 224, cx + 104, 344);
+      head.addColorStop(0, 'rgba(253,224,71,0.95)');
+      head.addColorStop(0.5, 'rgba(255,255,255,1)');
+      head.addColorStop(1, 'rgba(245,158,11,0.95)');
+      ctx.fillStyle = head;
+      ctx.beginPath();
+      ctx.moveTo(cx - 98, 226);
+      ctx.lineTo(cx + 98, 226);
+      ctx.lineTo(cx + 112, 276);
+      ctx.lineTo(cx + 88, 336);
+      ctx.lineTo(cx - 88, 336);
+      ctx.lineTo(cx - 112, 276);
+      ctx.closePath();
+      ctx.fill();
+      // Glowing radiant cross emblem embossed on hammer head
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(cx - 8, 242, 16, 76);
+      ctx.fillRect(cx - 32, 268, 64, 16);
+      ctx.restore();
+    });
+  }
+
   /** Spawn a dramatic tapered DNF crescent slash with additive bloom! */
   spawnSlashCrescent(opts: {
     x: number;
@@ -1117,6 +1387,274 @@ export class DnfVfxEngine {
         maxLife: 0.52 + Math.random() * 0.45,
       });
     }
+  }
+
+  /** Sword Empress (Blade): Swirling glowing sakura cherry-blossom petals! */
+  emitSakuraPetals(opts: {
+    x: number;
+    y: number;
+    count: number;
+    colors?: number[];
+    spreadX?: number;
+    spreadY?: number;
+  }): void {
+    const palette = opts.colors ?? [0xf472b6, 0xfbcfe8, 0xf43f5e, 0xffffff];
+    for (let i = 0; i < opts.count; i++) {
+      const ang = Math.random() * Math.PI * 2;
+      const spd = 75 + Math.random() * 230;
+      const sc = 0.28 + Math.random() * 0.34;
+      const spr = this.scene.add
+        .image(
+          opts.x + (Math.random() - 0.5) * (opts.spreadX ?? 120),
+          opts.y + (Math.random() - 0.5) * (opts.spreadY ?? 80),
+          'vfx_sakura_petal',
+        )
+        .setTint(palette[i % palette.length])
+        .setBlendMode(Phaser.BlendModes.ADD)
+        .setDepth(928)
+        .setAlpha(0.95)
+        .setAngle(Math.random() * 360)
+        .setScale(sc);
+      this.particles.push({
+        spr,
+        vx: Math.cos(ang) * spd + 35,
+        vy: Math.sin(ang) * spd - 65,
+        gravity: 58,
+        drag: 0.94,
+        startScale: sc,
+        endScale: sc * 0.45,
+        startAlpha: 0.95,
+        rotSpeed: (Math.random() - 0.5) * 320,
+        life: 0,
+        maxLife: 0.65 + Math.random() * 0.55,
+      });
+    }
+  }
+
+  /** Sword Empress (Blade) 2nd Awakening: Colossal descending Imperial Greatsword dropping from sky! */
+  spawnImperialSwordDrop(x: number, groundY: number, color = 0xf472b6, scale = 1.0, maxLife = 0.72): void {
+    const spr = this.scene.add
+      .image(x, groundY - 260, 'vfx_imperial_sword')
+      .setOrigin(0.5, 0.95)
+      .setTint(color)
+      .setBlendMode(Phaser.BlendModes.ADD)
+      .setDepth(924)
+      .setAlpha(0.98)
+      .setAngle((Math.random() - 0.5) * 14)
+      .setScale(scale * 0.85, scale * 1.15);
+    this.bursts.push({
+      spr,
+      startScaleX: scale * 0.85,
+      startScaleY: scale * 1.15,
+      endScaleX: scale * 1.08,
+      endScaleY: scale * 0.96,
+      startAlpha: 0.98,
+      rotSpeed: 0,
+      vx: 0,
+      vy: 780,
+      life: 0,
+      maxLife: 0.24,
+      holdRatio: 0.9,
+    });
+    // Planted glowing after-blade impaled into ground
+    this.scene.time.delayedCall(210, () => {
+      if (!this.scene.sys.isActive()) return;
+      const planted = this.scene.add
+        .image(x, groundY + 4, 'vfx_imperial_sword')
+        .setOrigin(0.5, 0.96)
+        .setTint(color)
+        .setBlendMode(Phaser.BlendModes.ADD)
+        .setDepth(922)
+        .setAlpha(0.96)
+        .setScale(scale * 1.05);
+      this.bursts.push({
+        spr: planted,
+        startScaleX: scale * 1.05,
+        startScaleY: scale * 1.05,
+        endScaleX: scale * 1.18,
+        endScaleY: scale * 0.92,
+        startAlpha: 0.96,
+        rotSpeed: 0,
+        vx: 0,
+        vy: 0,
+        life: 0,
+        maxLife,
+        holdRatio: 0.45,
+      });
+      this.spawnGroundCrack(x, groundY + 4, color, 0.95 * scale, 1.3);
+      this.spawnImpactBurst(x, groundY - 12, 0xfbcfe8, 1.45 * scale, 0.28);
+    });
+  }
+
+  /** Astral Mage 2nd Awakening: Collapsing cosmic nebula black-hole singularity! */
+  spawnArcaneSingularity(x: number, y: number, scale = 1.6, color = 0xc084fc, maxLife = 1.45): void {
+    const spr = this.scene.add
+      .image(x, y, 'vfx_arcane_singularity')
+      .setTint(color)
+      .setBlendMode(Phaser.BlendModes.ADD)
+      .setDepth(920)
+      .setAlpha(0.96)
+      .setScale(scale * 0.28);
+    this.bursts.push({
+      spr,
+      startScaleX: scale * 0.28,
+      startScaleY: scale * 0.28,
+      endScaleX: scale * 1.38,
+      endScaleY: scale * 1.38,
+      startAlpha: 0.96,
+      rotSpeed: 145,
+      vx: 0,
+      vy: 0,
+      life: 0,
+      maxLife,
+      holdRatio: 0.62,
+    });
+  }
+
+  /** Astral Mage: Burst of sharp glowing elemental crystals (ice / arcane / fire / thunder)! */
+  emitArcaneCrystals(opts: {
+    x: number;
+    y: number;
+    count: number;
+    colors?: number[];
+    spreadX?: number;
+    spreadY?: number;
+  }): void {
+    const palette = opts.colors ?? [0x38bdf8, 0xc084fc, 0xfde047, 0xf97316, 0xffffff];
+    for (let i = 0; i < opts.count; i++) {
+      const ang = Math.random() * Math.PI * 2;
+      const spd = 110 + Math.random() * 280;
+      const sc = 0.24 + Math.random() * 0.3;
+      const spr = this.scene.add
+        .image(
+          opts.x + (Math.random() - 0.5) * (opts.spreadX ?? 100),
+          opts.y + (Math.random() - 0.5) * (opts.spreadY ?? 70),
+          'vfx_ice_crystal',
+        )
+        .setTint(palette[i % palette.length])
+        .setBlendMode(Phaser.BlendModes.ADD)
+        .setDepth(926)
+        .setAlpha(0.96)
+        .setAngle(Math.random() * 360)
+        .setScale(sc);
+      this.particles.push({
+        spr,
+        vx: Math.cos(ang) * spd,
+        vy: Math.sin(ang) * spd - 90,
+        gravity: 210,
+        drag: 0.94,
+        startScale: sc,
+        endScale: sc * 0.2,
+        startAlpha: 0.96,
+        rotSpeed: (Math.random() - 0.5) * 340,
+        life: 0,
+        maxLife: 0.45 + Math.random() * 0.4,
+      });
+    }
+  }
+
+  /** Shadow Assassin: Crimson-emerald Death-Mark Execution Seal snapping onto a marked target! */
+  spawnShadowDeathMark(x: number, y: number, scale = 0.72, color = 0xf43f5e, maxLife = 0.62): void {
+    const spr = this.scene.add
+      .image(x, y, 'vfx_shadow_mark')
+      .setTint(color)
+      .setBlendMode(Phaser.BlendModes.ADD)
+      .setDepth(931)
+      .setAlpha(0.98)
+      .setAngle(-40)
+      .setScale(scale * 1.75);
+    this.bursts.push({
+      spr,
+      startScaleX: scale * 1.75,
+      startScaleY: scale * 1.75,
+      endScaleX: scale * 0.9,
+      endScaleY: scale * 0.9,
+      startAlpha: 0.98,
+      rotSpeed: 95,
+      vx: 0,
+      vy: 0,
+      life: 0,
+      maxLife,
+      holdRatio: 0.52,
+    });
+  }
+
+  /** Silver Paladin (Knight) 2nd Awakening: Giant radiant 6-wing seraph aura unfurling behind hero! */
+  spawnHolyWings(x: number, y: number, scale = 1.35, color = 0xfde047, maxLife = 1.4): void {
+    const spr = this.scene.add
+      .image(x, y, 'vfx_holy_wing')
+      .setTint(color)
+      .setBlendMode(Phaser.BlendModes.ADD)
+      .setDepth(17)
+      .setAlpha(0.96)
+      .setScale(scale * 0.35, scale * 0.35);
+    this.bursts.push({
+      spr,
+      startScaleX: scale * 0.35,
+      startScaleY: scale * 0.35,
+      endScaleX: scale * 1.28,
+      endScaleY: scale * 1.18,
+      startAlpha: 0.96,
+      rotSpeed: 0,
+      vx: 0,
+      vy: -22,
+      life: 0,
+      maxLife,
+      holdRatio: 0.58,
+    });
+  }
+
+  /** Silver Paladin (Knight) 2nd Awakening: Colossal descending Golden Judgement Hammer slam! */
+  spawnJudgementHammer(x: number, groundY: number, scale = 1.28, color = 0xfbbf24): void {
+    const drop = this.scene.add
+      .image(x, groundY - 360, 'vfx_judgement_hammer')
+      .setOrigin(0.5, 0.9)
+      .setTint(color)
+      .setBlendMode(Phaser.BlendModes.ADD)
+      .setDepth(928)
+      .setAlpha(0.98)
+      .setScale(scale * 0.9, scale * 1.15);
+    this.bursts.push({
+      spr: drop,
+      startScaleX: scale * 0.9,
+      startScaleY: scale * 1.15,
+      endScaleX: scale * 1.15,
+      endScaleY: scale * 1.0,
+      startAlpha: 0.98,
+      rotSpeed: 0,
+      vx: 0,
+      vy: 1320,
+      life: 0,
+      maxLife: 0.28,
+      holdRatio: 0.92,
+    });
+    this.scene.time.delayedCall(260, () => {
+      if (!this.scene.sys.isActive()) return;
+      const slam = this.scene.add
+        .image(x, groundY + 8, 'vfx_judgement_hammer')
+        .setOrigin(0.5, 0.92)
+        .setTint(0xfef08a)
+        .setBlendMode(Phaser.BlendModes.ADD)
+        .setDepth(926)
+        .setAlpha(1)
+        .setScale(scale * 1.18);
+      this.bursts.push({
+        spr: slam,
+        startScaleX: scale * 1.18,
+        startScaleY: scale * 1.18,
+        endScaleX: scale * 1.32,
+        endScaleY: scale * 1.04,
+        startAlpha: 1,
+        rotSpeed: 0,
+        vx: 0,
+        vy: 0,
+        life: 0,
+        maxLife: 0.78,
+        holdRatio: 0.45,
+      });
+      this.spawnGroundCrack(x, groundY + 6, 0xfbbf24, 2.35, 2.4);
+      this.spawnImpactBurst(x, groundY - 24, 0xfef08a, 2.85, 0.46);
+    });
   }
 
   /** Emit a rich fountain/burst of additive glowing particles (embers, frost shards, magic motes, sparks)! */
