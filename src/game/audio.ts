@@ -1,6 +1,6 @@
 import type { GameSettings } from '../core/save';
 
-export type BgmMode = 'none' | 'town' | 'dungeon' | 'boss';
+export type BgmMode = 'none' | 'town' | 'dungeon' | 'boss' | 'frost' | 'skycity';
 
 const BGM_PATTERNS: Record<Exclude<BgmMode, 'none'>, { tempoMs: number; notes: number[]; wave: OscillatorType; bass: number[] }> = {
   town: {
@@ -20,6 +20,20 @@ const BGM_PATTERNS: Record<Exclude<BgmMode, 'none'>, { tempoMs: number; notes: n
     wave: 'sawtooth',
     notes: [293.7, 311.1, 349.2, 440.0, 392.0, 349.2, 311.1, 293.7],
     bass: [73.4, 73.4, 87.3, 73.4, 98.0, 87.3, 82.4, 73.4],
+  },
+  frost: {
+    // Ethereal crystalline Nordic pentatonic arpeggio
+    tempoMs: 310,
+    wave: 'sine',
+    notes: [523.25, 622.25, 783.99, 932.33, 783.99, 698.46, 622.25, 466.16],
+    bass: [130.81, 130.81, 155.56, 155.56, 174.61, 174.61, 116.54, 130.81],
+  },
+  skycity: {
+    // Soaring celestial cathedral major-7th progression
+    tempoMs: 280,
+    wave: 'triangle',
+    notes: [392.0, 493.88, 587.33, 739.99, 783.99, 659.25, 587.33, 493.88],
+    bass: [196.0, 196.0, 164.81, 164.81, 146.83, 146.83, 130.81, 146.83],
   },
 };
 
@@ -352,6 +366,207 @@ class ArcadeSoundEngine {
       osc.connect(g).connect(ctx.destination);
       osc.start(t0);
       osc.stop(t0 + 0.21);
+    }
+  }
+
+  /** Gunner: Punchy DNF Revolver Crack + Low Recoil Thump + Delayed Brass Shell Clink! */
+  playGunshot(heavy = false): void {
+    const ctx = this.getCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const dur = heavy ? 0.17 : 0.1;
+    const buf = ctx.createBuffer(1, Math.floor(ctx.sampleRate * dur), ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < data.length; i++) {
+      data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / data.length, 1.8);
+    }
+    const noise = ctx.createBufferSource();
+    noise.buffer = buf;
+    const hp = ctx.createBiquadFilter();
+    hp.type = 'bandpass';
+    hp.frequency.setValueAtTime(heavy ? 1450 : 2200, now);
+    hp.Q.value = 0.9;
+    const ng = ctx.createGain();
+    ng.gain.setValueAtTime((heavy ? 0.26 : 0.17) * this.sfxVolume, now);
+    ng.gain.exponentialRampToValueAtTime(0.001, now + dur);
+    noise.connect(hp).connect(ng).connect(ctx.destination);
+    noise.start(now);
+
+    // Sub-bass chamber punch
+    const osc = ctx.createOscillator();
+    const og = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(heavy ? 185 : 230, now);
+    osc.frequency.exponentialRampToValueAtTime(48, now + 0.09);
+    og.gain.setValueAtTime((heavy ? 0.24 : 0.15) * this.sfxVolume, now);
+    og.gain.exponentialRampToValueAtTime(0.001, now + 0.095);
+    osc.connect(og).connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.1);
+
+    // Delayed brass shell clatter
+    if (typeof window !== 'undefined') {
+      window.setTimeout(() => this.playShellClink(), heavy ? 190 : 230);
+    }
+  }
+
+  /** Metallic Brass Shell Casing Ping on dungeon stone */
+  playShellClink(): void {
+    const ctx = this.getCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = 'sine';
+    const base = 3400 + Math.random() * 900;
+    osc.frequency.setValueAtTime(base, now);
+    osc.frequency.exponentialRampToValueAtTime(base * 0.85, now + 0.045);
+    g.gain.setValueAtTime(0.032 * this.sfxVolume, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.05);
+    osc.connect(g).connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.055);
+  }
+
+  /** Sword Empress (Blade): Resonant Katana Unsheath Steel Ring + Wind Slice */
+  playBladeDraw(): void {
+    const ctx = this.getCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    this.playSlash(true);
+    for (const [f0, f1] of [
+      [1680, 2640],
+      [2520, 3960],
+    ] as const) {
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(f0, now);
+      osc.frequency.exponentialRampToValueAtTime(f1, now + 0.18);
+      g.gain.setValueAtTime(0.08 * this.sfxVolume, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+      osc.connect(g).connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.25);
+    }
+  }
+
+  /** Astral Mage: Crystalline Arcane Shimmer Chord */
+  playArcaneCast(heavy = false): void {
+    const ctx = this.getCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const freqs = heavy ? [440, 659.25, 880, 1318.5] : [587.33, 880, 1174.66];
+    freqs.forEach((f, i) => {
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'sine';
+      const t = now + i * 0.024;
+      osc.frequency.setValueAtTime(f, t);
+      osc.frequency.exponentialRampToValueAtTime(f * 1.12, t + 0.16);
+      g.gain.setValueAtTime((heavy ? 0.085 : 0.065) * this.sfxVolume, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.22);
+      osc.connect(g).connect(ctx.destination);
+      osc.start(t);
+      osc.stop(t + 0.24);
+    });
+  }
+
+  /** Shadow Assassin: Twin High-Speed Razor Dagger Tear */
+  playShadowSlash(): void {
+    const ctx = this.getCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    for (const offset of [0, 0.055]) {
+      const dur = 0.07;
+      const buf = ctx.createBuffer(1, Math.floor(ctx.sampleRate * dur), ctx.sampleRate);
+      const data = buf.getChannelData(0);
+      for (let i = 0; i < data.length; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / data.length);
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(3100, now + offset);
+      bp.frequency.exponentialRampToValueAtTime(900, now + offset + dur);
+      bp.Q.value = 2.4;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.14 * this.sfxVolume, now + offset);
+      g.gain.exponentialRampToValueAtTime(0.001, now + offset + dur);
+      src.connect(bp).connect(g).connect(ctx.destination);
+      src.start(now + offset);
+    }
+  }
+
+  /** Silver Paladin (Knight): Radiant Cathedral Bell Fifth Chime */
+  playHolyChime(): void {
+    const ctx = this.getCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    for (const freq of [523.25, 783.99, 1046.5]) {
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, now);
+      g.gain.setValueAtTime(0.09 * this.sfxVolume, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.34);
+      osc.connect(g).connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.36);
+    }
+  }
+
+  /** Crisp Crystalline Super-Armor Guard Break Shatter */
+  playArmorShatter(): void {
+    const ctx = this.getCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    [1480, 1980, 2640, 3120].forEach((f, idx) => {
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'square';
+      const t = now + idx * 0.022;
+      osc.frequency.setValueAtTime(f, t);
+      osc.frequency.exponentialRampToValueAtTime(f * 0.45, t + 0.14);
+      g.gain.setValueAtTime(0.09 * this.sfxVolume, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.16);
+      osc.connect(g).connect(ctx.destination);
+      osc.start(t);
+      osc.stop(t + 0.18);
+    });
+  }
+
+  /** Deep Boss Entrance / Phase-2 Roar */
+  playBossRoar(): void {
+    const ctx = this.getCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(118, now);
+    osc.frequency.exponentialRampToValueAtTime(52, now + 0.46);
+    g.gain.setValueAtTime(0.22 * this.sfxVolume, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.5);
+    osc.connect(g).connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.52);
+  }
+
+  /** Optional low-latency Chinese Awakening Voice Callout via Web Speech API (safe no-op if unavailable/muted) */
+  speakAwakeningCallout(phrase: string): void {
+    if (this.muted || this.sfxVolume <= 0.05 || typeof window === 'undefined') return;
+    try {
+      const synth = window.speechSynthesis;
+      if (!synth || typeof SpeechSynthesisUtterance === 'undefined') return;
+      synth.cancel();
+      const utt = new SpeechSynthesisUtterance(phrase);
+      utt.lang = 'zh-CN';
+      utt.rate = 1.25;
+      utt.pitch = 1.08;
+      utt.volume = Math.min(0.85, this.sfxVolume * 0.9);
+      synth.speak(utt);
+    } catch {
+      // Silently ignore in headless/restricted browsers
     }
   }
 }

@@ -15,6 +15,8 @@ export type StoryActorId =
   | 'boss_golem'
   | 'boss_malakor'
   | 'boss_apostle'
+  | 'boss_frost_queen'
+  | 'boss_seraphim'
   | 'narrator';
 
 export type StorySceneId =
@@ -28,7 +30,11 @@ export type StorySceneId =
   | 'ch5_trials_boss'
   | 'ch5_trials_clear'
   | 'ch6_raid_prelude'
-  | 'ch6_raid_clear';
+  | 'ch6_raid_clear'
+  | 'ch9_frost_prelude'
+  | 'ch9_frost_clear'
+  | 'ch10_skycity_prelude'
+  | 'ch10_skycity_clear';
 
 export interface StoryChoiceOption {
   value: string;
@@ -71,6 +77,7 @@ export interface StorySceneReward {
   runeStone?: number;
   apostleMarks?: number;
   bonusEquipRarity?: 'rare' | 'epic' | 'legendary' | 'starlight' | 'mythic';
+  themeSet?: 'frost' | 'skycity';
   statPoints?: number;
 }
 
@@ -80,7 +87,7 @@ export interface StorySceneDef {
   actCode: string;
   titleZh: string;
   subtitleZh: string;
-  backdrop: 'town' | 'crypt' | 'volcano' | 'sanctum' | 'raid';
+  backdrop: 'town' | 'crypt' | 'volcano' | 'sanctum' | 'raid' | 'frost' | 'skycity';
   summaryZh: string;
   reward?: StorySceneReward;
   lines: StoryDialogueLine[];
@@ -170,6 +177,8 @@ const ACTOR_META: Record<
   boss_golem: { name: '熔岩巨像 · 伊格尼斯', title: '虚空熔炉守核者', portrait: './assets/sprites/golem_hover.png' },
   boss_malakor: { name: '暗月领主 · 马拉科尔', title: '暗月王座镇封者', portrait: './assets/sprites/boss_malakor.png' },
   boss_apostle: { name: '虚空织天使 · 萨拉菲尔', title: '第七使徒 · 裂隙真凶', portrait: './assets/sprites/boss_apostle_hover.png' },
+  boss_frost_queen: { name: '冰霜女皇 · 弗蕾雅', title: '初代大魔导 · 极寒守誓者', portrait: './assets/portraits/boss_frost_queen_portrait.png' },
+  boss_seraphim: { name: '六翼堕天使 · 塞拉菲姆', title: '天界首席裁决者', portrait: './assets/portraits/boss_seraphim_portrait.png' },
   narrator: { name: '编年史旁白', title: '安息镇纪事', portrait: null },
 };
 
@@ -232,11 +241,27 @@ export const STORY_CHAPTERS: StoryChapterMeta[] = [
   },
   {
     id: 7,
-    actLabel: 'EPILOGUE',
-    title: '终章 · 安息镇的黎明',
-    objective: '使徒危机已终结！可挑战【无尽深渊塔】、【星渊轮回肉鸽】或按「剧情」重温编年史',
-    hint: '前往演武场测 20 秒秒伤，或收集使徒印记在团本商店兑换全职业毕业神话！',
-    targetZoneHint: '自由探索 / 终局挑战',
+    actLabel: 'ACT VIII',
+    title: '第八章 · 安息镇的黎明',
+    objective: '安息镇危机暂歇，但北方冰川传来极寒异动——前往【霜月冰川】调查冰封圣约',
+    hint: '点击中央传送石或港口传送门即可直达全新 3×3 秘境【❄️ 霜月冰川】',
+    targetZoneHint: '传送石 / 港口 → 霜月冰川 (3×3)',
+  },
+  {
+    id: 8,
+    actLabel: 'ACT IX',
+    title: '第九章 · 霜月圣约',
+    objective: '深入【❄️ 霜月冰川】3×3 极寒迷宫，迎战初代大魔导「冰霜女皇 · 弗蕾雅」',
+    hint: '小心她的三向冰枪齐射与绝对零度寒潮安全区，通关必出霜月极光神话装！',
+    targetZoneHint: '霜月冰川 (3×3)',
+  },
+  {
+    id: 9,
+    actLabel: 'ACT X',
+    title: '第十章 · 苍穹圣裁',
+    objective: '登上【☁️ 天界浮空城】3×3 云端圣殿，斩落幕后真凶「六翼堕天使 · 塞拉菲姆」',
+    hint: '规避五向圣羽与天罚光幕安全区，通关解锁终极称号【☁️ 苍穹裁决者】与真结局！',
+    targetZoneHint: '天界浮空城 (3×3)',
   },
 ];
 
@@ -743,7 +768,207 @@ export const STORY_SCENES: Record<StorySceneId, StorySceneDef> = {
         leftActor: 'hero',
         rightActor: 'alchemist',
         moodZh: '望向远方',
-        text: '这只是新的起点。港口外的「星渊轮回」与演武场的「无尽深渊塔」仍在呼唤——我的冒险，绝不止步于此！',
+        text: '这只是新的起点。港口外的「霜月冰川」与云端的「天界浮空城」正传来奇异的共鸣——我的冒险，绝不止步于此！',
+      },
+    ],
+  },
+
+  ch9_frost_prelude: {
+    id: 'ch9_frost_prelude',
+    chapter: 8,
+    actCode: 'ACT IX',
+    titleZh: '第九章 · 冰封的圣约',
+    subtitleZh: '霜月冰川 · 初代大魔导的悲歌',
+    backdrop: 'frost',
+    summaryZh: '踏入极光笼罩的霜月冰川，澄月揭晓冰霜女皇弗蕾雅竟是百年前以身镇封寒潮的初代大魔导！',
+    reward: { gold: 650, chaosCore: 3, runeStone: 3 },
+    lines: [
+      {
+        speaker: 'narrator',
+        side: 'center',
+        text: '越过边境冰峡，极光在墨蓝夜幕中如绸带流淌。整座古代神殿被万年蓝冰冻结，唯有符文火盆仍在寒风中幽幽燃烧。',
+      },
+      {
+        speaker: 'alchemist',
+        side: 'right',
+        leftActor: 'hero',
+        rightActor: 'alchemist',
+        moodZh: '震惊',
+        text: '{heroName}，这股冰晶魔力……竟然和古籍里记载的「初代星穹大魔导 · 弗蕾雅」一模一样！百年前为了阻止天界失控的寒潮，她将自己连同裂隙一起冰封在此！',
+      },
+      {
+        speaker: 'boss_frost_queen',
+        side: 'right',
+        leftActor: 'hero',
+        rightActor: 'boss_frost_queen',
+        moodZh: '冰冷回响',
+        text: '……擅闯霜月圣约的凡人……既然你们击碎了暗月与虚空，那便用你们手中的{weaponName}证明——你们有资格直面云端之上的「六翼裁决者」！',
+      },
+      {
+        speaker: 'hero',
+        side: 'left',
+        leftActor: 'hero',
+        rightActor: 'boss_frost_queen',
+        moodZh: '迎战',
+        text: '云端之上还有真正的幕后黑手？好——弗蕾雅，让我斩碎困住你百年的寒冰吧！',
+      },
+    ],
+  },
+
+  ch9_frost_clear: {
+    id: 'ch9_frost_clear',
+    chapter: 8,
+    actCode: 'ACT IX',
+    titleZh: '第九章 · 破冰抉择',
+    subtitleZh: '霜月极光套装与天界坐标',
+    backdrop: 'frost',
+    summaryZh: '冰霜女皇弗蕾雅的寒冰王座崩解，她将通往天界浮空城的云桥密钥交予主角，等待主角做出霜月抉择。',
+    reward: {
+      gold: 2600,
+      chaosCore: 8,
+      runeStone: 8,
+      apostleMarks: 3,
+      bonusEquipRarity: 'mythic',
+      themeSet: 'frost',
+      statPoints: 5,
+    },
+    lines: [
+      {
+        speaker: 'boss_frost_queen',
+        side: 'right',
+        leftActor: 'hero',
+        rightActor: 'boss_frost_queen',
+        moodZh: '神智清明',
+        text: '……好温暖的战意。百年寒霜终于松动了。听着，{classTitle}——十年前降下暗月、指使第七使徒的真正源头，是盘踞在【天界浮空城】的堕落首席天使「塞拉菲姆」。',
+      },
+      {
+        speaker: 'hero',
+        side: 'left',
+        leftActor: 'hero',
+        rightActor: 'boss_frost_queen',
+        moodZh: '霜月抉择',
+        text: '弗蕾雅胸口的「绝对零度神核」正在缓缓剥离。你要如何处置这份百年冰霜之力？',
+        choiceKey: 'frost_oath',
+        choices: [
+          {
+            value: 'awaken',
+            labelZh: '❄️ 以星火融冰，唤醒弗蕾雅并邀她守护安息镇',
+            hintZh: '仁慈线：获得 +600 G 与 魂晶×8，天界终章将得弗蕾雅极光援护！',
+            replySpeaker: 'boss_frost_queen',
+            replyText: '……竟然愿意为一个被世界遗忘百年的冰霜魔女留下一缕余温？好，这件【霜月极光神话装】归你，登天之战，我的极光将为你照亮云桥！',
+            bonusGold: 600,
+            bonusSoulCrystal: 8,
+          },
+          {
+            value: 'seize',
+            labelZh: '💎 彻底汲取绝对零度神核，化作弑神极限战力',
+            hintZh: '霸道线：获得 +600 G 与 混元核×6，以绝对冰霜威压直逼天界！',
+            replySpeaker: 'boss_frost_queen',
+            replyText: '哼……果决如刀。想要弑杀天界六翼，确实需要这份冷酷的觉悟！拿去吧，连同我百年的执念一起，去捅穿那座伪善的浮空圣殿！',
+            bonusGold: 600,
+            bonusChaosCore: 6,
+          },
+        ],
+      },
+      {
+        speaker: 'alchemist',
+        side: 'right',
+        leftActor: 'hero',
+        rightActor: 'alchemist',
+        moodZh: '仰望云端',
+        text: '云桥密钥已激活！{heroName}，港口飞空艇与世界传送石已锁定【☁️ 天界浮空城】的坐标——最终决战就在云端之上！',
+      },
+    ],
+  },
+
+  ch10_skycity_prelude: {
+    id: 'ch10_skycity_prelude',
+    chapter: 9,
+    actCode: 'ACT X',
+    titleZh: '第十章 · 云端圣殿',
+    subtitleZh: '天界浮空城 · 堕翼裁决者现身',
+    backdrop: 'skycity',
+    summaryZh: '登上云海之上的黄金大理石浮空城，六翼堕天使塞拉菲姆现身宣判人间试炼的最终真相！',
+    reward: { gold: 880, chaosCore: 4, runeStone: 4 },
+    lines: [
+      {
+        speaker: 'narrator',
+        side: 'center',
+        text: '万丈云海翻涌，金纹大理石云桥悬于天穹。圣洁的天使浮雕列队两侧，远处浮空岛瀑布如银河倾泻——然而空气中却弥漫着令人窒息的紫金神威。',
+      },
+      {
+        speaker: 'blacksmith',
+        side: 'right',
+        leftActor: 'hero',
+        rightActor: 'blacksmith',
+        moodZh: '震撼',
+        text: '老天爷……传说中诸神居所「天界浮空城」竟然真的存在！可你看前面那个六翼身影——他的光环已经碎裂，下翼沾满了深渊紫血！',
+      },
+      {
+        speaker: 'boss_seraphim',
+        side: 'right',
+        leftActor: 'hero',
+        rightActor: 'boss_seraphim',
+        moodZh: '冷傲俯视',
+        text: '凡尘的{classTitle}，你能踏碎暗月、虚空与霜月站到云桥之上，确实超出了天界的演算。所谓的灾厄，不过是筛选「新神容器」的熔炉！',
+      },
+      {
+        speaker: 'hero',
+        side: 'left',
+        leftActor: 'hero',
+        rightActor: 'boss_seraphim',
+        moodZh: '剑指苍穹',
+        text: '拿整座安息镇的性命当筛选熔炉？！塞拉菲姆，今天我就用凡人的{weaponName}，把你这六只伪神的羽翼全部斩落！',
+      },
+    ],
+  },
+
+  ch10_skycity_clear: {
+    id: 'ch10_skycity_clear',
+    chapter: 9,
+    actCode: 'TRUE END',
+    titleZh: '真结局 · 苍穹裁决者',
+    subtitleZh: '堕翼陨落，凡尘纪元开启',
+    backdrop: 'skycity',
+    summaryZh: '六翼堕天使塞拉菲姆陨落云海，主角加冕终极称号【☁️ 苍穹裁决者】，迎来由全部三大剧情分支共同铸就的真结局！',
+    reward: {
+      gold: 3500,
+      chaosCore: 12,
+      runeStone: 12,
+      apostleMarks: 6,
+      bonusEquipRarity: 'mythic',
+      themeSet: 'skycity',
+      statPoints: 8,
+    },
+    lines: [
+      {
+        speaker: 'boss_seraphim',
+        side: 'right',
+        leftActor: 'hero',
+        rightActor: 'boss_seraphim',
+        moodZh: '释然崩解',
+        text: '……碎裂的光环……竟被凡人之手彻底斩断了……原来不需要神谕，你们自己就足以照亮苍穹……去吧，新的「苍穹裁决者」……',
+      },
+      {
+        speaker: 'narrator',
+        side: 'center',
+        text: '六翼堕天使化作漫天金羽散入云海，困扰安息镇百年的天界枷锁轰然粉碎。阳光穿透云层，将整片大陆照得通透如金。',
+      },
+      {
+        speaker: 'alchemist',
+        side: 'right',
+        leftActor: 'hero',
+        rightActor: 'alchemist',
+        moodZh: '热泪盈眶',
+        text: '{trueEndingLine}',
+      },
+      {
+        speaker: 'blacksmith',
+        side: 'right',
+        leftActor: 'hero',
+        rightActor: 'blacksmith',
+        moodZh: '豪迈大笑',
+        text: '痛快！！收下这件由天界神钢锻造的【天界圣裁·终极神话神装】和【☁️ 苍穹裁决者】称号吧！全大陆都会记住你的名字，{heroName}！',
       },
     ],
   },
@@ -761,6 +986,10 @@ export const STORY_SCENE_ORDER: StorySceneId[] = [
   'ch5_trials_clear',
   'ch6_raid_prelude',
   'ch6_raid_clear',
+  'ch9_frost_prelude',
+  'ch9_frost_clear',
+  'ch10_skycity_prelude',
+  'ch10_skycity_clear',
 ];
 
 function getActorInfo(actor: StoryActorId, heroClass: HeroClassId, heroName: string): { name: string; title: string; portrait: string | null } {
@@ -784,9 +1013,11 @@ function fillTemplate(
   const lore = CLASS_LORE[heroClass];
   const trusted = choices.moon_trust !== 'question';
   const absolved = choices.crypt_verdict !== 'execute';
+  const frostAwakened = choices.frost_oath !== 'seize';
   const epilogueAlchemistLine = trusted
     ? `我们真的赢了，${heroName || lore.classTitle}！${absolved ? '你在古墓送给瓦尔哈拉团长的星光安魂礼，此刻仿佛化作了整座安息镇的晨风。' : '你带着铁卫团的战勋击穿了使徒，用最耀眼的方式完成了复仇与救赎。'}谢谢你愿意相信我，守护了我们所有人的黎明！`
     : `你兑现了在王座上的诺言，${heroName || lore.classTitle}——不再有任何人需要独自承担牺牲！${absolved ? '瓦尔哈拉与马拉科尔的星光终于得以安息。' : '铁卫团十年的血债终于得以彻底清算。'}从今天起，安息镇永远是你的归处！`;
+  const trueEndingLine = `${frostAwakened ? '弗蕾雅大魔导正用极光修复边境天幕，' : '你体内澎湃的绝对零度神核已震慑整个天穹，'}${trusted ? '安息镇的每一盏灯火都在为你欢呼！' : '所有旧日阴谋已被你亲手粉碎！'}${absolved ? '瓦尔哈拉与马拉科尔的英魂在星空中微笑——' : '铁卫团十年的血誓已响彻苍穹——'}欢迎凯旋，${heroName || lore.classTitle}！`;
 
   return raw
     .replace(/\{heroName\}/g, heroName || lore.classTitle)
@@ -795,7 +1026,8 @@ function fillTemplate(
     .replace(/\{originLine\}/g, lore.originLine)
     .replace(/\{blacksmithLine\}/g, lore.blacksmithLine)
     .replace(/\{awakeningLine\}/g, lore.awakeningLine)
-    .replace(/\{epilogueAlchemistLine\}/g, epilogueAlchemistLine);
+    .replace(/\{epilogueAlchemistLine\}/g, epilogueAlchemistLine)
+    .replace(/\{trueEndingLine\}/g, trueEndingLine);
 }
 
 export function getChapterMeta(chapter: number, heroClass: HeroClassId): StoryChapterMeta {
@@ -911,13 +1143,20 @@ export function grantStorySceneReward(
 
   let equip: EquipItem | null = null;
   if (reward.bonusEquipRarity) {
-    equip = generateDungeonLoot(true, reward.bonusEquipRarity === 'mythic' ? 'inferno' : 'abyss', rng, heroClass, reward.bonusEquipRarity === 'mythic' ? 8 : 3);
+    equip = generateDungeonLoot(
+      true,
+      reward.bonusEquipRarity === 'mythic' ? 'inferno' : 'abyss',
+      rng,
+      heroClass,
+      reward.bonusEquipRarity === 'mythic' ? 8 : 3,
+      reward.themeSet,
+    );
     equip.rarity = reward.bonusEquipRarity;
     if (reward.bonusEquipRarity === 'mythic') {
       equip.name = equip.name.replace(/^[^·]+·/, '神话 ·');
-      equip.enhance = Math.max(equip.enhance, 11);
-      equip.baseAtk = Math.round(equip.baseAtk * 1.25);
-      equip.baseHp = Math.round(equip.baseHp * 1.22);
+      equip.enhance = Math.max(equip.enhance, 12);
+      equip.baseAtk = Math.round(equip.baseAtk * 1.28);
+      equip.baseHp = Math.round(equip.baseHp * 1.24);
     } else if (reward.bonusEquipRarity === 'starlight') {
       equip.name = equip.name.replace(/^[^·]+·/, '星辉 ·');
       equip.enhance = Math.max(equip.enhance, 8);

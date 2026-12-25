@@ -57,6 +57,7 @@
               <button id="btn-bounty" class="mini-btn bounty-mini">悬赏<span id="bounty-mini-dot" class="bounty-dot hidden">0</span></button>
               <button id="btn-town" class="mini-btn hidden">回安息镇</button>
               <button id="btn-settings" class="mini-btn">设置</button>
+              <button id="btn-scheme" class="mini-btn">键位:WASD</button>
               <button id="btn-mute" class="mini-btn">音效:开</button>
               <button id="btn-shake" class="mini-btn">震动:开</button>
               <span id="gamepad-pill" class="mini-btn gamepad-pill hidden">🎮 手柄</span>
@@ -518,8 +519,8 @@
               <div class="settings-row">
                 <span>操作键位方案</span>
                 <select id="set-control-scheme" style="background:#1c1726;color:#f8fafc;border:1px solid #6b5a3e;border-radius:6px;padding:4px 8px;font-size:12px;">
-                  <option value="wasd">WASD / 方向键移动（H/J/K/L/O 技能 · U/左键 平A）</option>
-                  <option value="dnf">经典 DNF（方向键移动 · A/S/D/F/G 技能 · X 平A）</option>
+                  <option value="wasd">街机 WASD（WASD移动 · J平A · K上挑 · U/I/O/L/P技能）</option>
+                  <option value="dnf">经典 DNF（方向键移动 · Z上挑 · X平A · C跳 · A/S/D/F/G技能）</option>
                 </select>
               </div>
               <div class="settings-row">
@@ -535,6 +536,38 @@
                   <button id="btn-import-save" type="button" class="mini-sell-btn">📥 导入存档码</button>
                 </div>
                 <div id="save-code-msg" class="save-code-msg"></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- First-Login Keybind Scheme Onboarding Modal -->
+          <div id="keybind-onboard-backdrop" class="hidden">
+            <div class="keybind-onboard-card">
+              <div class="keybind-onboard-badge">⌨ 首次登录 · 操作习惯选择（后续可随时在右上角一键切换）</div>
+              <h2 class="keybind-onboard-title">选择你最顺手的操作键位</h2>
+              <div class="keybind-choice-grid">
+                <button id="btn-pick-scheme-dnf" type="button" class="keybind-choice-btn">
+                  <div class="kb-choice-head">⚔ 经典 DNF 键位</div>
+                  <div class="kb-choice-sub">老玩家原汁原味 · 右手走位 + 左手全技能</div>
+                  <div class="kb-choice-rows">
+                    <div><strong>移动：</strong>↑ ↓ ← → 方向键</div>
+                    <div><strong>平A / 上挑 / 跳：</strong>X（按住连砍） · Z · C / Space</div>
+                    <div><strong>五大技能：</strong>A / S / D / F / G</div>
+                    <div><strong>闪避 / 药水：</strong>Shift · 1 红 / 2 蓝</div>
+                  </div>
+                  <div class="kb-choice-cta">选择经典 DNF 键位</div>
+                </button>
+                <button id="btn-pick-scheme-wasd" type="button" class="keybind-choice-btn">
+                  <div class="kb-choice-head">🎮 街机 WASD 键位</div>
+                  <div class="kb-choice-sub">动作游戏顺手布局 · 左手走位 + 右手全动作</div>
+                  <div class="kb-choice-rows">
+                    <div><strong>移动：</strong>W A S D</div>
+                    <div><strong>平A / 上挑 / 跳：</strong>J（按住连砍） · K · Space</div>
+                    <div><strong>五大技能：</strong>U / I / O / L / P</div>
+                    <div><strong>闪避 / 药水：</strong>Shift / 右键 · Q 红 / E 蓝</div>
+                  </div>
+                  <div class="kb-choice-cta">选择街机 WASD 键位</div>
+                </button>
               </div>
             </div>
           </div>

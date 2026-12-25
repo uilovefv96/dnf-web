@@ -30,6 +30,7 @@ export interface GameSettings {
   shakeEnabled: boolean;
   lowVfx: boolean;
   controlScheme: ControlScheme;
+  controlSchemeChosen?: boolean;
 }
 
 export function createDefaultSettings(): GameSettings {
@@ -41,6 +42,7 @@ export function createDefaultSettings(): GameSettings {
     shakeEnabled: true,
     lowVfx: false,
     controlScheme: 'wasd',
+    controlSchemeChosen: false,
   };
 }
 
@@ -164,6 +166,7 @@ function parseSettings(raw: unknown): GameSettings {
     shakeEnabled: typeof raw.shakeEnabled === 'boolean' ? raw.shakeEnabled : def.shakeEnabled,
     lowVfx: typeof raw.lowVfx === 'boolean' ? raw.lowVfx : def.lowVfx,
     controlScheme: raw.controlScheme === 'dnf' ? 'dnf' : 'wasd',
+    controlSchemeChosen: typeof raw.controlSchemeChosen === 'boolean' ? raw.controlSchemeChosen : false,
   };
 }
 
@@ -386,13 +389,18 @@ export function validateAndMigrateAccountSave(raw: unknown): {
         activeTitle:
           entry.activeTitle === 'abyss_hunter' ||
           entry.activeTitle === 'tower_conqueror' ||
-          entry.activeTitle === 'apostle_slayer'
+          entry.activeTitle === 'apostle_slayer' ||
+          entry.activeTitle === 'sky_sovereign'
             ? entry.activeTitle
             : 'guardian',
         unlockedTitles: Array.isArray(entry.unlockedTitles)
           ? (entry.unlockedTitles.filter(
               (t): t is TitleId =>
-                t === 'guardian' || t === 'abyss_hunter' || t === 'tower_conqueror' || t === 'apostle_slayer',
+                t === 'guardian' ||
+                t === 'abyss_hunter' ||
+                t === 'tower_conqueror' ||
+                t === 'apostle_slayer' ||
+                t === 'sky_sovereign',
             ))
           : ['guardian'],
         abyssPillarsBroken:

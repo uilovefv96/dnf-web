@@ -43,6 +43,7 @@ export class CharSelectOverlayController {
   private previewImg = document.getElementById('create-preview-sprite') as HTMLImageElement;
   private previewPortrait = document.getElementById('create-preview-portrait') as HTMLImageElement;
   private previewTitle = document.getElementById('create-preview-title')!;
+  public keybindOnboardOpen = false;
   private previewSub = document.getElementById('create-preview-sub')!;
   private previewDesc = document.getElementById('create-preview-desc')!;
   private previewSkills = document.getElementById('create-preview-skills')!;
@@ -109,8 +110,15 @@ export class CharSelectOverlayController {
     bindRange('set-bgm-vol', 'set-bgm-vol-val', 'bgmVolume');
     document.getElementById('set-control-scheme')?.addEventListener('change', (e) => {
       const val = (e.target as HTMLSelectElement).value === 'dnf' ? 'dnf' : 'wasd';
-      this.cb?.onUpdateSettings({ controlScheme: val });
+      this.cb?.onUpdateSettings({ controlScheme: val, controlSchemeChosen: true });
     });
+
+    const pickOnboard = (scheme: 'wasd' | 'dnf') => {
+      this.cb?.onUpdateSettings({ controlScheme: scheme, controlSchemeChosen: true });
+      this.closeKeybindOnboarding();
+    };
+    document.getElementById('btn-pick-scheme-dnf')?.addEventListener('click', () => pickOnboard('dnf'));
+    document.getElementById('btn-pick-scheme-wasd')?.addEventListener('click', () => pickOnboard('wasd'));
 
     document.getElementById('btn-export-save')?.addEventListener('click', () => {
       if (!this.cb) return;
@@ -196,6 +204,16 @@ export class CharSelectOverlayController {
   closeSettings(): void {
     this.settingsOpen = false;
     this.settingsBackdrop.classList.add('hidden');
+  }
+
+  openKeybindOnboarding(): void {
+    this.keybindOnboardOpen = true;
+    document.getElementById('keybind-onboard-backdrop')?.classList.remove('hidden');
+  }
+
+  closeKeybindOnboarding(): void {
+    this.keybindOnboardOpen = false;
+    document.getElementById('keybind-onboard-backdrop')?.classList.add('hidden');
   }
 
   private showHallMode(): void {

@@ -1142,13 +1142,17 @@ export class RpgPanelsController {
       btn.addEventListener('click', () => {
         const id = btn.dataset.goBounty!;
         const dest =
-          id === 'bounty_crypt_boss'
-            ? 'crypt'
-            : id === 'bounty_volcano_boss'
-              ? 'volcano'
-              : id === 'bounty_abyss_slayer'
-                ? 'trials'
-                : 'wilds';
+          id === 'bounty_frost_queen'
+            ? 'frost'
+            : id === 'bounty_sky_seraphim'
+              ? 'skycity'
+              : id === 'bounty_crypt_boss'
+                ? 'crypt'
+                : id === 'bounty_volcano_boss'
+                  ? 'volcano'
+                  : id === 'bounty_abyss_slayer'
+                    ? 'trials'
+                    : 'wilds';
         this.close();
         this.host!.onQuickTravel(dest);
       });

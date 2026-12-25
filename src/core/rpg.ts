@@ -25,7 +25,7 @@ export type MaterialKey = 'sunstone' | 'soulCrystal' | 'chaosCore' | 'runeStone'
 
 export type EnchantId = 'fire' | 'frost' | 'light' | 'shadow' | 'apostle';
 
-export type TitleId = 'guardian' | 'abyss_hunter' | 'tower_conqueror' | 'apostle_slayer';
+export type TitleId = 'guardian' | 'abyss_hunter' | 'tower_conqueror' | 'apostle_slayer' | 'sky_sovereign';
 
 export interface EnchantDef {
   id: EnchantId;
@@ -472,6 +472,16 @@ export const TITLE_META: Record<TitleId, TitleDef> = {
     critPct: 0.1,
     hpBonus: 320,
     unlockHintZh: '讨伐团本领主【使徒·虚空炽天使】解锁',
+  },
+  sky_sovereign: {
+    id: 'sky_sovereign',
+    nameZh: '☁️ 苍穹裁决者',
+    color: '#38bdf8',
+    glowHex: 0x38bdf8,
+    atkPct: 0.18,
+    critPct: 0.12,
+    hpBonus: 480,
+    unlockHintZh: '通关第十章【天界浮空城】击败六翼堕天使解锁',
   },
 };
 
@@ -1379,7 +1389,7 @@ export function computeHeroStats(
   const prestigePower = Math.round(extraAtkPct * 900 + extraCritPct * 600 + extraHp * 0.45);
 
   let auraTier: 0 | 1 | 2 = 0;
-  if (highTierCount >= 4 || totalEnhance >= 36 || activeTitle === 'apostle_slayer') {
+  if (highTierCount >= 4 || totalEnhance >= 36 || activeTitle === 'apostle_slayer' || activeTitle === 'sky_sovereign') {
     auraTier = 2;
   } else if (highTierCount >= 2 || totalEnhance >= 12 || activeTitle !== 'guardian') {
     auraTier = 1;
@@ -1836,6 +1846,7 @@ export function generateDungeonLoot(
   rng: () => number = Math.random,
   heroClass: HeroClassId = 'knight',
   towerFloor = 0,
+  themeSet?: 'frost' | 'skycity',
 ): EquipItem {
   const slots: EquipSlot[] = ['weapon', 'helmet', 'armor', 'gloves', 'boots', 'necklace', 'ring', 'cape'];
   const slot = slots[Math.floor(rng() * slots.length)];
@@ -1857,8 +1868,12 @@ export function generateDungeonLoot(
             ? 'epic'
             : 'rare';
   const prefix =
-    towerFloor > 0
-      ? `无尽${towerFloor}层·`
+    themeSet === 'frost'
+      ? '霜月极光·'
+      : themeSet === 'skycity'
+        ? '天界圣裁·'
+        : towerFloor > 0
+          ? `无尽${towerFloor}层·`
       : heroClass === 'assassin'
         ? difficulty === 'inferno'
           ? isBoss
@@ -1956,7 +1971,12 @@ export function generateDungeonLoot(
     ),
     baseMp: Math.round(((heroClass === 'mage' ? 16 : 10) + Math.floor(rng() * 14)) * statBoost),
     critBonus: (heroClass === 'assassin' ? 7 : heroClass === 'blade' ? 6 : heroClass === 'mage' ? 5 : 4) + Math.floor(rng() * 6),
-    affixText: pool[Math.floor(rng() * pool.length)],
+    affixText:
+      themeSet === 'frost'
+        ? '❄️ 霜月极光套装 · 极寒增伤 +18%，减速目标必暴击'
+        : themeSet === 'skycity'
+          ? '☁️ 天界圣裁套装 · 圣光裁决 +22%，二觉冷却 -15%'
+          : pool[Math.floor(rng() * pool.length)],
   };
 }
 
