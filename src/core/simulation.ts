@@ -1,6 +1,12 @@
 import enemiesJson from '../data/enemies.json' with { type: 'json' };
 import skillsJson from '../data/skills.json' with { type: 'json' };
 import stagesJson from '../data/stages.json' with { type: 'json' };
+import {
+  ARENA_FAIR_HP,
+  ARENA_OPPONENTS,
+  shouldTriggerBlueProtection,
+  type ArenaRankDef,
+} from './arena.ts';
 import type {
   DropState,
   EnemyDef,
@@ -8,6 +14,7 @@ import type {
   EnemyTypeId,
   HazardKind,
   HazardZone,
+  HeroClassId,
   InputSnapshot,
   PlayerState,
   ProjectileState,
@@ -288,6 +295,115 @@ export function enterCustomRoom(
     roomIndex: run.roomIndex,
     roomNameZh: room.nameZh,
     isBossRoom: Boolean(room.isBossRoom),
+  });
+}
+
+/**
+ * Initialize a fair DNF PKC 1v1 Arena match with balanced PvP scaling,
+ * opening high-tier skill cooldowns, and a 5-class AI Hero opponent.
+ */
+export function enterArenaMatch(
+  run: WorldRunState,
+  opponentClass: HeroClassId,
+  rank: ArenaRankDef,
+): void {
+  const opp = ARENA_OPPONENTS[opponentClass];
+  run.customRoom = {
+    id: `arena_${opponentClass}`,
+    nameZh: `⚔ PKC 决斗场 · ${opp.nameZh}`,
+    theme: 'throne',
+    isBossRoom: true,
+    waves: [],
+  };
+  run.gridManaged = true;
+  run.waveIndex = 0;
+  run.portalOpen = false;
+  run.enemies = [];
+  run.projectiles = [];
+  run.hazards = [];
+  run.safeZones = [];
+  run.drops = [];
+
+  // Fair PvP Scaling (天平拉平)
+  const p = run.player;
+  p.x = 220;
+  p.y = 266;
+  p.z = 0;
+  p.vx = 0;
+  p.vy = 0;
+  p.vz = 0;
+  p.facing = 1;
+  p.state = 'idle';
+  p.activeSkill = null;
+  p.maxHp = ARENA_FAIR_HP;
+  p.hp = ARENA_FAIR_HP;
+  p.maxMp = 300;
+  p.mp = 300;
+  p.atkPower = 1.65;
+  p.cooldowns = {
+    ...emptyCooldowns(),
+    draw_sword: 8,
+    dark_tempest: 15,
+    neo_awakening: 22,
+  };
+
+  // Spawn 5-class AI Hero Mirror Opponent
+  const oppHp = Math.round(ARENA_FAIR_HP * (0.95 + (rank.aiAtkMult - 0.9) * 0.45));
+  run.difficultyAtkMult = rank.aiAtkMult * 0.72;
+  run.enemies.push({
+    uid: run.nextUid++,
+    type: opp.ranged ? 'boss_wraith' : 'boss_malakor',
+    nameZh: `${rank.badge} ${opp.nameZh} [${rank.nameZh}]`,
+    kind: 'boss',
+    x: 780,
+    y: 266,
+    z: 0,
+    vx: 0,
+    vy: 0,
+    vz: 0,
+    facing: -1,
+    state: 'idle',
+    hp: oppHp,
+    maxHp: oppHp,
+    hpBars: 3,
+    armor: opp.heroClass === 'knight' ? 140 : 75,
+    maxArmor: opp.heroClass === 'knight' ? 140 : 75,
+    armorRegenTimer: 0,
+    scale: 1.0,
+    aiTimer: 0.45,
+    attackCooldown: 0.7 / rank.aiSpeedMult,
+    windupTimer: 0,
+    windupDuration: 0.52 / rank.aiSpeedMult,
+    attackPattern: opp.ranged ? 'ranged' : 'melee',
+    hasHitCurrentSwing: false,
+    hurtTimer: 0,
+    flashTimer: 0,
+    slowTimer: 0,
+    juggleHits: 0,
+    downTimer: 0,
+    bleedStacks: 0,
+    bleedTimer: 0,
+    bleedTickAcc: 0,
+    shockStacks: 0,
+    shockTimer: 0,
+    burnStacks: 0,
+    burnTimer: 0,
+    burnTickAcc: 0,
+    groggyTimer: 0,
+    raidSafeZoneTriggers: 0,
+    telegraph: null,
+    superArmor: false,
+    enraged: false,
+    arenaHeroClass: opponentClass,
+    arenaComboDmg: 0,
+    arenaComboResetTimer: 0,
+  });
+
+  run.events.push({
+    type: 'room_enter',
+    roomIndex: run.roomIndex,
+    roomNameZh: `⚔ PKC 决斗场 · ${opp.nameZh}`,
+    isBossRoom: true,
   });
 }
 
@@ -1440,6 +1556,24 @@ function applyHitToEnemy(
         enemy.juggleHits += 1;
         const juggleDecay = Math.max(0.42, 1 - (enemy.juggleHits - 1) * 0.13);
         enemy.vz = Math.max(enemy.vz, 178 * juggleDecay);
+      }
+
+      // DNF PKC Blue Gravity Protection: prevent infinite stunlock in 1v1 Arena!
+      if (enemy.arenaHeroClass) {
+        enemy.arenaComboDmg = (enemy.arenaComboDmg ?? 0) + finalDamage;
+        enemy.arenaComboResetTimer = 1.6;
+        if (shouldTriggerBlueProtection(enemy.arenaComboDmg, enemy.maxHp, enemy.juggleHits)) {
+          enemy.arenaComboDmg = 0;
+          enemy.juggleHits = 0;
+          enemy.hurtTimer = 0;
+          enemy.downTimer = 1.2;
+          enemy.z = 0;
+          enemy.vz = 0;
+          enemy.vx = pushDir * 240;
+          enemy.superArmor = true;
+          enemy.armor = enemy.maxArmor;
+          run.events.push({ type: 'ground_bounce', x: enemy.x, y: enemy.y });
+        }
       }
     }
   }

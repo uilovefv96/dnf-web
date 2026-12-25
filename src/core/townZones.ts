@@ -13,6 +13,7 @@ export type TownActorId =
   | 'codex_wall'
   | 'dojo_mentor'
   | 'portal_training'
+  | 'portal_arena'
   | 'portal_tower'
   | 'harbor_rift'
   | 'harbor_raid'
@@ -304,11 +305,24 @@ export const TOWN_ZONE_ACTORS: TownActorDef[] = [
     sublabel: '泰坦打桩测秒伤 DPS',
     chatter: '测测你这套配装 20 秒能打多少秒伤！',
     bubbleBg: '#172830ee',
-    x: 960,
+    x: 860,
     y: 656,
     dotColor: '#22d3ee',
     ringColor: 0x22d3ee,
     labelOffsetY: -56,
+  },
+  {
+    id: 'portal_arena',
+    zone: 'dojo',
+    label: '⚔ AI 决斗场 · PKC 1v1',
+    sublabel: '公平天平 · 蓝条保护 · 8阶排位冲武神',
+    chatter: '敢不敢来 1v1 决斗场，和 5 职业 AI 拼走位与连招？',
+    bubbleBg: '#3b111cee',
+    x: 1170,
+    y: 696,
+    dotColor: '#f43f5e',
+    ringColor: 0xf43f5e,
+    labelOffsetY: -58,
   },
   {
     id: 'portal_tower',
@@ -317,7 +331,7 @@ export const TOWN_ZONE_ACTORS: TownActorDef[] = [
     sublabel: '逐层爬塔 · 神话装备爆率UP',
     chatter: '每爬一层强敌翻倍，但神话光柱唾手可得！',
     bubbleBg: '#2b153aee',
-    x: 1380,
+    x: 1460,
     y: 678,
     dotColor: '#a855f7',
     ringColor: 0xa855f7,
