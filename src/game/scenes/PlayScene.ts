@@ -119,6 +119,7 @@ import type {
   WingId,
 } from '../../core/types';
 import { arcadeSound } from '../audio';
+import { adventureHubOverlay, type AdventureTabId } from '../adventureHubOverlay';
 import { charSelectOverlay } from '../charSelectOverlay';
 import { hudOverlay, type MinimapDot } from '../hudOverlay';
 import { roguelikeOverlay } from '../roguelikeOverlay';
@@ -654,6 +655,7 @@ export default class PlayScene extends Phaser.Scene {
       charSelectOverlay.isOpen ||
       charSelectOverlay.settingsOpen ||
       charSelectOverlay.keybindOnboardOpen ||
+      adventureHubOverlay.isOpen ||
       roguelikeOverlay.pickerOpen ||
       clearCardsOverlay.isOpen ||
       storyTheatreOverlay.isOpen ||
@@ -817,6 +819,10 @@ export default class PlayScene extends Phaser.Scene {
       }
 
       if (c === 'Escape') {
+        if (adventureHubOverlay.isOpen) {
+          adventureHubOverlay.close();
+          return;
+        }
         if (rpgPanels.activeModal !== 'none') {
           rpgPanels.close();
           return;
@@ -970,6 +976,12 @@ export default class PlayScene extends Phaser.Scene {
         rpgPanels.close();
         this.openRiftModal();
       },
+      onOpenAdventureHub: () => {
+        if (this.mode !== 'town') return;
+        rpgPanels.close();
+        hudOverlay.closeDialogue();
+        this.openAdventureHub();
+      },
       onOpenChronicle: () => {
         rpgPanels.close();
         storyTheatreOverlay.openChronicle();
@@ -985,6 +997,16 @@ export default class PlayScene extends Phaser.Scene {
         this.travelToTownZone(zone);
       },
       onSelectClass: (cls) => this.setHeroClass(cls),
+    });
+
+    adventureHubOverlay.bind({
+      onSelectDungeon: (kind) => this.openDifficultyModal(kind),
+      onSelectRaid: () => this.openDifficultyModal('raid'),
+      onOpenRaidShop: () => this.openRaidShopModal(),
+      onOpenTower: () => this.openTowerModal(),
+      onOpenRift: () => this.openRiftModal(),
+      onOpenArena: () => this.openArenaModal(),
+      onEnterTraining: () => this.enterDungeon('training', 'normal'),
     });
 
     charSelectOverlay.bind({
@@ -1451,6 +1473,7 @@ export default class PlayScene extends Phaser.Scene {
   public enterTown(healFull: boolean): void {
     hudOverlay.closeDialogue();
     rpgPanels.close();
+    adventureHubOverlay.close();
     roguelikeOverlay.closePicker();
     roguelikeOverlay.renderHudStrip(false, 0, []);
     this.riftRun = null;
@@ -1645,6 +1668,31 @@ export default class PlayScene extends Phaser.Scene {
         { label: '取消', onSelect: () => hudOverlay.closeDialogue() },
       ],
     });
+  }
+
+  public openAdventureHub(initialTab?: AdventureTabId): void {
+    const stats = computeHeroStats(
+      this.inventory,
+      this.weaponPlus,
+      this.alloc,
+      this.heroClass,
+      this.activeTitle,
+      this.getHeroBuildExtras(),
+    );
+    adventureHubOverlay.open(
+      {
+        combatPower: stats.combatPower,
+        gold: this.townGold,
+        apostleMarks: this.inventory.apostleMarks ?? 0,
+        highestTowerFloor: this.highestTowerFloor,
+        highestRiftClear: this.highestRiftClear,
+        pvpRating: this.pvpRating,
+        pvpWins: this.pvpWins,
+        pvpStreak: this.pvpStreak,
+        bestTraining20s: this.saveManager?.account.hallOfFame?.bestTraining20s ?? 0,
+      },
+      initialTab,
+    );
   }
 
   public openArenaModal(): void {
@@ -2207,26 +2255,8 @@ export default class PlayScene extends Phaser.Scene {
     } else if (id === 'teleport') {
       this.syncPlayerStatsToRun(true);
       arcadeSound.playSkill(false);
-      hudOverlay.openDialogue({
-        speaker: '安息镇 · 世界传送石',
-        portraitSrc: CLASS_META[this.heroClass].portraitSrc,
-        text: '湛蓝晶石洒下柔和的星辉，你的生命与魔力已完全恢复！请选择要前往的冒险秘境（全部支持 普通/深渊/炼狱）：',
-        choices: [
-          { label: '❄️ 全新 3×3 秘境 · 霜月冰川（极寒遗迹 · 黄金密宝库/血月深渊）', primary: true, onSelect: () => this.openDifficultyModal('frost') },
-          { label: '☁️ 全新 3×3 秘境 · 天界浮空城（云端圣殿 · 天界炽天使）', primary: true, onSelect: () => this.openDifficultyModal('skycity') },
-          { label: '⚔ AI 决斗场 · PKC 1v1 竞技场（公平天平·8阶排位冲武神！）', primary: true, onSelect: () => this.openArenaModal() },
-          { label: '🎲 异界肉鸽秘境 · 星渊轮回（5张独立主题地图 + 流派祝福！）', primary: true, onSelect: () => this.openRiftModal() },
-          { label: '♛ 使徒团本 · 三阶段虚空攻坚战（破防能量球+安全区·掉使徒印记！）', onSelect: () => this.openDifficultyModal('raid') },
-          { label: `🛒 团本商店（当前持有使徒印记：${this.inventory.apostleMarks ?? 0} · 换自选神话武器！）`, onSelect: () => this.openRaidShopModal() },
-          { label: '❖ 无尽深渊爬塔（5大地图轮换 · 刷终极神话装！）', onSelect: () => this.openTowerModal() },
-          { label: '🎯 修炼场 · 20 秒打桩测秒伤（免费试放二觉 + 实时 DPS）', onSelect: () => this.enterDungeon('training', 'normal') },
-          { label: '晨风原野（3×3 格子 · 野外清剿）', onSelect: () => this.openDifficultyModal('wilds') },
-          { label: '紫藤古墓（3×3 格子 · 亡灵圣骑）', onSelect: () => this.openDifficultyModal('crypt') },
-          { label: '炽焰矿坑（3×3 格子 · 熔岩巨像）', onSelect: () => this.openDifficultyModal('volcano') },
-          { label: '暗月试炼殿（3×3 格子 · 暗月领主）', onSelect: () => this.openDifficultyModal('trials') },
-          { label: '留在安息镇', onSelect: () => hudOverlay.closeDialogue() },
-        ],
-      });
+      hudOverlay.showBanner('✦ 星辉传送石已为你恢复满状态！请选择要前往的玩法分类');
+      this.openAdventureHub();
     } else if (id === 'portal_wilds') {
       this.openDifficultyModal('wilds');
     } else if (id === 'portal_trials') {
