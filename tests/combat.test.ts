@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  getChapterMeta,
+  grantStorySceneReward,
+  resolveStoryScene,
+  STORY_CHAPTERS,
+  STORY_SCENE_ORDER,
+} from '../src/core/storyEngine.ts';
+import {
   collectClearCardRewards,
   createClearCardSession,
   pickClearCard,
@@ -1116,4 +1123,45 @@ test('All 4 themed 3x3 DNF Grid Dungeons and 4-pick-1 Golden Clear Card Flip wor
   assert.equal(inv.backpack.length, beforeBag + collected.equipsAdded.length);
   const secondCollect = collectClearCardRewards(session, inv);
   assert.equal(secondCollect.totalGold, 0, 'Duplicate collect must be a no-op');
+});
+
+test('8-Chapter Epic Story Engine resolves class-specific lore, branching epilogue, and idempotent chapter rewards', () => {
+  assert.equal(STORY_CHAPTERS.length, 8);
+  assert.equal(STORY_SCENE_ORDER.length, 11);
+
+  // Class-specific weapon & lore interpolation (Gunner vs Mage)
+  const gunnerCh1 = getChapterMeta(1, 'gunner');
+  assert.ok(gunnerCh1.objective.includes('银翼双左轮'), 'Gunner Act I objective must mention revolvers, not sword');
+  const mageCh1 = getChapterMeta(1, 'mage');
+  assert.ok(mageCh1.objective.includes('星穹法杖'), 'Mage Act I objective must mention staff');
+
+  const gunnerIntro = resolveStoryScene('ch0_intro', 'gunner', '银翼特工', {});
+  assert.ok(gunnerIntro.lines.some((l) => l.text.includes('战术目镜') && l.leftPortrait?.includes('gunner_portrait')));
+
+  // Branching choices tailor Epilogue dialogue cleanly
+  const epTrust = resolveStoryScene('ch6_raid_clear', 'gunner', '银翼特工', {
+    crypt_verdict: 'absolve',
+    moon_trust: 'trust',
+  });
+  const epQuestion = resolveStoryScene('ch6_raid_clear', 'gunner', '银翼特工', {
+    crypt_verdict: 'execute',
+    moon_trust: 'question',
+  });
+  const alchTrust = epTrust.lines.find((l) => l.speakerId === 'alchemist')!.text;
+  const alchQuestion = epQuestion.lines.find((l) => l.speakerId === 'alchemist')!.text;
+  assert.notEqual(alchTrust, alchQuestion, 'Branch choices must visibly alter Epilogue dialogue');
+  assert.ok(alchTrust.includes('星光安魂礼'));
+  assert.ok(alchQuestion.includes('彻底清算'));
+
+  // Idempotent chapter rewards (grants mythic gear + apostle marks once, no duplicate on replay)
+  const seen: string[] = [];
+  const inv = createStarterInventory('gunner');
+  const r1 = grantStorySceneReward('ch6_raid_clear', seen, inv, 'gunner', () => 0.2);
+  assert.equal(r1.granted, true);
+  assert.equal(r1.gold, 2200);
+  assert.equal(r1.apostleMarks, 5);
+  assert.equal(r1.equip?.rarity, 'mythic');
+  assert.equal(r1.equip?.heroClass, 'gunner');
+  const r2 = grantStorySceneReward('ch6_raid_clear', seen, inv, 'gunner', () => 0.2);
+  assert.equal(r2.granted, false, 'Replaying a seen story scene must not grant duplicate rewards');
 });

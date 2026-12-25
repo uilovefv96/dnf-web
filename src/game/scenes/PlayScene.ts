@@ -84,7 +84,14 @@ import {
   createClearCardSession,
   type ClearCardSession,
 } from '../../core/clearCards';
+import {
+  getChapterMeta,
+  grantStorySceneReward,
+  resolveStoryScene,
+  type StorySceneId,
+} from '../../core/storyEngine';
 import { clearCardsOverlay } from '../clearCardsOverlay';
+import { storyTheatreOverlay } from '../storyTheatreOverlay';
 import {
   getTownActorsForZone,
   TOWN_ZONES,
@@ -103,7 +110,6 @@ import type {
   SkillRuneLoadout,
   WingId,
 } from '../../core/types';
-import storyJson from '../../data/story.json';
 import { arcadeSound } from '../audio';
 import { charSelectOverlay } from '../charSelectOverlay';
 import { hudOverlay, type MinimapDot } from '../hudOverlay';
@@ -124,15 +130,6 @@ export const WORLD_H = 1080;
 
 const HERO_TOWN_SCALE = 0.62;
 const HERO_DUNGEON_SCALE = 0.66;
-
-interface ChapterDef {
-  id: number;
-  title: string;
-  objective: string;
-  hint: string;
-}
-
-const CHAPTERS = storyJson.chapters as ChapterDef[];
 
 type TownActor = TownActorDef;
 
@@ -292,6 +289,9 @@ export default class PlayScene extends Phaser.Scene {
   private gridMap: DungeonGridMap | null = null;
   private gridPortalLockSec = 0;
   private pendingVictoryAfterCards: (() => void) | null = null;
+  private storySeen: string[] = [];
+  private storyChoices: Record<string, string> = {};
+  private pendingAfterStory: (() => void) | null = null;
   private townX = 950;
   private townY = 768;
   private townVx = 0;
@@ -431,6 +431,8 @@ export default class PlayScene extends Phaser.Scene {
     this.wildsCleared = false;
     this.bossCleared = false;
     this.chestOpened = false;
+    this.storySeen = [];
+    this.storyChoices = {};
     this.inventory = createStarterInventory();
     this.bounties = createInitialBountyState();
     this.hasSave = false;
@@ -464,6 +466,8 @@ export default class PlayScene extends Phaser.Scene {
       slot.unlockedTitles && slot.unlockedTitles.length > 0 ? [...slot.unlockedTitles] : ['guardian'];
     this.abyssPillarsBroken = slot.abyssPillarsBroken ?? 0;
     this.apostleCleared = Boolean(slot.apostleCleared);
+    this.storySeen = Array.isArray(slot.storySeen) ? [...slot.storySeen] : [];
+    this.storyChoices = slot.storyChoices ? { ...slot.storyChoices } : {};
     // Share the 64-slot account stash across all characters!
     slot.inventory.stash = this.saveManager.account.sharedStash;
     this.inventory = slot.inventory;
@@ -536,6 +540,8 @@ export default class PlayScene extends Phaser.Scene {
         slot.unlockedTitles = [...this.unlockedTitles];
         slot.abyssPillarsBroken = this.abyssPillarsBroken;
         slot.apostleCleared = this.apostleCleared;
+        slot.storySeen = [...this.storySeen];
+        slot.storyChoices = { ...this.storyChoices };
         this.saveManager.account.sharedStash = this.inventory.stash;
         slot.inventory = { ...this.inventory, stash: [] };
         slot.bounties = this.bounties;
@@ -643,6 +649,8 @@ export default class PlayScene extends Phaser.Scene {
       charSelectOverlay.settingsOpen ||
       roguelikeOverlay.pickerOpen ||
       clearCardsOverlay.isOpen ||
+      storyTheatreOverlay.isOpen ||
+      storyTheatreOverlay.chronicleOpen ||
       this.loadingDungeon
     );
   }
@@ -748,6 +756,19 @@ export default class PlayScene extends Phaser.Scene {
         return;
       }
       arcadeSound.unlock();
+
+      if (storyTheatreOverlay.isOpen) {
+        if (c === 'Space' || c === 'Enter') storyTheatreOverlay.advance();
+        else if (c === 'Digit1') storyTheatreOverlay.pickChoiceByIndex(0);
+        else if (c === 'Digit2') storyTheatreOverlay.pickChoiceByIndex(1);
+        else if (c === 'Escape') storyTheatreOverlay.finishScene();
+        return;
+      }
+
+      if (storyTheatreOverlay.chronicleOpen) {
+        if (c === 'Escape') storyTheatreOverlay.closeChronicle();
+        return;
+      }
 
       if (clearCardsOverlay.isOpen) {
         if (c === 'Digit1') clearCardsOverlay.pickByShortcut('free', 0);
@@ -916,6 +937,10 @@ export default class PlayScene extends Phaser.Scene {
         rpgPanels.close();
         this.openRiftModal();
       },
+      onOpenChronicle: () => {
+        rpgPanels.close();
+        storyTheatreOverlay.openChronicle();
+      },
       onResetTrainingDps: () => {
         this.dpsTracker.reset(this.dungeonKind === 'training');
         arcadeSound.playPickup(false);
@@ -955,7 +980,7 @@ export default class PlayScene extends Phaser.Scene {
         hudOverlay.showBanner(`✦ 角色【${res.character.name}】创建成功！踏入安息镇开启冒险！`);
         this.time.delayedCall(340, () => {
           if (this.mode === 'town' && this.chapter === 0 && !this.isModalBlocking()) {
-            this.openAlchemistDialogue();
+            this.playStoryScene('ch0_intro');
           }
         });
       },
@@ -986,6 +1011,83 @@ export default class PlayScene extends Phaser.Scene {
     });
 
     this.applyGameSettings(this.saveManager.account.settings);
+
+    storyTheatreOverlay.bind({
+      getStoryState: () => ({
+        chapter: this.chapter,
+        seen: this.storySeen,
+        choices: this.storyChoices,
+      }),
+      onReplayScene: (sceneId) => {
+        this.playStoryScene(sceneId, { replay: true });
+      },
+      onChoiceSelected: (_sceneId, choiceKey, opt) => {
+        this.storyChoices[choiceKey] = opt.value;
+        const extras: string[] = [];
+        if (opt.bonusGold) {
+          this.townGold += opt.bonusGold;
+          this.run.player.gold = this.townGold;
+          extras.push(`+${opt.bonusGold} G`);
+        }
+        if (opt.bonusSunstone) {
+          this.inventory.materials.sunstone += opt.bonusSunstone;
+          extras.push(`晨曦石×${opt.bonusSunstone}`);
+        }
+        if (opt.bonusSoulCrystal) {
+          this.inventory.materials.soulCrystal += opt.bonusSoulCrystal;
+          extras.push(`魂晶×${opt.bonusSoulCrystal}`);
+        }
+        if (opt.bonusChaosCore) {
+          this.inventory.materials.chaosCore += opt.bonusChaosCore;
+          extras.push(`混元核×${opt.bonusChaosCore}`);
+        }
+        arcadeSound.playPickup(true);
+        if (extras.length > 0) {
+          hudOverlay.showBanner(`✦ 剧情抉择奖励：${extras.join(' · ')}`);
+        }
+        this.persistProgress();
+        this.pushHud();
+      },
+      onSceneFinished: (sceneId, isReplay) => {
+        if (!isReplay) {
+          const rewardRes = grantStorySceneReward(sceneId, this.storySeen, this.inventory, this.heroClass);
+          if (rewardRes.granted) {
+            if (rewardRes.gold > 0) {
+              this.townGold += rewardRes.gold;
+              this.run.player.gold = this.townGold;
+            }
+            if (rewardRes.statPoints > 0) {
+              this.statPoints += rewardRes.statPoints;
+            }
+            if (rewardRes.equip) {
+              collectCodexFromItems(this.getEpicCodex(), [rewardRes.equip]);
+            }
+            const chapterAdvance: Partial<Record<StorySceneId, number>> = {
+              ch0_intro: 1,
+              ch1_blacksmith: 2,
+              ch2_wilds_clear: 3,
+              ch3_crypt_clear: 4,
+              ch4_volcano_clear: 5,
+              ch5_trials_clear: 6,
+              ch6_raid_clear: 7,
+            };
+            const targetCh = chapterAdvance[sceneId];
+            if (targetCh !== undefined && this.chapter < targetCh) {
+              this.chapter = targetCh;
+            }
+            if (rewardRes.summaryParts.length > 0) {
+              arcadeSound.playEpicShine();
+              hudOverlay.showBanner(`📖 主线章节大礼已发放：${rewardRes.summaryParts.join(' · ')}`);
+            }
+          }
+          this.persistProgress();
+          this.pushHud();
+        }
+        const cbAfter = this.pendingAfterStory;
+        this.pendingAfterStory = null;
+        if (cbAfter) cbAfter();
+      },
+    });
 
     clearCardsOverlay.bind({
       getGold: () => this.townGold,
@@ -1419,6 +1521,13 @@ export default class PlayScene extends Phaser.Scene {
       this.bgImage.setTexture('bg_raid').setDisplaySize(WORLD_W, WORLD_H);
       arcadeSound.setBgmMode('boss');
       hudOverlay.showBanner(`♛ 使徒团本【${dMeta.labelZh}】 · 先击碎深渊恶魔柱，迎战虚空炽天使！`);
+      if (!this.storySeen.includes('ch6_raid_prelude')) {
+        this.time.delayedCall(260, () => {
+          if (this.mode === 'dungeon' && !this.isModalBlocking()) {
+            this.playStoryScene('ch6_raid_prelude');
+          }
+        });
+      }
     }
 
     const px = simXToScreen(this.run.player.x);
@@ -1763,16 +1872,20 @@ export default class PlayScene extends Phaser.Scene {
       hudOverlay.showBanner(`${cell.nameZh} · 击败深渊守卫与恶魔柱，神话装备爆率飙升！`);
     } else if (cell.kind === 'boss') {
       hudOverlay.showBanner(`${cell.nameZh} · 终极领主降临，击败后开启 DNF 通关黄金翻牌！`);
-      if (theme === 'trials' && !this.bossIntroShown) {
-        this.bossIntroShown = true;
-        this.time.delayedCall(220, () => {
-          hudOverlay.openDialogue({
-            speaker: '暗月领主 · 马拉科尔',
-            portraitSrc: CLASS_META[this.heroClass].portraitSrc,
-            text: '「踏入暗月王座的冒险者……拿出你最强的二觉与神装，让我看看安息镇最后的希望！」',
-            choices: [{ label: '全力迎战！（开战）', primary: true, onSelect: () => hudOverlay.closeDialogue() }],
-          });
+      const bossSceneMap: Partial<Record<GridThemeId, StorySceneId>> = {
+        crypt: 'ch3_crypt_boss',
+        volcano: 'ch4_volcano_boss',
+        trials: 'ch5_trials_boss',
+      };
+      const bossScene = bossSceneMap[theme];
+      if (bossScene && !this.storySeen.includes(bossScene)) {
+        this.time.delayedCall(240, () => {
+          if (this.mode === 'dungeon' && !this.isModalBlocking()) {
+            this.playStoryScene(bossScene);
+          }
         });
+      } else if (theme === 'trials' && !this.bossIntroShown) {
+        this.bossIntroShown = true;
       }
     }
 
@@ -1795,11 +1908,17 @@ export default class PlayScene extends Phaser.Scene {
     } else if (id === 'alchemist') {
       this.openAlchemistDialogue();
     } else if (id === 'blacksmith') {
-      if (this.chapter < 2) {
-        this.chapter = 2;
-        this.pushHud();
+      if (!this.storySeen.includes('ch1_blacksmith') && this.chapter <= 1) {
+        this.playStoryScene('ch1_blacksmith', {
+          onAfter: () => rpgPanels.open('blacksmith'),
+        });
+      } else {
+        if (this.chapter < 2) {
+          this.chapter = 2;
+          this.pushHud();
+        }
+        rpgPanels.open('blacksmith');
       }
-      rpgPanels.open('blacksmith');
     } else if (id === 'merchant') {
       this.openMerchantDialogue();
     } else if (id === 'chest') {
@@ -1812,7 +1931,9 @@ export default class PlayScene extends Phaser.Scene {
         this.pushHud();
       }
       rpgPanels.open('stash');
-    } else if (id === 'mirror_style' || id === 'codex_wall' || id === 'dojo_mentor') {
+    } else if (id === 'codex_wall') {
+      storyTheatreOverlay.openChronicle();
+    } else if (id === 'mirror_style' || id === 'dojo_mentor') {
       rpgPanels.open('inventory');
     } else if (id === 'portal_training') {
       this.enterDungeon('training', 'normal');
@@ -1921,7 +2042,22 @@ export default class PlayScene extends Phaser.Scene {
     }
   }
 
+  public playStoryScene(
+    sceneId: StorySceneId,
+    opts?: { replay?: boolean; onAfter?: () => void },
+  ): void {
+    const activeSlot = this.saveManager.getActiveCharacter();
+    const heroName = activeSlot?.name || CLASS_META[this.heroClass].nameZh;
+    const resolved = resolveStoryScene(sceneId, this.heroClass, heroName, this.storyChoices);
+    this.pendingAfterStory = opts?.onAfter ?? null;
+    storyTheatreOverlay.playScene(resolved, Boolean(opts?.replay));
+  }
+
   private openAlchemistDialogue(): void {
+    if (!this.storySeen.includes('ch0_intro') && this.chapter === 0) {
+      this.playStoryScene('ch0_intro');
+      return;
+    }
     if (this.chapter === 0) {
       this.chapter = 1;
       this.pushHud();
@@ -2524,12 +2660,28 @@ export default class PlayScene extends Phaser.Scene {
             volcano: '炽焰矿坑',
             trials: '暗月试炼殿',
           };
+          const clearSceneByTheme: Record<GridThemeId, StorySceneId> = {
+            wilds: 'ch2_wilds_clear',
+            crypt: 'ch3_crypt_clear',
+            volcano: 'ch4_volcano_clear',
+            trials: 'ch5_trials_clear',
+          };
+          const storyToPlay = clearSceneByTheme[theme];
           this.gridMap = null;
           this.persistProgress();
           this.openClearCardsModal(`${themeNames[theme]}【${dMeta.labelZh}】`, {
             onAfter: () => {
-              this.mode = 'victory';
-              this.pushHud();
+              if (!this.storySeen.includes(storyToPlay)) {
+                this.playStoryScene(storyToPlay, {
+                  onAfter: () => {
+                    this.mode = 'victory';
+                    this.pushHud();
+                  },
+                });
+              } else {
+                this.mode = 'victory';
+                this.pushHud();
+              }
             },
           });
           return;
@@ -2629,7 +2781,22 @@ export default class PlayScene extends Phaser.Scene {
       this.persistProgress();
       this.openClearCardsModal(
         this.dungeonKind === 'raid' ? `使徒团本【${dMeta.labelZh}】` : `讨伐副本【${dMeta.labelZh}】`,
-        { isRaid: this.dungeonKind === 'raid' },
+        {
+          isRaid: this.dungeonKind === 'raid',
+          onAfter: () => {
+            if (this.dungeonKind === 'raid' && !this.storySeen.includes('ch6_raid_clear')) {
+              this.playStoryScene('ch6_raid_clear', {
+                onAfter: () => {
+                  this.mode = 'victory';
+                  this.pushHud();
+                },
+              });
+            } else {
+              this.mode = 'victory';
+              this.pushHud();
+            }
+          },
+        },
       );
       return;
     }
@@ -5270,7 +5437,7 @@ export default class PlayScene extends Phaser.Scene {
   }
 
   private pushHud(): void {
-    const ch = CHAPTERS[Math.min(this.chapter, CHAPTERS.length - 1)];
+    const ch = getChapterMeta(this.chapter, this.heroClass);
     const p = this.run.player;
     const stats = computeHeroStats(
       this.inventory,
