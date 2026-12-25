@@ -173,6 +173,7 @@
   position: absolute;
   inset: 0;
   z-index: 68;
+  pointer-events: auto;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -430,6 +431,7 @@
   position: absolute;
   inset: 0;
   z-index: 76;
+  pointer-events: auto;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
@@ -688,6 +690,7 @@
   position: absolute;
   inset: 0;
   z-index: 72;
+  pointer-events: auto;
   display: flex;
   align-items: center;
   justify-content: center;

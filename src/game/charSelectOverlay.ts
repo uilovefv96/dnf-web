@@ -106,6 +106,7 @@ export class CharSelectOverlayController {
     bindCheck('set-bgm-on', 'bgmEnabled');
     bindCheck('set-shake-on', 'shakeEnabled');
     bindCheck('set-low-vfx', 'lowVfx');
+    bindCheck('set-unlock-all', 'unlockAllDungeons');
     bindRange('set-sfx-vol', 'set-sfx-vol-val', 'sfxVolume');
     bindRange('set-bgm-vol', 'set-bgm-vol-val', 'bgmVolume');
     document.getElementById('set-control-scheme')?.addEventListener('change', (e) => {
@@ -189,6 +190,8 @@ export class CharSelectOverlayController {
     (document.getElementById('set-bgm-on') as HTMLInputElement).checked = s.bgmEnabled;
     (document.getElementById('set-shake-on') as HTMLInputElement).checked = s.shakeEnabled;
     (document.getElementById('set-low-vfx') as HTMLInputElement).checked = s.lowVfx;
+    const unlockEl = document.getElementById('set-unlock-all') as HTMLInputElement | null;
+    if (unlockEl) unlockEl.checked = Boolean(s.unlockAllDungeons);
     const schemeSel = document.getElementById('set-control-scheme') as HTMLSelectElement | null;
     if (schemeSel) schemeSel.value = s.controlScheme ?? 'wasd';
     const touchSel = document.getElementById('set-touch-mode') as HTMLSelectElement | null;

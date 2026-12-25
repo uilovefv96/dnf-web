@@ -74,13 +74,11 @@ import {
   getCurrentGridCell,
   getGridMinimapSnapshot,
   getGridThemeBgKey,
-  getNeighborCell,
   getSpawnForEntryDirection,
   markCurrentGridCellCleared,
   moveGridCell,
   type DungeonGridMap,
   type GridCell,
-  type GridDir,
   type GridThemeId,
 } from '../../core/dungeonMap';
 import {
@@ -90,8 +88,10 @@ import {
 } from '../../core/clearCards';
 import {
   getChapterMeta,
+  getDungeonUnlocks,
   grantStorySceneReward,
   resolveStoryScene,
+  type DungeonUnlockState,
   type StorySceneId,
 } from '../../core/storyEngine';
 import { clearCardsOverlay } from '../clearCardsOverlay';
@@ -122,6 +122,7 @@ import { roguelikeOverlay } from '../roguelikeOverlay';
 import { rpgPanels } from '../rpgPanels';
 import { DnfVfxEngine } from '../vfxEngine';
 import { ensureDungeonAssetsLoaded, ensureTownZoneLoaded } from '../systems/AssetLoader';
+import { GridPortalRenderer } from '../systems/GridPortalRenderer';
 import { DpsTracker } from '../systems/DpsTracker';
 import { processDungeonEvents } from '../systems/DungeonEventHandler';
 import { renderDungeonVfxFrame } from '../systems/DungeonVfxRenderer';
@@ -256,7 +257,9 @@ export default class PlayScene extends Phaser.Scene {
   private vfxPools!: CombatVfxPools;
   private activeCharacterId: string | null = null;
   private lowVfx = false;
+  private unlockAllDungeons = false;
   private loadingDungeon = false;
+  private gridPortalRenderer!: GridPortalRenderer;
 
   public inventory!: RpgInventoryState;
   public bounties!: BountyProgressState;
@@ -664,13 +667,42 @@ export default class PlayScene extends Phaser.Scene {
 
   private applyGameSettings(s: GameSettings): void {
     this.lowVfx = s.lowVfx;
+    this.unlockAllDungeons = Boolean(s.unlockAllDungeons);
     this.controlScheme = s.controlScheme ?? 'wasd';
     touchControls.setMode(s.touchControlsMode ?? 'auto');
     this.feel.options.shakeStrength = s.shakeEnabled ? 0.85 : 0;
     this.feel.options.muted = !s.sfxEnabled;
     arcadeSound.applySettings(s);
     hudOverlay.applyControlScheme(this.controlScheme);
+    if (this.mode === 'town' && this.bgImage) {
+      this.buildTownProps();
+    }
     this.pushHud();
+  }
+
+  public getDungeonUnlocks(): DungeonUnlockState {
+    return getDungeonUnlocks({
+      chapter: this.chapter,
+      wildsCleared: this.wildsCleared,
+      bossCleared: this.bossCleared,
+      apostleCleared: this.apostleCleared,
+      storySeen: this.storySeen,
+      unlockAll: this.unlockAllDungeons,
+    });
+  }
+
+  private getVisibleTownActorsForZone(zone: TownZoneId): TownActorDef[] {
+    const u = this.getDungeonUnlocks();
+    return getTownActorsForZone(zone).filter((a) => {
+      if (a.id === 'portal_wilds') return u.wilds;
+      if (a.id === 'portal_arena') return u.arena;
+      if (a.id === 'portal_tower') return u.tower;
+      if (a.id === 'harbor_rift') return u.rift;
+      if (a.id === 'harbor_crypt') return u.crypt || u.volcano || u.frost;
+      if (a.id === 'harbor_raid') return u.trials || u.raid || u.skycity;
+      if (a.id === 'portal_trials') return u.trials;
+      return true;
+    });
   }
 
   public openCharacterHall(): void {
@@ -686,6 +718,7 @@ export default class PlayScene extends Phaser.Scene {
     this.vfxPools = new CombatVfxPools(this);
     touchControls.bind();
     touchControls.setMode(this.saveManager.account.settings.touchControlsMode ?? 'auto');
+    this.gridPortalRenderer = new GridPortalRenderer(this);
     this.floorLootSystem = new FloorLootSystem(this, {
       getInventory: () => this.inventory,
       spawnFloatText: (x, y, text, color, large) => this.spawnFloatText(x, y, text, color, large),
@@ -1132,11 +1165,16 @@ export default class PlayScene extends Phaser.Scene {
               ch3_crypt_clear: 4,
               ch4_volcano_clear: 5,
               ch5_trials_clear: 6,
-              ch6_raid_clear: 7,
+              ch6_raid_clear: 8,
+              ch9_frost_clear: 9,
+              ch10_skycity_clear: 10,
             };
             const targetCh = chapterAdvance[sceneId];
             if (targetCh !== undefined && this.chapter < targetCh) {
               this.chapter = targetCh;
+              if (this.mode === 'town' && this.bgImage) {
+                this.buildTownProps();
+              }
             }
             if (rewardRes.summaryParts.length > 0) {
               arcadeSound.playEpicShine();
@@ -1313,6 +1351,7 @@ export default class PlayScene extends Phaser.Scene {
         );
       },
       onQuickTravel: (dest) => this.openDifficultyModal(dest),
+      getDungeonUnlocks: () => this.getDungeonUnlocks(),
       onStatsChanged: (msg) => {
         this.syncPlayerStatsToRun(false);
         this.persistProgress();
@@ -1332,7 +1371,7 @@ export default class PlayScene extends Phaser.Scene {
   private buildTownProps(): void {
     this.clearTownProps();
 
-    for (const actor of getTownActorsForZone(this.townZone)) {
+    for (const actor of this.getVisibleTownActorsForZone(this.townZone)) {
       const bindHover = (obj: Phaser.GameObjects.GameObject) => {
         obj.on('pointerover', () => {
           this.hoveredActorId = actor.id;
@@ -1480,6 +1519,7 @@ export default class PlayScene extends Phaser.Scene {
     this.riftRun = null;
     this.arenaMatch = null;
     this.gridMap = null;
+    this.gridPortalRenderer?.clear();
     this.vacuumFloorLoots();
     this.clearFloorLoots();
     this.mode = 'town';
@@ -1687,6 +1727,8 @@ export default class PlayScene extends Phaser.Scene {
         apostleMarks: this.inventory.apostleMarks ?? 0,
         highestTowerFloor: this.highestTowerFloor,
         highestRiftClear: this.highestRiftClear,
+        unlocks: this.getDungeonUnlocks(),
+        chapterTitle: getChapterMeta(this.chapter, this.heroClass).title,
         pvpRating: this.pvpRating,
         pvpWins: this.pvpWins,
         pvpStreak: this.pvpStreak,
@@ -2183,7 +2225,7 @@ export default class PlayScene extends Phaser.Scene {
 
   private interactWithTownActor(id: TownActorId): void {
     arcadeSound.unlock();
-    const actorDef = getTownActorsForZone(this.townZone).find((a) => a.id === id);
+    const actorDef = this.getVisibleTownActorsForZone(this.townZone).find((a) => a.id === id);
     if (actorDef?.targetZone) {
       this.travelToTownZone(actorDef.targetZone, actorDef.spawnX, actorDef.spawnY);
       return;
@@ -2229,34 +2271,50 @@ export default class PlayScene extends Phaser.Scene {
     } else if (id === 'harbor_rift') {
       this.openRiftModal();
     } else if (id === 'harbor_crypt') {
+      const u = this.getDungeonUnlocks();
+      const choices: { label: string; primary?: boolean; onSelect: () => void }[] = [];
+      if (u.frost) {
+        choices.push({ label: '❄️ 新秘境 · 霜月冰川（冰霜女皇 · 3×3 冰川遗迹）', primary: true, onSelect: () => this.openDifficultyModal('frost') });
+      }
+      if (u.skycity) {
+        choices.push({ label: '☁️ 新秘境 · 天界浮空城（六翼堕天使 · 3×3 云端圣殿）', primary: true, onSelect: () => this.openDifficultyModal('skycity') });
+      }
+      if (u.crypt) {
+        choices.push({ label: '✦ 紫藤古墓（亡灵圣骑 · 瓦尔哈拉）', primary: !u.frost, onSelect: () => this.openDifficultyModal('crypt') });
+      }
+      if (u.volcano) {
+        choices.push({ label: '✦ 炽焰矿坑（熔岩巨像 · 伊格尼斯）', primary: !u.frost, onSelect: () => this.openDifficultyModal('volcano') });
+      }
+      choices.push({ label: '取消', onSelect: () => hudOverlay.closeDialogue() });
       hudOverlay.openDialogue({
         speaker: '远征港口 · 秘境传送门',
         portraitSrc: './assets/portraits/alchemist_portrait.png',
-        text: '请选择要讨伐的 3×3 格子秘境（宝箱房/圣泉房/深渊房全独立场景）：',
-        choices: [
-          { label: '❄️ 新秘境 · 霜月冰川（极寒巨像 · 3×3 冰川遗迹）', primary: true, onSelect: () => this.openDifficultyModal('frost') },
-          { label: '☁️ 新秘境 · 天界浮空城（天界炽天使 · 3×3 云端圣殿）', primary: true, onSelect: () => this.openDifficultyModal('skycity') },
-          { label: '✦ 紫藤古墓（亡灵圣骑 · 瓦尔哈拉）', onSelect: () => this.openDifficultyModal('crypt') },
-          { label: '✦ 炽焰矿坑（熔岩巨像 · 伊格尼斯）', onSelect: () => this.openDifficultyModal('volcano') },
-          { label: '取消', onSelect: () => hudOverlay.closeDialogue() },
-        ],
+        text: '请选择已解锁的 3×3 格子秘境（未到达主线剧情的秘境将在通关前置章节后现身）：',
+        choices,
       });
     } else if (id === 'harbor_raid') {
+      const u = this.getDungeonUnlocks();
+      const choices: { label: string; primary?: boolean; onSelect: () => void }[] = [];
+      if (u.raid) {
+        choices.push({ label: '♛ 使徒团本 · 虚空使徒圣殿（8管血·安全区机制）', primary: true, onSelect: () => this.openDifficultyModal('raid') });
+      }
+      if (u.skycity) {
+        choices.push({ label: '☁️ 天界浮空城（3×3 云端圣殿 · 掉使徒印记！）', primary: true, onSelect: () => this.openDifficultyModal('skycity') });
+      }
+      if (u.trials) {
+        choices.push({ label: '暗月试炼殿（暗月领主 · 马拉科尔）', primary: !u.raid, onSelect: () => this.openDifficultyModal('trials') });
+      }
+      choices.push({ label: '取消', onSelect: () => hudOverlay.closeDialogue() });
       hudOverlay.openDialogue({
         speaker: '远征港口 · 使徒飞空艇',
         portraitSrc: CLASS_META[this.heroClass].portraitSrc,
-        text: '飞空艇已就绪！直飞虚空使徒圣殿、天界浮空城或暗月试炼殿：',
-        choices: [
-          { label: '♛ 使徒团本 · 虚空使徒圣殿（8管血·安全区机制）', primary: true, onSelect: () => this.openDifficultyModal('raid') },
-          { label: '☁️ 天界浮空城（3×3 云端圣殿 · 掉使徒印记！）', primary: true, onSelect: () => this.openDifficultyModal('skycity') },
-          { label: '暗月试炼殿（暗月领主 · 马拉科尔）', onSelect: () => this.openDifficultyModal('trials') },
-          { label: '取消', onSelect: () => hudOverlay.closeDialogue() },
-        ],
+        text: '飞空艇已就绪！请选择已解锁的高阶讨伐航线：',
+        choices,
       });
     } else if (id === 'teleport') {
       this.syncPlayerStatsToRun(true);
       arcadeSound.playSkill(false);
-      hudOverlay.showBanner('✦ 星辉传送石已为你恢复满状态！请选择要前往的玩法分类');
+      hudOverlay.showBanner('✦ 星辉传送石已为你恢复满状态！请选择已解锁的冒险秘境');
       this.openAdventureHub();
     } else if (id === 'portal_wilds') {
       this.openDifficultyModal('wilds');
@@ -2646,7 +2704,7 @@ export default class PlayScene extends Phaser.Scene {
       }
     }
 
-    const activeActors = getTownActorsForZone(this.townZone);
+    const activeActors = this.getVisibleTownActorsForZone(this.townZone);
 
     if (this.pending.interact) {
       this.pending.interact = false;
@@ -2949,6 +3007,13 @@ export default class PlayScene extends Phaser.Scene {
           if (theme === 'wilds') {
             this.wildsCleared = true;
             if (this.chapter < 3) this.chapter = 3;
+          } else if (theme === 'crypt') {
+            if (this.chapter < 4) this.chapter = 4;
+          } else if (theme === 'volcano') {
+            if (this.chapter < 5) this.chapter = 5;
+          } else if (theme === 'trials') {
+            this.bossCleared = true;
+            if (this.chapter < 6) this.chapter = 6;
           } else if (theme === 'frost') {
             this.bossCleared = true;
             if (this.chapter < 9) this.chapter = 9;
@@ -2956,9 +3021,6 @@ export default class PlayScene extends Phaser.Scene {
             this.bossCleared = true;
             this.chapter = 9;
             this.unlockTitle('sky_sovereign');
-          } else {
-            this.bossCleared = true;
-            if (this.chapter < 5) this.chapter = 5;
           }
           const baseReward =
             theme === 'skycity'
@@ -3121,6 +3183,7 @@ export default class PlayScene extends Phaser.Scene {
         const marks = this.difficulty === 'inferno' ? 9 : this.difficulty === 'abyss' ? 6 : 4;
         this.inventory.apostleMarks = (this.inventory.apostleMarks ?? 0) + marks;
         this.apostleCleared = true;
+        if (this.chapter < 8) this.chapter = 8;
         this.unlockTitle('apostle_slayer');
         hudOverlay.showBanner(`♛ 使徒团本凯旋！获得【使徒印记 ×${marks}】（可去团本商店保底换神话武器！）`);
       }
@@ -3343,37 +3406,18 @@ export default class PlayScene extends Phaser.Scene {
       g.strokeEllipse(hx, hy, rx * 2 * prog, ry * 2 * prog);
     }
 
-    // DNF 3x3 Grid Dungeon 4-way glowing doorways (open once current cell is cleared!)
-    if (this.gridMap && this.run.portalOpen) {
-      const curCell = getCurrentGridCell(this.gridMap);
-      const pulse = 1 + Math.sin(this.animClock * 7) * 0.1;
-      const doorPos: Record<GridDir, { sx: number; sy: number; rx: number; ry: number }> = {
-        E: { sx: simXToScreen(975), sy: simYToScreen(266), rx: 44, ry: 88 },
-        W: { sx: simXToScreen(45), sy: simYToScreen(266), rx: 44, ry: 88 },
-        N: { sx: simXToScreen(510), sy: simYToScreen(208), rx: 92, ry: 30 },
-        S: { sx: simXToScreen(510), sy: simYToScreen(322), rx: 92, ry: 30 },
-      };
-      for (const dir of ['N', 'S', 'W', 'E'] as GridDir[]) {
-        if (!curCell.exits[dir]) continue;
-        const nb = getNeighborCell(this.gridMap, curCell.col, curCell.row, dir);
-        const col =
-          nb?.kind === 'boss'
-            ? 0xef4444
-            : nb?.kind === 'treasure'
-              ? 0xfacc15
-              : nb?.kind === 'fountain'
-                ? 0x22c55e
-                : nb?.kind === 'abyss'
-                  ? 0xa855f7
-                  : 0x38bdf8;
-        const dp = doorPos[dir];
-        g.fillStyle(col, 0.24);
-        g.fillEllipse(dp.sx, dp.sy, dp.rx * 2 * pulse, dp.ry * 2 * pulse);
-        g.lineStyle(4, col, 0.95);
-        g.strokeEllipse(dp.sx, dp.sy, dp.rx * 2 * pulse, dp.ry * 2 * pulse);
-        g.lineStyle(2, 0xffffff, 0.78);
-        g.strokeEllipse(dp.sx, dp.sy, dp.rx * 1.25 * pulse, dp.ry * 1.25 * pulse);
-      }
+    // DNF 3x3 Grid Dungeon Hand-Painted Runic Stone Archway Portals (sealed chains -> glowing nebula curtain + directional plaque)
+    if (this.gridMap) {
+      this.gridPortalRenderer?.render(
+        this.gridMap,
+        this.run.portalOpen,
+        this.animClock,
+        g,
+        simXToScreen,
+        simYToScreen,
+      );
+    } else {
+      this.gridPortalRenderer?.clear();
     }
 
     // Player shadow & super-armor ring
@@ -3972,7 +4016,7 @@ export default class PlayScene extends Phaser.Scene {
 
     const minimapDots: MinimapDot[] = [];
     if (this.mode === 'town') {
-      for (const a of getTownActorsForZone(this.townZone)) {
+      for (const a of this.getVisibleTownActorsForZone(this.townZone)) {
         minimapDots.push({ nx: a.x / WORLD_W, ny: a.y / WORLD_H, color: a.dotColor, radius: 4 });
       }
       minimapDots.push({ nx: this.townX / WORLD_W, ny: this.townY / WORLD_H, color: '#ffffff', radius: 5 });

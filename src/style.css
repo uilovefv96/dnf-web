@@ -66,7 +66,15 @@ body {
 #hud-minimap-wrap,
 #hud-bottom,
 #dialogue-modal,
-#full-overlay {
+#full-overlay,
+#clear-cards-overlay,
+#story-theatre-overlay,
+#story-chronicle-overlay,
+#rift-boon-overlay,
+#char-select-overlay,
+#settings-modal-backdrop,
+#adventure-hub-backdrop,
+#keymap-modal-backdrop {
   pointer-events: auto;
 }
 

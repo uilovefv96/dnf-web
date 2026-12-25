@@ -1175,3 +1175,66 @@ export function grantStorySceneReward(
     summaryParts: parts,
   };
 }
+
+export interface DungeonUnlockState {
+  wilds: boolean;
+  crypt: boolean;
+  volcano: boolean;
+  trials: boolean;
+  raid: boolean;
+  tower: boolean;
+  rift: boolean;
+  arena: boolean;
+  frost: boolean;
+  skycity: boolean;
+}
+
+/**
+ * Progressive story-gated dungeon visibility.
+ * Dungeons whose main story chapter has not been reached yet remain completely hidden
+ * unless `unlockAll` (the optional Settings test toggle) is enabled.
+ */
+export function getDungeonUnlocks(opts: {
+  chapter: number;
+  wildsCleared: boolean;
+  bossCleared: boolean;
+  apostleCleared: boolean;
+  storySeen?: string[];
+  unlockAll?: boolean;
+}): DungeonUnlockState {
+  if (opts.unlockAll) {
+    return {
+      wilds: true,
+      crypt: true,
+      volcano: true,
+      trials: true,
+      raid: true,
+      tower: true,
+      rift: true,
+      arena: true,
+      frost: true,
+      skycity: true,
+    };
+  }
+  const seen = opts.storySeen ?? [];
+  const ch = opts.chapter;
+  const wilds = ch >= 2 || opts.wildsCleared || seen.includes('ch1_blacksmith');
+  const crypt = ch >= 3 || opts.wildsCleared || seen.includes('ch2_wilds_clear');
+  const volcano = ch >= 4 || seen.includes('ch3_crypt_clear');
+  const trials = ch >= 5 || opts.bossCleared || seen.includes('ch4_volcano_clear');
+  const raid = ch >= 6 || opts.apostleCleared || seen.includes('ch5_trials_clear');
+  const frost = ch >= 8 || opts.apostleCleared || seen.includes('ch6_raid_clear');
+  const skycity = ch >= 9 || seen.includes('ch9_frost_clear');
+  return {
+    wilds,
+    crypt,
+    volcano,
+    trials,
+    raid,
+    tower: raid,
+    rift: raid,
+    arena: wilds,
+    frost,
+    skycity,
+  };
+}
