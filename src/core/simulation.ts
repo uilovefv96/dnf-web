@@ -1809,17 +1809,20 @@ function stepEnemies(run: WorldRunState, dt: number, rng: () => number): void {
       continue;
     }
 
-    // Apostle Raid Boss: Safe-Zone Cataclysm Mechanic at 70% HP & 35% HP!
+    // Apostle Raid / Frost Queen / Fallen Seraphim: Safe-Zone Cataclysm Mechanic!
     if (
-      e.type === 'boss_apostle' &&
+      (e.type === 'boss_apostle' || e.type === 'boss_frost_queen' || e.type === 'boss_seraphim') &&
       e.state !== 'dead' &&
       e.groggyTimer <= 0 &&
       run.safeZones.length === 0
     ) {
       const hpPct = e.hp / Math.max(1, e.maxHp);
       const shouldTrigger =
-        (e.raidSafeZoneTriggers === 0 && hpPct <= 0.72) ||
-        (e.raidSafeZoneTriggers === 1 && hpPct <= 0.36);
+        e.type === 'boss_frost_queen'
+          ? e.raidSafeZoneTriggers === 0 && hpPct <= 0.48
+          : e.type === 'boss_seraphim'
+            ? (e.raidSafeZoneTriggers === 0 && hpPct <= 0.62) || (e.raidSafeZoneTriggers === 1 && hpPct <= 0.3)
+            : (e.raidSafeZoneTriggers === 0 && hpPct <= 0.72) || (e.raidSafeZoneTriggers === 1 && hpPct <= 0.36);
       if (shouldTrigger) {
         e.raidSafeZoneTriggers += 1;
         e.state = 'attack';
@@ -1952,14 +1955,18 @@ function stepEnemies(run: WorldRunState, dt: number, rng: () => number): void {
         if (!e.hasHitCurrentSwing && e.windupTimer >= e.windupDuration) {
           e.hasHitCurrentSwing = true;
           const kind: HazardKind =
-            e.type === 'boss_golem'
-              ? 'magma_eruption'
-              : e.type === 'boss_wraith'
-                ? 'phantom_flame'
-                : 'eclipse_pillar';
-          const count = kind === 'magma_eruption' ? 5 : 4;
-          const baseRadius = kind === 'magma_eruption' ? 68 : kind === 'phantom_flame' ? 64 : 62;
-          const dmgMult = kind === 'magma_eruption' ? 1.6 : 1.48;
+            e.type === 'boss_frost_queen'
+              ? 'frost_pillar'
+              : e.type === 'boss_seraphim'
+                ? 'seraph_spear'
+                : e.type === 'boss_golem'
+                  ? 'magma_eruption'
+                  : e.type === 'boss_wraith'
+                    ? 'phantom_flame'
+                    : 'eclipse_pillar';
+          const count = kind === 'magma_eruption' || kind === 'frost_pillar' || kind === 'seraph_spear' ? 5 : 4;
+          const baseRadius = kind === 'magma_eruption' || kind === 'frost_pillar' ? 68 : 64;
+          const dmgMult = kind === 'seraph_spear' ? 1.62 : kind === 'frost_pillar' ? 1.54 : kind === 'magma_eruption' ? 1.6 : 1.48;
           const hazardDmg = Math.round(def.damage * dmgMult * enrageDmgMult);
 
           for (let i = 0; i < count; i++) {
@@ -2013,6 +2020,54 @@ function stepEnemies(run: WorldRunState, dt: number, rng: () => number): void {
           const dist = Math.hypot(p.x - e.x, (p.y - e.y) * 1.45);
           if (dist <= 112 && p.z < 46) {
             applyHitToPlayer(run, Math.round(def.damage * 1.55 * enrageDmgMult), p.x >= e.x ? 1 : -1);
+          }
+          // Signature Boss Ranged Barrages for Frostmoon Queen & Fallen Seraphim!
+          if (e.type === 'boss_frost_queen') {
+            for (const dy of [-22, 0, 22]) {
+              run.projectiles.push({
+                uid: run.nextUid++,
+                owner: 'enemy',
+                x: e.x + e.facing * 24,
+                y: clamp(e.y + dy, STAGE.corridor.minY, STAGE.corridor.maxY),
+                z: 22,
+                vx: e.facing * 320,
+                damage: Math.round(def.damage * 0.92 * enrageDmgMult),
+                critChance: 0,
+                knockbackX: 90,
+                launchVz: 0,
+                armorBreak: 0,
+                radiusX: 20,
+                radiusY: 16,
+                life: 0,
+                maxLife: 1.75,
+                piercing: true,
+                hitIds: [],
+                style: 'frost_lance',
+              });
+            }
+          } else if (e.type === 'boss_seraphim') {
+            for (const dy of [-34, -17, 0, 17, 34]) {
+              run.projectiles.push({
+                uid: run.nextUid++,
+                owner: 'enemy',
+                x: e.x + e.facing * 26,
+                y: clamp(e.y + dy, STAGE.corridor.minY, STAGE.corridor.maxY),
+                z: 24,
+                vx: e.facing * 355,
+                damage: Math.round(def.damage * 0.88 * enrageDmgMult),
+                critChance: 0,
+                knockbackX: 85,
+                launchVz: 0,
+                armorBreak: 0,
+                radiusX: 18,
+                radiusY: 14,
+                life: 0,
+                maxLife: 1.65,
+                piercing: false,
+                hitIds: [],
+                style: 'seraph_feather',
+              });
+            }
           }
         }
         if (e.windupTimer >= e.windupDuration + 0.3) {

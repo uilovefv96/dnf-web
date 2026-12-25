@@ -88,7 +88,7 @@ const CELL_LABELS_BY_THEME: Record<GridThemeId, Record<GridCellKind, string>> = 
     treasure: '🪙 冰封王室宝库',
     fountain: '💚 极光翡翠圣泉',
     abyss: '🟣 冰渊血月裂柱',
-    boss: '👑 霜月巨像 · 极寒统治者',
+    boss: '👑 冰霜女皇 · 弗蕾雅冰座',
   },
   skycity: {
     start: '浮空入口 · 圣光云桥',
@@ -96,7 +96,7 @@ const CELL_LABELS_BY_THEME: Record<GridThemeId, Record<GridCellKind, string>> = 
     treasure: '🪙 天界黄金密宝殿',
     fountain: '💚 云端圣羽治愈泉',
     abyss: '🟣 坠天使血月大教堂',
-    boss: '👑 天界炽天使 · 圣裁使徒',
+    boss: '👑 六翼堕天使 · 塞拉菲姆神坛',
   },
 };
 
@@ -437,7 +437,7 @@ export function buildGridRoomDef(cell: GridCell, theme: GridThemeId = 'wilds'): 
           nameZh: cell.nameZh,
           theme: roomTheme,
           isBossRoom: true,
-          waves: [[spawn('boss_golem', 755, 266), spawn('skeleton_archer', 610, 232), spawn('elite_knight', 640, 298)]],
+          waves: [[spawn('boss_frost_queen', 755, 266), spawn('skeleton_archer', 610, 232), spawn('elite_knight', 640, 298)]],
         };
       }
       if (theme === 'skycity') {
@@ -446,7 +446,7 @@ export function buildGridRoomDef(cell: GridCell, theme: GridThemeId = 'wilds'): 
           nameZh: cell.nameZh,
           theme: roomTheme,
           isBossRoom: true,
-          waves: [[spawn('boss_apostle', 755, 266), spawn('elite_knight', 600, 234), spawn('elite_knight', 630, 300)]],
+          waves: [[spawn('boss_seraphim', 755, 266), spawn('elite_knight', 600, 234), spawn('elite_knight', 630, 300)]],
         };
       }
       if (theme === 'crypt') {

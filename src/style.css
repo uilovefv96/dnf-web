@@ -2664,6 +2664,14 @@ body {
   background: radial-gradient(circle at 50% 35%, rgba(56, 12, 48, 0.84), rgba(8, 4, 14, 0.96));
 }
 
+#story-theatre-overlay[data-backdrop='frost'] {
+  background: radial-gradient(circle at 50% 35%, rgba(14, 52, 92, 0.84), rgba(6, 12, 26, 0.96));
+}
+
+#story-theatre-overlay[data-backdrop='skycity'] {
+  background: radial-gradient(circle at 50% 35%, rgba(58, 72, 114, 0.82), rgba(14, 16, 32, 0.94));
+}
+
 #story-theatre-overlay.hidden,
 #story-chronicle-overlay.hidden {
   display: none;

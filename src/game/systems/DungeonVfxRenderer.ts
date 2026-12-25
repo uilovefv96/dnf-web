@@ -201,6 +201,34 @@ export function renderDungeonVfxFrame(ctx: DungeonVfxContext, dt: number): void 
         v.strokePath();
         v.fillStyle(0xf0fdf4, 1);
         v.fillCircle(x, y, 6);
+      } else if (pr.style === 'frost_lance') {
+        // Frostmoon Queen Freya: Piercing Sapphire-Cyan Crystalline Ice Lance!
+        v.fillStyle(0x0284c7, 0.34);
+        v.fillEllipse(x - dir * 32, y, 118, 26);
+        v.fillStyle(0x67e8f9, 0.85);
+        v.beginPath();
+        v.moveTo(x + dir * 38, y);
+        v.lineTo(x - dir * 24, y - 11);
+        v.lineTo(x - dir * 56, y);
+        v.lineTo(x - dir * 24, y + 11);
+        v.closePath();
+        v.fillPath();
+        v.fillStyle(0xffffff, 1);
+        v.fillEllipse(x + dir * 6, y, 42, 7);
+      } else if (pr.style === 'seraph_feather') {
+        // Fallen Seraphim: Golden-Violet Radiant Razor Wing Feather!
+        v.fillStyle(0x9333ea, 0.32);
+        v.fillEllipse(x - dir * 28, y, 96, 22);
+        v.fillStyle(0xfde047, 0.92);
+        v.beginPath();
+        v.moveTo(x + dir * 32, y);
+        v.lineTo(x - dir * 14, y - 9);
+        v.lineTo(x - dir * 44, y);
+        v.lineTo(x - dir * 14, y + 9);
+        v.closePath();
+        v.fillPath();
+        v.lineStyle(2, 0xc084fc, 0.95);
+        v.strokeEllipse(x - dir * 6, y, 44, 12);
       } else {
         v.lineStyle(4, 0xd946ef, 0.95);
         v.beginPath();

@@ -389,13 +389,18 @@ export function validateAndMigrateAccountSave(raw: unknown): {
         activeTitle:
           entry.activeTitle === 'abyss_hunter' ||
           entry.activeTitle === 'tower_conqueror' ||
-          entry.activeTitle === 'apostle_slayer'
+          entry.activeTitle === 'apostle_slayer' ||
+          entry.activeTitle === 'sky_sovereign'
             ? entry.activeTitle
             : 'guardian',
         unlockedTitles: Array.isArray(entry.unlockedTitles)
           ? (entry.unlockedTitles.filter(
               (t): t is TitleId =>
-                t === 'guardian' || t === 'abyss_hunter' || t === 'tower_conqueror' || t === 'apostle_slayer',
+                t === 'guardian' ||
+                t === 'abyss_hunter' ||
+                t === 'tower_conqueror' ||
+                t === 'apostle_slayer' ||
+                t === 'sky_sovereign',
             ))
           : ['guardian'],
         abyssPillarsBroken:
