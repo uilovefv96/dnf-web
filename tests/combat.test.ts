@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  collectClearCardRewards,
+  createClearCardSession,
+  pickClearCard,
+} from '../src/core/clearCards.ts';
+import {
   claimBountyReward,
   countClaimableBounties,
   createInitialBountyState,
@@ -1048,4 +1053,67 @@ test('Red Amplification, Raid Shop Mythic Pity Exchange, and Portable Save Expor
   assert.equal(imported.account!.hallOfFame?.bestTowerFloor, 7);
   assert.equal(imported.account!.hallOfFame?.bestTraining20s, 128500);
   assert.equal(importAccountSaveCode('BROKEN_CODE').account, null, 'Invalid save code must be rejected');
+});
+
+test('All 4 themed 3x3 DNF Grid Dungeons and 4-pick-1 Golden Clear Card Flip work end-to-end', () => {
+  // 1. All 4 themed 3x3 grid dungeons generate reachable Boss rooms with unique theme bosses
+  const expectedBoss: Record<'wilds' | 'crypt' | 'volcano' | 'trials', string> = {
+    wilds: 'boss_malakor',
+    crypt: 'boss_wraith',
+    volcano: 'boss_golem',
+    trials: 'boss_malakor',
+  };
+  for (const theme of ['wilds', 'crypt', 'volcano', 'trials'] as const) {
+    const grid = generateDungeonGrid(() => 0.42, theme);
+    assert.equal(grid.theme, theme);
+    assert.equal(isBossReachable(grid), true, `${theme} boss room must be BFS reachable`);
+    const bossCell = grid.cells[grid.bossRow][grid.bossCol]!;
+    const bossRoom = buildGridRoomDef(bossCell, theme);
+    assert.equal(bossRoom.isBossRoom, true);
+    assert.equal(bossRoom.waves[0][0].type, expectedBoss[theme], `${theme} should spawn ${expectedBoss[theme]}`);
+  }
+
+  // 2. Classic DNF 4-pick-1 Free & Golden Bonus Clear Cards
+  const session = createClearCardSession({
+    dungeonLabelZh: '紫藤古墓【炼狱】',
+    difficulty: 'inferno',
+    grade: 'SSS',
+    heroClass: 'gunner',
+    isRaid: true,
+    rng: () => 0.15,
+  });
+  assert.equal(session.freeCards.length, 4);
+  assert.equal(session.bonusCards.length, 4);
+  assert.ok(
+    session.bonusCards.some((c) => c.tier === 'mythic_gold'),
+    'Bonus row must guarantee at least 1 Super-Gold Mythic/Starlight jackpot card',
+  );
+
+  // Free flip costs 0 gold and reveals all 4 top cards
+  const freePick = pickClearCard(session, 'free', 1, 100);
+  assert.equal(freePick.ok, true);
+  assert.equal(freePick.goldSpent, 0);
+  assert.equal(session.freeCards.every((c) => c.revealed), true);
+  assert.equal(pickClearCard(session, 'free', 2, 100).ok, false, 'Cannot pick free row twice');
+
+  // Bonus flip enforces gold cost
+  const failBonus = pickClearCard(session, 'bonus', 0, session.bonusCostGold - 1);
+  assert.equal(failBonus.ok, false, 'Bonus flip must reject insufficient gold');
+
+  const okBonus = pickClearCard(session, 'bonus', 0, session.bonusCostGold + 500);
+  assert.equal(okBonus.ok, true);
+  assert.equal(okBonus.goldSpent, session.bonusCostGold);
+  assert.equal(session.bonusCards.every((c) => c.revealed), true);
+
+  // Collect rewards cleanly into inventory (idempotent on second call)
+  const inv = createStarterInventory('gunner');
+  const beforeBag = inv.backpack.length;
+  const collected = collectClearCardRewards(session, inv);
+  assert.ok(
+    collected.totalGold > 0 || collected.totalMarks > 0 || collected.equipsAdded.length > 0 || collected.materialSummary.length > 0,
+    'Picked clear cards must grant tangible loot',
+  );
+  assert.equal(inv.backpack.length, beforeBag + collected.equipsAdded.length);
+  const secondCollect = collectClearCardRewards(session, inv);
+  assert.equal(secondCollect.totalGold, 0, 'Duplicate collect must be a no-op');
 });

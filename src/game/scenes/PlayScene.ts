@@ -69,6 +69,7 @@ import {
   generateDungeonGrid,
   getCurrentGridCell,
   getGridMinimapSnapshot,
+  getGridThemeBgKey,
   getNeighborCell,
   getSpawnForEntryDirection,
   markCurrentGridCellCleared,
@@ -76,7 +77,14 @@ import {
   type DungeonGridMap,
   type GridCell,
   type GridDir,
+  type GridThemeId,
 } from '../../core/dungeonMap';
+import {
+  collectClearCardRewards,
+  createClearCardSession,
+  type ClearCardSession,
+} from '../../core/clearCards';
+import { clearCardsOverlay } from '../clearCardsOverlay';
 import {
   getTownActorsForZone,
   TOWN_ZONES,
@@ -283,6 +291,7 @@ export default class PlayScene extends Phaser.Scene {
   private loadingTownZone = false;
   private gridMap: DungeonGridMap | null = null;
   private gridPortalLockSec = 0;
+  private pendingVictoryAfterCards: (() => void) | null = null;
   private townX = 950;
   private townY = 768;
   private townVx = 0;
@@ -633,6 +642,7 @@ export default class PlayScene extends Phaser.Scene {
       charSelectOverlay.isOpen ||
       charSelectOverlay.settingsOpen ||
       roguelikeOverlay.pickerOpen ||
+      clearCardsOverlay.isOpen ||
       this.loadingDungeon
     );
   }
@@ -738,6 +748,19 @@ export default class PlayScene extends Phaser.Scene {
         return;
       }
       arcadeSound.unlock();
+
+      if (clearCardsOverlay.isOpen) {
+        if (c === 'Digit1') clearCardsOverlay.pickByShortcut('free', 0);
+        else if (c === 'Digit2') clearCardsOverlay.pickByShortcut('free', 1);
+        else if (c === 'Digit3') clearCardsOverlay.pickByShortcut('free', 2);
+        else if (c === 'Digit4') clearCardsOverlay.pickByShortcut('free', 3);
+        else if (c === 'Digit5') clearCardsOverlay.pickByShortcut('bonus', 0);
+        else if (c === 'Digit6') clearCardsOverlay.pickByShortcut('bonus', 1);
+        else if (c === 'Digit7') clearCardsOverlay.pickByShortcut('bonus', 2);
+        else if (c === 'Digit8') clearCardsOverlay.pickByShortcut('bonus', 3);
+        else if (c === 'Space' || c === 'Enter') clearCardsOverlay.finish();
+        return;
+      }
 
       if (roguelikeOverlay.pickerOpen) {
         if (c === 'Digit1') {
@@ -963,6 +986,55 @@ export default class PlayScene extends Phaser.Scene {
     });
 
     this.applyGameSettings(this.saveManager.account.settings);
+
+    clearCardsOverlay.bind({
+      getGold: () => this.townGold,
+      onCardPicked: (_row, card, goldSpent) => {
+        if (goldSpent > 0) {
+          this.townGold = Math.max(0, this.townGold - goldSpent);
+          this.run.player.gold = this.townGold;
+        }
+        if (card.tier === 'mythic_gold') {
+          arcadeSound.playEpicShine();
+          this.feel.triggerFlash(0.45);
+          this.feel.addTrauma(0.42);
+        } else if (card.tier === 'gold') {
+          arcadeSound.playEpicShine();
+          this.feel.triggerFlash(0.24);
+        } else {
+          arcadeSound.playPickup(true);
+        }
+        this.persistProgress();
+        this.pushHud();
+      },
+      onComplete: (session: ClearCardSession) => {
+        const res = collectClearCardRewards(session, this.inventory);
+        if (res.totalGold > 0) {
+          this.townGold += res.totalGold;
+          this.run.player.gold = this.townGold;
+        }
+        for (const eq of res.equipsAdded) {
+          collectCodexFromItems(this.getEpicCodex(), [eq]);
+        }
+        this.persistProgress();
+        const parts: string[] = [];
+        if (res.totalGold > 0) parts.push(`+${res.totalGold} G`);
+        if (res.totalMarks > 0) parts.push(`使徒印记×${res.totalMarks}`);
+        if (res.materialSummary.length > 0) parts.push(res.materialSummary.join(' · '));
+        if (res.equipsAdded.length > 0) parts.push(res.equipsAdded.map((e) => `【${e.name}】`).join(' '));
+        if (parts.length > 0) {
+          hudOverlay.showBanner(`👑 通关翻牌战利品已入包：${parts.join(' · ')}`);
+        }
+        const nextFn = this.pendingVictoryAfterCards;
+        this.pendingVictoryAfterCards = null;
+        if (nextFn) {
+          nextFn();
+        } else {
+          this.mode = 'victory';
+          this.pushHud();
+        }
+      },
+    });
 
     rpgPanels.bind({
       getInventory: () => this.inventory,
@@ -1324,58 +1396,29 @@ export default class PlayScene extends Phaser.Scene {
     this.run.player.gold = this.townGold;
     this.syncPlayerStatsToRun(true);
 
-    if (kind === 'wilds') {
-      this.gridMap = generateDungeonGrid();
+    if (kind === 'wilds' || kind === 'crypt' || kind === 'volcano' || kind === 'trials') {
+      this.gridMap = generateDungeonGrid(Math.random, kind);
       const startCell = getCurrentGridCell(this.gridMap);
       this.launchGridCell(startCell, { x: 130, y: 266, facing: 1 });
-      hudOverlay.showBanner(`晨风原野【${dMeta.labelZh}】 · 3×3 DNF 格子地下城！清房开启四向传送门`);
-    } else if (kind === 'crypt') {
-      this.gridMap = null;
-      enterRoom(this.run, 3);
-      this.bgImage.setTexture('bg_crypt').setDisplaySize(WORLD_W, WORLD_H);
-      hudOverlay.showBanner(`紫藤古墓【${dMeta.labelZh}】 · 亡灵圣骑·瓦尔哈拉现身！`);
-    } else if (kind === 'volcano') {
-      this.gridMap = null;
-      enterRoom(this.run, 4);
-      this.bgImage.setTexture('bg_volcano').setDisplaySize(WORLD_W, WORLD_H);
-      hudOverlay.showBanner(`炽焰矿坑【${dMeta.labelZh}】 · 熔岩巨像·伊格尼斯苏醒！`);
+      const themeNames: Record<GridThemeId, string> = {
+        wilds: '晨风原野',
+        crypt: '紫藤古墓',
+        volcano: '炽焰矿坑',
+        trials: '暗月试炼殿',
+      };
+      hudOverlay.showBanner(`${themeNames[kind]}【${dMeta.labelZh}】 · 3×3 DNF 格子地下城！清房开启四向传送门`);
     } else if (kind === 'training') {
       this.gridMap = null;
       enterRoom(this.run, 6);
       this.bgImage.setTexture('bg_sanctum').setDisplaySize(WORLD_W, WORLD_H);
       arcadeSound.setBgmMode('dungeon');
       hudOverlay.showBanner('🎯 修炼场已就绪！攻击泰坦打桩沙袋开始 20 秒秒伤（DPS）爆发测试（按 Tab 可放宠物技）');
-    } else if (kind === 'raid') {
+    } else {
       this.gridMap = null;
       enterRoom(this.run, 5);
       this.bgImage.setTexture('bg_raid').setDisplaySize(WORLD_W, WORLD_H);
       arcadeSound.setBgmMode('boss');
       hudOverlay.showBanner(`♛ 使徒团本【${dMeta.labelZh}】 · 先击碎深渊恶魔柱，迎战虚空炽天使！`);
-    } else {
-      this.gridMap = null;
-      enterRoom(this.run, 2);
-      this.bgImage.setTexture('bg_sanctum').setDisplaySize(WORLD_W, WORLD_H);
-      hudOverlay.showBanner(`暗月试炼殿【${dMeta.labelZh}】 · 领主马拉科尔降临！`);
-      if (!this.bossIntroShown) {
-        this.bossIntroShown = true;
-        this.time.delayedCall(220, () => {
-          hudOverlay.openDialogue({
-            speaker: '暗月领主 · 马拉科尔',
-            portraitSrc: CLASS_META[this.heroClass].portraitSrc,
-            text:
-              this.heroClass === 'mage'
-                ? '「踏入试炼回廊的星穹法师……你也想用星光与元素撕裂暗月吗？施展你最强的秘术，让我看看安息镇最后的希望！」'
-                : '「踏入试炼回廊的银发骑士……你也想如当年那些铁卫一般，妄图用凡铁斩断暗月吗？拔出你的剑，让我看看安息镇最后的希望！」',
-            choices: [
-              {
-                label: this.heroClass === 'mage' ? '星法迎战！（开战）' : '拔剑迎战！（开战）',
-                primary: true,
-                onSelect: () => hudOverlay.closeDialogue(),
-              },
-            ],
-          });
-        });
-      }
     }
 
     const px = simXToScreen(this.run.player.x);
@@ -1687,15 +1730,17 @@ export default class PlayScene extends Phaser.Scene {
     this.enemyWasSwinging.clear();
     this.gridPortalLockSec = 0.55;
 
-    const roomDef = buildGridRoomDef(cell);
+    const theme: GridThemeId = this.gridMap?.theme ?? 'wilds';
+    const roomDef = buildGridRoomDef(cell, theme);
     enterCustomRoom(this.run, roomDef, spawn, cell.cleared);
-    if (cell.kind === 'boss') {
-      this.bgImage.setTexture(this.textures.exists('bg_sanctum') ? 'bg_sanctum' : 'bg_wilds').setDisplaySize(WORLD_W, WORLD_H);
-      arcadeSound.setBgmMode('boss');
-    } else {
-      this.bgImage.setTexture('bg_wilds').setDisplaySize(WORLD_W, WORLD_H);
-      arcadeSound.setBgmMode('dungeon');
-    }
+    const desiredBg = getGridThemeBgKey(theme, cell.kind);
+    const finalBg = this.textures.exists(desiredBg)
+      ? desiredBg
+      : this.textures.exists('bg_sanctum')
+        ? 'bg_sanctum'
+        : 'bg_wilds';
+    this.bgImage.setTexture(finalBg).setDisplaySize(WORLD_W, WORLD_H);
+    arcadeSound.setBgmMode(cell.kind === 'boss' ? 'boss' : 'dungeon');
 
     // Peaceful Fountain room automatically heals hero & grants a short ATK buff on first visit!
     if (cell.kind === 'fountain') {
@@ -1706,18 +1751,29 @@ export default class PlayScene extends Phaser.Scene {
         this.run.player.mp = this.run.player.maxMp;
         this.run.player.petBuffTimer = Math.max(this.run.player.petBuffTimer, 10);
         arcadeSound.playPickup(true);
-        hudOverlay.showBanner('💚 翡翠圣泉回廊 · 生命与魔力全满，获得 10 秒 +18% 攻击加持！');
+        hudOverlay.showBanner(`${cell.nameZh} · 生命与魔力全满，获得 10 秒 +18% 攻击加持！`);
       } else {
-        hudOverlay.showBanner('💚 翡翠圣泉回廊（已祈福） · 可沿光门继续探索');
+        hudOverlay.showBanner(`${cell.nameZh}（已祈福） · 可沿光门继续探索`);
       }
     } else if (cell.cleared) {
       hudOverlay.showBanner(`✓ ${cell.nameZh}（已清空） · 可沿四向光门自由前往其他房间`);
     } else if (cell.kind === 'treasure') {
-      hudOverlay.showBanner('🪙 黄金宝箱密室 · 击碎宝箱柱必爆星辉/传说光柱与大量金币！');
+      hudOverlay.showBanner(`${cell.nameZh} · 击碎宝箱柱必爆星辉/传说光柱与大量金币！`);
     } else if (cell.kind === 'abyss') {
-      hudOverlay.showBanner('🟣 隐藏深渊祭坛 · 击败深渊守卫与恶魔柱，神话装备爆率飙升！');
+      hudOverlay.showBanner(`${cell.nameZh} · 击败深渊守卫与恶魔柱，神话装备爆率飙升！`);
     } else if (cell.kind === 'boss') {
-      hudOverlay.showBanner('👑 领主王座 · 暗月领主·马拉科尔降临！');
+      hudOverlay.showBanner(`${cell.nameZh} · 终极领主降临，击败后开启 DNF 通关黄金翻牌！`);
+      if (theme === 'trials' && !this.bossIntroShown) {
+        this.bossIntroShown = true;
+        this.time.delayedCall(220, () => {
+          hudOverlay.openDialogue({
+            speaker: '暗月领主 · 马拉科尔',
+            portraitSrc: CLASS_META[this.heroClass].portraitSrc,
+            text: '「踏入暗月王座的冒险者……拿出你最强的二觉与神装，让我看看安息镇最后的希望！」',
+            choices: [{ label: '全力迎战！（开战）', primary: true, onSelect: () => hudOverlay.closeDialogue() }],
+          });
+        });
+      }
     }
 
     const px = simXToScreen(this.run.player.x);
@@ -2413,8 +2469,7 @@ export default class PlayScene extends Phaser.Scene {
         arcadeSound.playPickup(true);
         this.persistProgress();
         hudOverlay.showBanner(`✦ 星渊轮回 5 关全通！+${rewardGold} G · 爆【${drop1.name}】与【${drop2.name}】！`);
-        this.mode = 'victory';
-        this.pushHud();
+        this.openClearCardsModal('星渊轮回 · 异界肉鸽 5 关全通', { isRift: true });
         return;
       }
     }
@@ -2423,7 +2478,7 @@ export default class PlayScene extends Phaser.Scene {
       this.gridPortalLockSec = Math.max(0, this.gridPortalLockSec - unscaledDt);
     }
 
-    if (this.dungeonKind === 'wilds' && this.gridMap) {
+    if (this.gridMap) {
       const curCell = getCurrentGridCell(this.gridMap);
       if (this.run.portalOpen && !curCell.cleared) {
         markCurrentGridCellCleared(this.gridMap);
@@ -2434,33 +2489,49 @@ export default class PlayScene extends Phaser.Scene {
           const chestDrop = generateDungeonLoot(true, this.difficulty, Math.random, this.heroClass, 1);
           if (this.inventory.backpack.length < 24) this.inventory.backpack.push(chestDrop);
           else if (this.inventory.stash.length < 64) this.inventory.stash.push(chestDrop);
+          collectCodexFromItems(this.getEpicCodex(), [chestDrop]);
           arcadeSound.playPickup(true);
-          hudOverlay.showBanner(`🪙 黄金宝箱开启！+${bonusGold} G · 获得【${chestDrop.name}】！四向光门已开启`);
+          hudOverlay.showBanner(`🪙 ${curCell.nameZh}开启！+${bonusGold} G · 获得【${chestDrop.name}】！四向光门已开启`);
         } else if (curCell.kind === 'abyss' && !curCell.rewardClaimed) {
           curCell.rewardClaimed = true;
           const abyssDrop = generateDungeonLoot(true, 'abyss', Math.random, this.heroClass, 2);
           if (this.inventory.backpack.length < 24) this.inventory.backpack.push(abyssDrop);
           else if (this.inventory.stash.length < 64) this.inventory.stash.push(abyssDrop);
+          collectCodexFromItems(this.getEpicCodex(), [abyssDrop]);
           arcadeSound.playPickup(true);
-          hudOverlay.showBanner(`🟣 隐藏深渊净化！爆出【${abyssDrop.name}】！四向光门已开启`);
+          hudOverlay.showBanner(`🟣 ${curCell.nameZh}净化！爆出【${abyssDrop.name}】！四向光门已开启`);
         } else if (curCell.kind === 'boss') {
           this.vacuumFloorLoots();
-          this.wildsCleared = true;
-          if (this.chapter < 3) this.chapter = 3;
+          const theme = this.gridMap.theme;
           const dMeta = DIFFICULTY_META[this.difficulty];
-          const rewardGold = Math.round(320 * dMeta.rewardMult);
+          if (theme === 'wilds') {
+            this.wildsCleared = true;
+            if (this.chapter < 3) this.chapter = 3;
+          } else {
+            this.bossCleared = true;
+            this.chapter = 5;
+          }
+          const baseReward = theme === 'volcano' ? 760 : theme === 'crypt' ? 620 : theme === 'trials' ? 580 : 380;
+          const rewardGold = Math.round(baseReward * dMeta.rewardMult);
           this.townGold += rewardGold;
           this.inventory.materials.sunstone += Math.round(6 * dMeta.rewardMult);
           this.inventory.materials.soulCrystal += Math.round(4 * dMeta.rewardMult);
-          const drop = generateDungeonLoot(true, this.difficulty, Math.random, this.heroClass, 1);
-          if (this.inventory.backpack.length < 24) this.inventory.backpack.push(drop);
-          else if (this.inventory.stash.length < 64) this.inventory.stash.push(drop);
+          this.inventory.materials.chaosCore += Math.round((theme === 'wilds' ? 2 : 3) * dMeta.rewardMult);
+          this.inventory.materials.runeStone += Math.round((theme === 'wilds' ? 2 : 3) * dMeta.rewardMult);
+          const themeNames: Record<GridThemeId, string> = {
+            wilds: '晨风原野',
+            crypt: '紫藤古墓',
+            volcano: '炽焰矿坑',
+            trials: '暗月试炼殿',
+          };
           this.gridMap = null;
-          arcadeSound.playPickup(true);
           this.persistProgress();
-          this.enterTown(true);
-          hudOverlay.showBanner(`👑 晨风原野格子地下城【${dMeta.labelZh}】通关！+${rewardGold} G 与【${drop.name}】`);
-          this.time.delayedCall(300, () => this.openAlchemistDialogue());
+          this.openClearCardsModal(`${themeNames[theme]}【${dMeta.labelZh}】`, {
+            onAfter: () => {
+              this.mode = 'victory';
+              this.pushHud();
+            },
+          });
           return;
         } else {
           hudOverlay.showBanner(`✓ ${curCell.nameZh}已清空！走入发光传送门前往下一格`);
@@ -2556,12 +2627,37 @@ export default class PlayScene extends Phaser.Scene {
         hudOverlay.showBanner(`♛ 使徒团本凯旋！获得【使徒印记 ×${marks}】（可去团本商店保底换神话武器！）`);
       }
       this.persistProgress();
-      this.mode = 'victory';
-      this.pushHud();
+      this.openClearCardsModal(
+        this.dungeonKind === 'raid' ? `使徒团本【${dMeta.labelZh}】` : `讨伐副本【${dMeta.labelZh}】`,
+        { isRaid: this.dungeonKind === 'raid' },
+      );
       return;
     }
 
     this.renderDungeonWorld(unscaledDt);
+  }
+
+  public openClearCardsModal(dungeonLabelZh: string, opts?: { isRaid?: boolean; isRift?: boolean; onAfter?: () => void }): void {
+    const grade = computeGrade(this.run);
+    const dps = this.dpsTracker.getSummary(this.heroClass);
+    const dpsLine =
+      dps.totalDamage > 0
+        ? `本局总伤 ${dps.totalDamage.toLocaleString()} · 秒伤 ${dps.dps.toLocaleString()}/s · 最高连击 ${this.run.player.maxCombo} HIT`
+        : '';
+    const session = createClearCardSession({
+      dungeonLabelZh,
+      difficulty: this.difficulty,
+      grade,
+      heroClass: this.heroClass,
+      isRaid: opts?.isRaid,
+      isRift: opts?.isRift,
+    });
+    this.pendingVictoryAfterCards = opts?.onAfter ?? (() => {
+      this.mode = 'victory';
+      this.pushHud();
+    });
+    arcadeSound.playEpicShine();
+    clearCardsOverlay.open(session, dpsLine);
   }
 
   private spawnFloorEquipLoot(x: number, y: number, item: EquipItem): void {

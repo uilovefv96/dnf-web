@@ -20,6 +20,7 @@ const DUNGEON_BUNDLES: Record<DungeonAssetKind, Array<[string, string]>> = {
   ],
   crypt: [
     ['bg_crypt', './assets/bg/crypt_bg.webp'],
+    ['abyss_pillar', './assets/sprites/abyss_pillar.png'],
     ['wraith_hover', './assets/sprites/wraith_hover.png'],
     ['wraith_charge', './assets/sprites/wraith_charge.png'],
     ['wraith_cast', './assets/sprites/wraith_cast.png'],
@@ -27,6 +28,7 @@ const DUNGEON_BUNDLES: Record<DungeonAssetKind, Array<[string, string]>> = {
   ],
   volcano: [
     ['bg_volcano', './assets/bg/volcano_bg.webp'],
+    ['abyss_pillar', './assets/sprites/abyss_pillar.png'],
     ['golem_hover', './assets/sprites/golem_hover.png'],
     ['golem_charge', './assets/sprites/golem_charge.png'],
     ['golem_cast', './assets/sprites/golem_cast.png'],
@@ -34,6 +36,7 @@ const DUNGEON_BUNDLES: Record<DungeonAssetKind, Array<[string, string]>> = {
   ],
   trials: [
     ['bg_sanctum', './assets/bg/sanctum_bg.webp'],
+    ['abyss_pillar', './assets/sprites/abyss_pillar.png'],
     ['boss_malakor', './assets/sprites/boss_malakor.png'],
     ['boss_hover', './assets/sprites/boss_hover.png'],
     ['boss_charge', './assets/sprites/boss_charge.png'],

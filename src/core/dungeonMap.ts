@@ -4,6 +4,8 @@ export type GridDir = 'N' | 'S' | 'W' | 'E';
 
 export type GridCellKind = 'start' | 'combat' | 'treasure' | 'fountain' | 'abyss' | 'boss';
 
+export type GridThemeId = 'wilds' | 'crypt' | 'volcano' | 'trials';
+
 export interface GridCell {
   col: number; // 0..2
   row: number; // 0..2
@@ -18,6 +20,7 @@ export interface GridCell {
 }
 
 export interface DungeonGridMap {
+  theme: GridThemeId;
   cols: 3;
   rows: 3;
   cells: Array<Array<GridCell | null>>;
@@ -46,21 +49,54 @@ const DELTA: Record<GridDir, { dc: number; dr: number }> = {
   E: { dc: 1, dr: 0 },
 };
 
-const CELL_LABELS: Record<GridCellKind, string> = {
-  start: '入口 · 晨风林地',
-  combat: '血月巡逻长廊',
-  treasure: '🪙 黄金宝箱密室',
-  fountain: '💚 翡翠圣泉回廊',
-  abyss: '🟣 隐藏深渊祭坛',
-  boss: '👑 暗月领主王座',
+const CELL_LABELS_BY_THEME: Record<GridThemeId, Record<GridCellKind, string>> = {
+  wilds: {
+    start: '入口 · 晨风林地',
+    combat: '血月巡逻长廊',
+    treasure: '🪙 黄金宝箱密室',
+    fountain: '💚 翡翠圣泉回廊',
+    abyss: '🟣 隐藏深渊祭坛',
+    boss: '👑 暗月领主王座',
+  },
+  crypt: {
+    start: '古墓入口 · 紫藤石廊',
+    combat: '亡灵墓室 · 骸骨方阵',
+    treasure: '🪙 陪葬金棺密室',
+    fountain: '💚 圣洁魂泉祭坛',
+    abyss: '🟣 诅咒深渊碑林',
+    boss: '👑 亡灵圣骑 · 瓦尔哈拉殿',
+  },
+  volcano: {
+    start: '炽焰入口 · 熔岩矿道',
+    combat: '黑曜石熔炉长廊',
+    treasure: '🪙 熔金宝库矿室',
+    fountain: '💚 寒冰晶泉洞窟',
+    abyss: '🟣 炽焰深渊裂柱',
+    boss: '👑 熔岩巨像 · 伊格尼斯核心',
+  },
+  trials: {
+    start: '试炼前庭 · 暗月回廊',
+    combat: '暗月守卫圣廊',
+    treasure: '🪙 圣殿秘宝库',
+    fountain: '💚 月华恢复圣泉',
+    abyss: '🟣 暗月深渊神柱',
+    boss: '👑 暗月领主 · 马拉科尔王座',
+  },
 };
 
-function makeCell(col: number, row: number, kind: GridCellKind): GridCell {
+export function getGridThemeBgKey(theme: GridThemeId, cellKind: GridCellKind): string {
+  if (theme === 'crypt') return 'bg_crypt';
+  if (theme === 'volcano') return 'bg_volcano';
+  if (theme === 'trials') return 'bg_sanctum';
+  return cellKind === 'boss' ? 'bg_sanctum' : 'bg_wilds';
+}
+
+function makeCell(col: number, row: number, kind: GridCellKind, theme: GridThemeId = 'wilds'): GridCell {
   return {
     col,
     row,
     kind,
-    nameZh: CELL_LABELS[kind],
+    nameZh: CELL_LABELS_BY_THEME[theme][kind],
     visited: false,
     discovered: false,
     cleared: false,
@@ -85,7 +121,10 @@ function linkCells(map: DungeonGridMap, c1: number, r1: number, dir: GridDir): v
  * Always contains: start (0,1) -> center combat (1,1) -> boss (2,1),
  * plus 3-4 branching rooms guaranteeing 1 treasure, 1 fountain, 1 hidden abyss, and 1 extra combat!
  */
-export function generateDungeonGrid(rng: () => number = Math.random): DungeonGridMap {
+export function generateDungeonGrid(
+  rng: () => number = Math.random,
+  theme: GridThemeId = 'wilds',
+): DungeonGridMap {
   const cells: Array<Array<GridCell | null>> = [
     [null, null, null],
     [null, null, null],
@@ -93,11 +132,11 @@ export function generateDungeonGrid(rng: () => number = Math.random): DungeonGri
   ];
 
   // Spine: (0,1) start -> (1,1) combat -> (2,1) boss
-  cells[1][0] = makeCell(0, 1, 'start');
-  cells[1][1] = makeCell(1, 1, 'combat');
-  cells[1][2] = makeCell(2, 1, 'boss');
+  cells[1][0] = makeCell(0, 1, 'start', theme);
+  cells[1][1] = makeCell(1, 1, 'combat', theme);
+  cells[1][2] = makeCell(2, 1, 'boss', theme);
 
-  // Four side candidates on top & bottom rows: (0,0), (1,0), (0,2), (1,2), plus optional (2,0)/(2,2)
+  // Four side candidates on top & bottom rows: (0,0), (1,0), (0,2), (1,2)
   const branchCoords: Array<[number, number]> = [
     [0, 0],
     [1, 0],
@@ -115,10 +154,11 @@ export function generateDungeonGrid(rng: () => number = Math.random): DungeonGri
   const branchKinds: GridCellKind[] = ['treasure', 'fountain', 'abyss', 'combat'];
   for (let i = 0; i < branchCoords.length; i++) {
     const [bc, br] = branchCoords[i];
-    cells[br][bc] = makeCell(bc, br, branchKinds[i]);
+    cells[br][bc] = makeCell(bc, br, branchKinds[i], theme);
   }
 
   const map: DungeonGridMap = {
+    theme,
     cols: 3,
     rows: 3,
     cells,
@@ -241,23 +281,70 @@ export function getSpawnForEntryDirection(enteredDir: GridDir): { x: number; y: 
 /**
  * Build a RoomDef for the given grid cell kind so simulation.ts can spawn exact waves.
  */
-export function buildGridRoomDef(cell: GridCell): RoomDef {
-  const id = `grid_${cell.col}_${cell.row}_${cell.kind}`;
+export function buildGridRoomDef(cell: GridCell, theme: GridThemeId = 'wilds'): RoomDef {
+  const id = `grid_${theme}_${cell.col}_${cell.row}_${cell.kind}`;
   const spawn = (type: EnemyTypeId, x: number, y: number) => ({ type, x, y });
+  const roomTheme: RoomDef['theme'] =
+    theme === 'crypt'
+      ? 'crypt'
+      : theme === 'volcano'
+        ? 'volcano'
+        : theme === 'trials'
+          ? 'throne'
+          : cell.kind === 'boss'
+            ? 'throne'
+            : cell.kind === 'combat' || cell.kind === 'abyss'
+              ? 'altar'
+              : 'ruins';
 
   switch (cell.kind) {
     case 'start':
+      if (theme === 'crypt') {
+        return {
+          id,
+          nameZh: cell.nameZh,
+          theme: roomTheme,
+          waves: [[spawn('skeleton_archer', 680, 240), spawn('skeleton_archer', 740, 294), spawn('goblin', 560, 268)]],
+        };
+      }
+      if (theme === 'volcano') {
+        return {
+          id,
+          nameZh: cell.nameZh,
+          theme: roomTheme,
+          waves: [[spawn('elite_knight', 640, 266), spawn('goblin', 520, 242), spawn('goblin', 760, 296)]],
+        };
+      }
+      if (theme === 'trials') {
+        return {
+          id,
+          nameZh: cell.nameZh,
+          theme: roomTheme,
+          waves: [[spawn('elite_knight', 620, 250), spawn('skeleton_archer', 780, 286), spawn('goblin', 520, 292)]],
+        };
+      }
       return {
         id,
         nameZh: cell.nameZh,
-        theme: 'ruins',
+        theme: roomTheme,
         waves: [[spawn('goblin', 560, 245), spawn('goblin', 660, 292), spawn('goblin', 740, 256)]],
       };
     case 'combat':
+      if (theme === 'volcano' || theme === 'trials') {
+        return {
+          id,
+          nameZh: cell.nameZh,
+          theme: roomTheme,
+          waves: [
+            [spawn('elite_knight', 580, 244), spawn('skeleton_archer', 790, 236), spawn('skeleton_archer', 810, 298)],
+            [spawn('elite_knight', 620, 246), spawn('elite_knight', 720, 292), spawn('goblin', 520, 268)],
+          ],
+        };
+      }
       return {
         id,
         nameZh: cell.nameZh,
-        theme: 'altar',
+        theme: roomTheme,
         waves: [
           [spawn('goblin', 500, 240), spawn('skeleton_archer', 770, 236), spawn('skeleton_archer', 790, 298)],
           [spawn('elite_knight', 650, 266), spawn('goblin', 540, 296), spawn('goblin', 820, 246)],
@@ -267,21 +354,21 @@ export function buildGridRoomDef(cell: GridCell): RoomDef {
       return {
         id,
         nameZh: cell.nameZh,
-        theme: 'ruins',
-        waves: [[spawn('abyss_pillar', 580, 266), spawn('goblin', 470, 240), spawn('goblin', 690, 294)]],
+        theme: roomTheme,
+        waves: [[spawn('abyss_pillar', 580, 266), spawn('goblin', 470, 240), spawn('skeleton_archer', 740, 294)]],
       };
     case 'fountain':
       return {
         id,
         nameZh: cell.nameZh,
-        theme: 'ruins',
+        theme: roomTheme,
         waves: [], // Peaceful healing spring room!
       };
     case 'abyss':
       return {
         id,
         nameZh: cell.nameZh,
-        theme: 'altar',
+        theme: roomTheme,
         waves: [
           [
             spawn('abyss_pillar', 680, 266),
@@ -292,10 +379,37 @@ export function buildGridRoomDef(cell: GridCell): RoomDef {
         ],
       };
     case 'boss':
+      if (theme === 'crypt') {
+        return {
+          id,
+          nameZh: cell.nameZh,
+          theme: roomTheme,
+          isBossRoom: true,
+          waves: [[spawn('boss_wraith', 760, 265), spawn('skeleton_archer', 630, 230), spawn('skeleton_archer', 650, 304)]],
+        };
+      }
+      if (theme === 'volcano') {
+        return {
+          id,
+          nameZh: cell.nameZh,
+          theme: roomTheme,
+          isBossRoom: true,
+          waves: [[spawn('boss_golem', 755, 266), spawn('elite_knight', 610, 232), spawn('goblin', 630, 300)]],
+        };
+      }
+      if (theme === 'trials') {
+        return {
+          id,
+          nameZh: cell.nameZh,
+          theme: roomTheme,
+          isBossRoom: true,
+          waves: [[spawn('boss_malakor', 750, 266), spawn('elite_knight', 610, 234), spawn('skeleton_archer', 640, 300)]],
+        };
+      }
       return {
         id,
         nameZh: cell.nameZh,
-        theme: 'throne',
+        theme: roomTheme,
         isBossRoom: true,
         waves: [[spawn('boss_malakor', 740, 266), spawn('goblin', 620, 232), spawn('goblin', 640, 300)]],
       };
