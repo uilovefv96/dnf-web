@@ -53,6 +53,7 @@
               <button id="btn-char-hall" class="mini-btn hidden">换角色</button>
               <button id="btn-rift" class="mini-btn rift-mini hidden">🎲 肉鸽</button>
               <button id="btn-tower" class="mini-btn tower-mini hidden">无尽塔</button>
+              <button id="btn-story-chronicle" class="mini-btn" title="查看主线 8 章剧情编年史与回放">📖 剧情</button>
               <button id="btn-bounty" class="mini-btn bounty-mini">悬赏<span id="bounty-mini-dot" class="bounty-dot hidden">0</span></button>
               <button id="btn-town" class="mini-btn hidden">回安息镇</button>
               <button id="btn-settings" class="mini-btn">设置</button>
@@ -413,6 +414,53 @@
                 <button id="btn-rift-reroll" class="ghost-cta">🎲 重随祝福（剩余 1 次）</button>
               </div>
               <div id="rift-boon-cards" class="rift-boon-cards"></div>
+            </div>
+          </div>
+
+          <!-- Vanillaware / DNF Dual-Portrait Story Theatre Overlay -->
+          <div id="story-theatre-overlay" class="hidden" data-backdrop="town">
+            <div class="st-topbar">
+              <div class="st-title-group">
+                <span id="st-act-badge" class="st-act-badge">PROLOGUE</span>
+                <span id="st-scene-title" class="st-scene-title">序章 · 雾夜降临</span>
+              </div>
+              <div class="st-top-actions">
+                <span id="st-progress" class="st-progress">1 / 5</span>
+                <button id="btn-st-skip" type="button" class="ghost-cta st-skip-btn">⏭ 跳过本幕</button>
+              </div>
+            </div>
+
+            <div class="st-stage">
+              <div id="st-left-wrap" class="st-portrait-wrap left">
+                <img id="st-left-img" src="./assets/portraits/hero_portrait.png" alt="" />
+                <div id="st-left-name" class="st-portrait-name">主角</div>
+              </div>
+              <div id="st-right-wrap" class="st-portrait-wrap right">
+                <img id="st-right-img" src="./assets/portraits/alchemist_portrait.png" alt="" />
+                <div id="st-right-name" class="st-portrait-name">炼金师 · 澄月</div>
+              </div>
+            </div>
+
+            <div id="st-dialogue-box" class="st-dialogue-box">
+              <div class="st-speaker-row">
+                <span id="st-speaker-name" class="st-speaker-name">炼金师 · 澄月</span>
+                <span id="st-speaker-mood" class="st-speaker-mood">急切</span>
+              </div>
+              <div id="st-text" class="st-text"></div>
+              <div id="st-choices" class="st-choices hidden"></div>
+              <div id="st-next-hint" class="st-next-hint">点击或按 Space 继续 ▸</div>
+            </div>
+          </div>
+
+          <!-- Story Chronicle Replay Modal -->
+          <div id="story-chronicle-overlay" class="hidden">
+            <div class="chron-modal-box">
+              <div class="rpg-modal-header" style="margin-bottom: 8px">
+                <span class="rpg-modal-title">📖 安息镇冒险编年史 · 主线 8 章剧情回看</span>
+                <button id="btn-close-chronicle" class="rpg-close-btn">✕</button>
+              </div>
+              <div id="chron-meta" class="chron-meta">已解锁剧幕 0 / 11</div>
+              <div id="chron-list" class="chron-list"></div>
             </div>
           </div>
 

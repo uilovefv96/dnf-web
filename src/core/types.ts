@@ -99,7 +99,7 @@ export interface RoomWaveSpawn {
 export interface RoomDef {
   id: string;
   nameZh: string;
-  theme: 'ruins' | 'altar' | 'throne' | 'crypt' | 'volcano' | 'raid' | 'training';
+  theme: 'ruins' | 'altar' | 'throne' | 'crypt' | 'volcano' | 'frost' | 'skycity' | 'raid' | 'training';
   isBossRoom?: boolean;
   waves: RoomWaveSpawn[][];
 }
@@ -223,6 +223,10 @@ export interface EnemyState {
   telegraph: EnemyTelegraph | null;
   superArmor: boolean;
   enraged: boolean;
+  /** Present when this enemy is a PKC 1v1 AI Hero opponent */
+  arenaHeroClass?: HeroClassId;
+  arenaComboDmg?: number;
+  arenaComboResetTimer?: number;
 }
 
 export interface SafeZoneMechanic {

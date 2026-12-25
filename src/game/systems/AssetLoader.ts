@@ -1,9 +1,17 @@
 import Phaser from 'phaser';
 import { TOWN_ZONES, type TownZoneId } from '../../core/townZones';
 
-export type DungeonAssetKind = 'wilds' | 'crypt' | 'volcano' | 'trials' | 'raid' | 'training';
+export type DungeonAssetKind = 'wilds' | 'crypt' | 'volcano' | 'trials' | 'frost' | 'skycity' | 'raid' | 'training' | 'arena';
+
+const GRID_SPECIAL_BGS: Array<[string, string]> = [
+  ['bg_treasury', './assets/bg/treasury_bg.webp'],
+  ['bg_abyss_cathedral', './assets/bg/abyss_cathedral_bg.webp'],
+];
 
 const DUNGEON_BUNDLES: Record<DungeonAssetKind, Array<[string, string]>> = {
+  arena: [
+    ['bg_town_dojo', './assets/bg/town_dojo_bg.webp'],
+  ],
   training: [
     ['bg_sanctum', './assets/bg/sanctum_bg.webp'],
     ['abyss_pillar', './assets/sprites/abyss_pillar.png'],
@@ -11,6 +19,7 @@ const DUNGEON_BUNDLES: Record<DungeonAssetKind, Array<[string, string]>> = {
   wilds: [
     ['bg_wilds', './assets/bg/wilds_bg.webp'],
     ['bg_sanctum', './assets/bg/sanctum_bg.webp'],
+    ...GRID_SPECIAL_BGS,
     ['abyss_pillar', './assets/sprites/abyss_pillar.png'],
     ['boss_malakor', './assets/sprites/boss_malakor.png'],
     ['boss_hover', './assets/sprites/boss_hover.png'],
@@ -20,6 +29,7 @@ const DUNGEON_BUNDLES: Record<DungeonAssetKind, Array<[string, string]>> = {
   ],
   crypt: [
     ['bg_crypt', './assets/bg/crypt_bg.webp'],
+    ...GRID_SPECIAL_BGS,
     ['abyss_pillar', './assets/sprites/abyss_pillar.png'],
     ['wraith_hover', './assets/sprites/wraith_hover.png'],
     ['wraith_charge', './assets/sprites/wraith_charge.png'],
@@ -28,6 +38,7 @@ const DUNGEON_BUNDLES: Record<DungeonAssetKind, Array<[string, string]>> = {
   ],
   volcano: [
     ['bg_volcano', './assets/bg/volcano_bg.webp'],
+    ...GRID_SPECIAL_BGS,
     ['abyss_pillar', './assets/sprites/abyss_pillar.png'],
     ['golem_hover', './assets/sprites/golem_hover.png'],
     ['golem_charge', './assets/sprites/golem_charge.png'],
@@ -36,7 +47,30 @@ const DUNGEON_BUNDLES: Record<DungeonAssetKind, Array<[string, string]>> = {
   ],
   trials: [
     ['bg_sanctum', './assets/bg/sanctum_bg.webp'],
+    ...GRID_SPECIAL_BGS,
     ['abyss_pillar', './assets/sprites/abyss_pillar.png'],
+    ['boss_malakor', './assets/sprites/boss_malakor.png'],
+    ['boss_hover', './assets/sprites/boss_hover.png'],
+    ['boss_charge', './assets/sprites/boss_charge.png'],
+    ['boss_cast', './assets/sprites/boss_cast.png'],
+    ['boss_cleave', './assets/sprites/boss_cleave.png'],
+  ],
+  frost: [
+    ['bg_frost', './assets/bg/frost_bg.webp'],
+    ...GRID_SPECIAL_BGS,
+    ['abyss_pillar', './assets/sprites/abyss_pillar.png'],
+    ['golem_hover', './assets/sprites/golem_hover.png'],
+    ['golem_charge', './assets/sprites/golem_charge.png'],
+    ['golem_cast', './assets/sprites/golem_cast.png'],
+    ['golem_cleave', './assets/sprites/golem_cleave.png'],
+  ],
+  skycity: [
+    ['bg_skycity', './assets/bg/skycity_bg.webp'],
+    ...GRID_SPECIAL_BGS,
+    ['abyss_pillar', './assets/sprites/abyss_pillar.png'],
+    ['void_orb', './assets/sprites/void_orb.png'],
+    ['boss_apostle_hover', './assets/sprites/boss_apostle_hover.png'],
+    ['boss_apostle_cast', './assets/sprites/boss_apostle_cast.png'],
     ['boss_malakor', './assets/sprites/boss_malakor.png'],
     ['boss_hover', './assets/sprites/boss_hover.png'],
     ['boss_charge', './assets/sprites/boss_charge.png'],
@@ -45,6 +79,7 @@ const DUNGEON_BUNDLES: Record<DungeonAssetKind, Array<[string, string]>> = {
   ],
   raid: [
     ['bg_raid', './assets/bg/raid_bg.webp'],
+    ...GRID_SPECIAL_BGS,
     ['abyss_pillar', './assets/sprites/abyss_pillar.png'],
     ['void_orb', './assets/sprites/void_orb.png'],
     ['boss_apostle_hover', './assets/sprites/boss_apostle_hover.png'],

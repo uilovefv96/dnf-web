@@ -88,6 +88,9 @@ export interface CharacterSaveSlot {
   difficulty: DungeonDifficulty;
   highestTowerFloor?: number;
   highestRiftClear?: number;
+  pvpRating?: number;
+  pvpWins?: number;
+  pvpStreak?: number;
   runesByClass?: Record<HeroClassId, SkillRuneLoadout>;
   skillLevels?: SkillLevelLoadout;
   activePet?: PetId;
@@ -96,6 +99,8 @@ export interface CharacterSaveSlot {
   unlockedTitles?: TitleId[];
   abyssPillarsBroken?: number;
   apostleCleared?: boolean;
+  storySeen?: string[];
+  storyChoices?: Record<string, string>;
   inventory: RpgInventoryState;
   bounties: BountyProgressState;
 }
@@ -393,6 +398,17 @@ export function validateAndMigrateAccountSave(raw: unknown): {
         abyssPillarsBroken:
           typeof entry.abyssPillarsBroken === 'number' ? Math.max(0, Math.trunc(entry.abyssPillarsBroken)) : 0,
         apostleCleared: Boolean(entry.apostleCleared),
+        storySeen: Array.isArray(entry.storySeen)
+          ? entry.storySeen.filter((s): s is string => typeof s === 'string')
+          : [],
+        storyChoices:
+          isPlainObject(entry.storyChoices)
+            ? Object.fromEntries(
+                Object.entries(entry.storyChoices).filter(
+                  (kv): kv is [string, string] => typeof kv[0] === 'string' && typeof kv[1] === 'string',
+                ),
+              )
+            : {},
         inventory: fields.inventory,
         bounties: fields.bounties ?? createInitialBountyState(),
       });
@@ -402,7 +418,14 @@ export function validateAndMigrateAccountSave(raw: unknown): {
       ? (raw.sharedStash as EquipItem[]).slice(0, 64)
       : [];
     for (const it of sharedStash) {
-      if (it && it.heroClass !== 'knight' && it.heroClass !== 'mage' && it.heroClass !== 'assassin' && it.heroClass !== 'blade') {
+      if (
+        it &&
+        it.heroClass !== 'knight' &&
+        it.heroClass !== 'mage' &&
+        it.heroClass !== 'assassin' &&
+        it.heroClass !== 'blade' &&
+        it.heroClass !== 'gunner'
+      ) {
         it.heroClass = 'knight';
       }
     }

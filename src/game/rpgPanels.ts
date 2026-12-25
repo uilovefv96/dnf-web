@@ -74,7 +74,7 @@ export interface RpgPanelHost {
   getUnlockedTitles: () => TitleId[];
   onSelectTitle: (title: TitleId) => void;
   onClaimBounty: (bountyId: string) => void;
-  onQuickTravel: (dest: 'wilds' | 'crypt' | 'volcano' | 'trials' | 'raid') => void;
+  onQuickTravel: (dest: 'wilds' | 'crypt' | 'volcano' | 'trials' | 'frost' | 'skycity' | 'raid') => void;
   onStatsChanged: (bannerMsg?: string) => void;
   playClickSound: (epic?: boolean) => void;
 }
