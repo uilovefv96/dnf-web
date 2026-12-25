@@ -687,7 +687,7 @@ export default class PlayScene extends Phaser.Scene {
       bossCleared: this.bossCleared,
       apostleCleared: this.apostleCleared,
       storySeen: this.storySeen,
-      unlockAll: this.unlockAllDungeons,
+      unlockAll: this.unlockAllDungeons || true,
     });
   }
 

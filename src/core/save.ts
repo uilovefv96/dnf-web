@@ -47,7 +47,7 @@ export function createDefaultSettings(): GameSettings {
     controlScheme: 'wasd',
     controlSchemeChosen: false,
     touchControlsMode: 'auto',
-    unlockAllDungeons: false,
+    unlockAllDungeons: true,
   };
 }
 
@@ -174,7 +174,7 @@ function parseSettings(raw: unknown): GameSettings {
     controlSchemeChosen: typeof raw.controlSchemeChosen === 'boolean' ? raw.controlSchemeChosen : false,
     touchControlsMode:
       raw.touchControlsMode === 'on' || raw.touchControlsMode === 'off' ? raw.touchControlsMode : 'auto',
-    unlockAllDungeons: typeof raw.unlockAllDungeons === 'boolean' ? raw.unlockAllDungeons : false,
+    unlockAllDungeons: typeof raw.unlockAllDungeons === 'boolean' ? raw.unlockAllDungeons : true,
   };
 }
 
