@@ -70,7 +70,9 @@ export type EnemyTypeId =
   | 'boss_malakor'
   | 'boss_wraith'
   | 'boss_golem'
-  | 'boss_apostle';
+  | 'boss_apostle'
+  | 'boss_frost_queen'
+  | 'boss_seraphim';
 
 export interface EnemyDef {
   id: EnemyTypeId;
@@ -255,11 +257,21 @@ export interface ProjectileState {
   maxLife: number;
   piercing: boolean;
   hitIds: number[];
-  style: 'dark_wave' | 'shadow_arrow' | 'arcane_bolt' | 'lightning_chain' | 'star_beam' | 'venom_dart' | 'crimson_wave' | 'silver_bullet';
+  style:
+    | 'dark_wave'
+    | 'shadow_arrow'
+    | 'arcane_bolt'
+    | 'lightning_chain'
+    | 'star_beam'
+    | 'venom_dart'
+    | 'crimson_wave'
+    | 'silver_bullet'
+    | 'frost_lance'
+    | 'seraph_feather';
   sourceSkill?: SkillId;
 }
 
-export type HazardKind = 'eclipse_pillar' | 'phantom_flame' | 'magma_eruption';
+export type HazardKind = 'eclipse_pillar' | 'phantom_flame' | 'magma_eruption' | 'frost_pillar' | 'seraph_spear';
 
 export interface HazardZone {
   uid: number;

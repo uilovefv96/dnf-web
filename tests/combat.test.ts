@@ -1128,8 +1128,8 @@ test('All 4 themed 3x3 DNF Grid Dungeons and 4-pick-1 Golden Clear Card Flip wor
 });
 
 test('8-Chapter Epic Story Engine resolves class-specific lore, branching epilogue, and idempotent chapter rewards', () => {
-  assert.equal(STORY_CHAPTERS.length, 8);
-  assert.equal(STORY_SCENE_ORDER.length, 11);
+  assert.equal(STORY_CHAPTERS.length, 10);
+  assert.equal(STORY_SCENE_ORDER.length, 15);
 
   // Class-specific weapon & lore interpolation (Gunner vs Mage)
   const gunnerCh1 = getChapterMeta(1, 'gunner');
@@ -1176,7 +1176,7 @@ test('Map Expansion: Frostmoon Glacier & Celestial Sky City 3x3 grids, per-room 
   const frostBossCell = frostGrid.cells[frostGrid.bossRow][frostGrid.bossCol]!;
   const frostBossRoom = buildGridRoomDef(frostBossCell, 'frost');
   assert.equal(frostBossRoom.theme, 'frost');
-  assert.ok(frostBossRoom.waves[0].some((w) => w.type === 'boss_golem'));
+  assert.ok(frostBossRoom.waves[0].some((w) => w.type === 'boss_frost_queen'));
 
   // Celestial Sky City 3x3 grid
   const skyGrid = generateDungeonGrid(() => 0.65, 'skycity');
@@ -1185,7 +1185,7 @@ test('Map Expansion: Frostmoon Glacier & Celestial Sky City 3x3 grids, per-room 
   const skyBossCell = skyGrid.cells[skyGrid.bossRow][skyGrid.bossCol]!;
   const skyBossRoom = buildGridRoomDef(skyBossCell, 'skycity');
   assert.equal(skyBossRoom.theme, 'skycity');
-  assert.ok(skyBossRoom.waves[0].some((w) => w.type === 'boss_apostle'));
+  assert.ok(skyBossRoom.waves[0].some((w) => w.type === 'boss_seraphim'));
 
   // Per-room special background switching across all 6 grid themes
   assert.equal(getGridThemeBgKey('frost', 'start'), 'bg_frost');
@@ -1203,4 +1203,93 @@ test('Map Expansion: Frostmoon Glacier & Celestial Sky City 3x3 grids, per-room 
   assert.ok(riftBgSet.has('bg_frost'));
   assert.ok(riftBgSet.has('bg_skycity'));
   assert.ok(riftBgSet.has('bg_abyss_cathedral'));
+});
+
+test('Frostmoon Queen & Fallen Seraphim Boss AI, Ch9-10 True Ending, New Bounties, Themed Mythic Sets & Sky Sovereign Title', () => {
+  // 1. Frostmoon Queen AI: boss_nova shoots 3 piercing frost_lance projectiles & triggers Safe Zone below 48% HP
+  const runFrost = createRunState(true);
+  const frostGrid = generateDungeonGrid(() => 0.3, 'frost');
+  enterCustomRoom(runFrost, buildGridRoomDef(frostGrid.cells[1][2]!, 'frost'), { x: 180, y: 266, facing: 1 }, false);
+  const queen = runFrost.enemies.find((e) => e.type === 'boss_frost_queen')!;
+  assert.ok(queen, 'Frost boss room must spawn boss_frost_queen');
+  queen.state = 'attack';
+  queen.attackPattern = 'boss_nova';
+  queen.windupDuration = 0.2;
+  queen.windupTimer = 0.19;
+  queen.hasHitCurrentSwing = false;
+  stepSimulation(runFrost, idleInput(), 0.05);
+  assert.equal(
+    runFrost.projectiles.filter((pr) => pr.style === 'frost_lance').length,
+    3,
+    'Frostmoon Queen nova must unleash 3 frost_lance projectiles',
+  );
+  queen.hp = Math.round(queen.maxHp * 0.4);
+  stepSimulation(runFrost, idleInput(), 0.05);
+  assert.equal(runFrost.safeZones.length, 1, 'Frostmoon Queen below 48% HP must trigger frost safe-zone mechanic');
+
+  // 2. Fallen Seraphim AI: boss_nova shoots 5 seraph_feather projectiles & triggers Safe Zone below 62% HP
+  const runSky = createRunState(true);
+  const skyGrid = generateDungeonGrid(() => 0.5, 'skycity');
+  enterCustomRoom(runSky, buildGridRoomDef(skyGrid.cells[1][2]!, 'skycity'), { x: 180, y: 266, facing: 1 }, false);
+  const seraph = runSky.enemies.find((e) => e.type === 'boss_seraphim')!;
+  assert.ok(seraph, 'Sky City boss room must spawn boss_seraphim');
+  seraph.state = 'attack';
+  seraph.attackPattern = 'boss_nova';
+  seraph.windupDuration = 0.2;
+  seraph.windupTimer = 0.19;
+  seraph.hasHitCurrentSwing = false;
+  stepSimulation(runSky, idleInput(), 0.05);
+  assert.equal(
+    runSky.projectiles.filter((pr) => pr.style === 'seraph_feather').length,
+    5,
+    'Fallen Seraphim nova must unleash 5 seraph_feather projectiles',
+  );
+  seraph.hp = Math.round(seraph.maxHp * 0.55);
+  stepSimulation(runSky, idleInput(), 0.05);
+  assert.equal(runSky.safeZones.length, 1, 'Fallen Seraphim below 62% HP must trigger celestial safe-zone mechanic');
+
+  // 3. Ch9 & Ch10 True Ending branching choices & themed Mythic rewards
+  const trueAwaken = resolveStoryScene('ch10_skycity_clear', 'gunner', '银翼枪神', {
+    crypt_verdict: 'absolve',
+    moon_trust: 'trust',
+    frost_oath: 'awaken',
+  });
+  const trueSeize = resolveStoryScene('ch10_skycity_clear', 'gunner', '银翼枪神', {
+    crypt_verdict: 'execute',
+    moon_trust: 'question',
+    frost_oath: 'seize',
+  });
+  const t1 = trueAwaken.lines.find((l) => l.speakerId === 'alchemist')!.text;
+  const t2 = trueSeize.lines.find((l) => l.speakerId === 'alchemist')!.text;
+  assert.notEqual(t1, t2);
+  assert.ok(t1.includes('弗蕾雅大魔导正用极光修复边境天幕'));
+  assert.ok(t2.includes('绝对零度神核'));
+
+  const seen: string[] = [];
+  const inv = createStarterInventory('gunner');
+  const ch9Rew = grantStorySceneReward('ch9_frost_clear', seen, inv, 'gunner', () => 0.1);
+  assert.equal(ch9Rew.granted, true);
+  assert.ok(ch9Rew.equip?.name.includes('霜月极光'));
+  const ch10Rew = grantStorySceneReward('ch10_skycity_clear', seen, inv, 'gunner', () => 0.1);
+  assert.equal(ch10Rew.granted, true);
+  assert.equal(ch10Rew.apostleMarks, 6);
+  assert.ok(ch10Rew.equip?.name.includes('天界圣裁'));
+
+  // 4. New Bounties & Sky Sovereign Title
+  const bState = createInitialBountyState();
+  recordBountyKill(bState, 'boss_frost_queen', true, 'inferno');
+  recordBountyKill(bState, 'boss_seraphim', true, 'inferno');
+  const bf = claimBountyReward(bState, 'bounty_frost_queen', () => 0.05, 'gunner');
+  const bs = claimBountyReward(bState, 'bounty_sky_seraphim', () => 0.05, 'gunner');
+  assert.equal(bf.ok, true);
+  assert.equal(bf.apostleMarks, 2);
+  assert.ok(bf.equip?.name.includes('霜月极光'));
+  assert.equal(bs.ok, true);
+  assert.equal(bs.apostleMarks, 4);
+  assert.ok(bs.equip?.name.includes('天界圣裁'));
+
+  const baseStats = computeHeroStats(inv, 0, { str: 0, vit: 0, agi: 0 }, 'gunner', 'guardian');
+  const skyStats = computeHeroStats(inv, 0, { str: 0, vit: 0, agi: 0 }, 'gunner', 'sky_sovereign');
+  assert.ok(skyStats.maxHp >= baseStats.maxHp + 480);
+  assert.ok(skyStats.combatPower > baseStats.combatPower);
 });

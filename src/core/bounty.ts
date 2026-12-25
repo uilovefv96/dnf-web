@@ -15,7 +15,8 @@ export interface BountyDef {
   repeatable?: boolean;
   rewardGold: number;
   rewardMaterials: Partial<Record<MaterialKey, number>>;
-  rewardEquip?: { isBoss: boolean; difficulty: DungeonDifficulty };
+  rewardMarks?: number;
+  rewardEquip?: { isBoss: boolean; difficulty: DungeonDifficulty; themeSet?: 'frost' | 'skycity' };
 }
 
 export interface BountyProgressState {
@@ -53,6 +54,28 @@ export const BOUNTY_LIST: BountyDef[] = [
     rewardGold: 920,
     rewardMaterials: { chaosCore: 5, runeStone: 4 },
     rewardEquip: { isBoss: true, difficulty: 'inferno' },
+  },
+  {
+    id: 'bounty_frost_queen',
+    tagZh: '冰川讨伐',
+    titleZh: '破冰霜月冰川 · 冰霜女皇',
+    descZh: '进入全新 3×3 秘境【霜月冰川】并击败冰霜女皇 · 弗蕾雅',
+    targetCount: 1,
+    rewardGold: 1180,
+    rewardMaterials: { chaosCore: 6, runeStone: 5 },
+    rewardMarks: 2,
+    rewardEquip: { isBoss: true, difficulty: 'inferno', themeSet: 'frost' },
+  },
+  {
+    id: 'bounty_sky_seraphim',
+    tagZh: '天界讨伐',
+    titleZh: '裁决天界浮空城 · 六翼堕天使',
+    descZh: '进入全新 3×3 秘境【天界浮空城】并击败六翼堕天使 · 塞拉菲姆',
+    targetCount: 1,
+    rewardGold: 1550,
+    rewardMaterials: { chaosCore: 8, runeStone: 8 },
+    rewardMarks: 4,
+    rewardEquip: { isBoss: true, difficulty: 'inferno', themeSet: 'skycity' },
   },
   {
     id: 'bounty_abyss_slayer',
@@ -113,6 +136,12 @@ export function recordBountyKill(
   if (enemyType === 'boss_golem') {
     bump('bounty_volcano_boss', 1);
   }
+  if (enemyType === 'boss_frost_queen') {
+    bump('bounty_frost_queen', 1);
+  }
+  if (enemyType === 'boss_seraphim') {
+    bump('bounty_sky_seraphim', 1);
+  }
   if (isBoss && (difficulty === 'abyss' || difficulty === 'inferno')) {
     bump('bounty_abyss_slayer', 1);
   }
@@ -139,14 +168,15 @@ export function claimBountyReward(
   ok: boolean;
   gold: number;
   materials: Partial<Record<MaterialKey, number>>;
+  apostleMarks: number;
   equip?: EquipItem;
   titleZh?: string;
 } {
   const def = BOUNTY_LIST.find((b) => b.id === bountyId);
-  if (!def) return { ok: false, gold: 0, materials: {} };
+  if (!def) return { ok: false, gold: 0, materials: {}, apostleMarks: 0 };
   const prog = state.progress[def.id] ?? 0;
-  if (prog < def.targetCount) return { ok: false, gold: 0, materials: {} };
-  if (!def.repeatable && state.claimed[def.id]) return { ok: false, gold: 0, materials: {} };
+  if (prog < def.targetCount) return { ok: false, gold: 0, materials: {}, apostleMarks: 0 };
+  if (!def.repeatable && state.claimed[def.id]) return { ok: false, gold: 0, materials: {}, apostleMarks: 0 };
 
   if (def.repeatable) {
     state.progress[def.id] = 0;
@@ -156,13 +186,21 @@ export function claimBountyReward(
   state.completedTimes[def.id] = (state.completedTimes[def.id] ?? 0) + 1;
 
   const equip = def.rewardEquip
-    ? generateDungeonLoot(def.rewardEquip.isBoss, def.rewardEquip.difficulty, rng, heroClass)
+    ? generateDungeonLoot(
+        def.rewardEquip.isBoss,
+        def.rewardEquip.difficulty,
+        rng,
+        heroClass,
+        def.rewardEquip.themeSet === 'skycity' ? 6 : def.rewardEquip.themeSet === 'frost' ? 4 : 0,
+        def.rewardEquip.themeSet,
+      )
     : undefined;
 
   return {
     ok: true,
     gold: def.rewardGold,
     materials: def.rewardMaterials,
+    apostleMarks: def.rewardMarks ?? 0,
     equip,
     titleZh: def.titleZh,
   };

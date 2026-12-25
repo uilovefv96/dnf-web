@@ -165,5 +165,39 @@
     "goldDrop": 1850,
     "score": 5000,
     "scale": 1.48
+  },
+  "boss_frost_queen": {
+    "id": "boss_frost_queen",
+    "nameZh": "冰霜女皇 · 弗蕾雅",
+    "kind": "boss",
+    "maxHp": 6800,
+    "hpBars": 7,
+    "maxArmor": 450,
+    "speed": 106,
+    "damage": 205,
+    "attackRangeX": 115,
+    "attackRangeY": 38,
+    "attackWindup": 0.62,
+    "attackCooldown": 1.28,
+    "goldDrop": 1280,
+    "score": 3600,
+    "scale": 1.46
+  },
+  "boss_seraphim": {
+    "id": "boss_seraphim",
+    "nameZh": "六翼堕天使 · 塞拉菲姆",
+    "kind": "boss",
+    "maxHp": 7800,
+    "hpBars": 8,
+    "maxArmor": 500,
+    "speed": 116,
+    "damage": 218,
+    "attackRangeX": 118,
+    "attackRangeY": 42,
+    "attackWindup": 0.6,
+    "attackCooldown": 1.2,
+    "goldDrop": 1650,
+    "score": 4400,
+    "scale": 1.5
   }
 }

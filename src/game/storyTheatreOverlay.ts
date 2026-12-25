@@ -175,6 +175,11 @@ class StoryTheatreOverlayController {
         `暗月抉择：${st.choices.moon_trust === 'trust' ? '✦ 信任澄月共担' : '⚡ 质问真相并肩'}`,
       );
     }
+    if (st.choices.frost_oath) {
+      choiceDesc.push(
+        `霜月抉择：${st.choices.frost_oath === 'awaken' ? '❄️ 融冰唤醒神智' : '💎 夺取绝对零度神核'}`,
+      );
+    }
     this.chronMeta.textContent = `已解锁剧幕 ${unlockedCount} / ${STORY_SCENE_ORDER.length}${choiceDesc.length ? ` · ${choiceDesc.join(' · ')}` : ''}`;
 
     this.chronList.innerHTML = '';

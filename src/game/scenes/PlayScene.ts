@@ -1232,6 +1232,9 @@ export default class PlayScene extends Phaser.Scene {
         for (const [k, v] of Object.entries(res.materials) as [MaterialKey, number][]) {
           this.inventory.materials[k] += v;
         }
+        if (res.apostleMarks > 0) {
+          this.inventory.apostleMarks = (this.inventory.apostleMarks ?? 0) + res.apostleMarks;
+        }
         if (res.equip) {
           if (this.inventory.backpack.length < 24) this.inventory.backpack.push(res.equip);
           else if (this.inventory.stash.length < 64) this.inventory.stash.push(res.equip);
@@ -1239,10 +1242,11 @@ export default class PlayScene extends Phaser.Scene {
         arcadeSound.playPickup(true);
         this.persistProgress();
         this.pushHud();
+        const markStr = res.apostleMarks > 0 ? ` + 使徒印记×${res.apostleMarks}` : '';
         hudOverlay.showBanner(
           res.equip
-            ? `悬赏达成！+${res.gold} G 与【${res.equip.name} +${res.equip.enhance}】`
-            : `悬赏达成！获得 +${res.gold} G 与强化材料！`,
+            ? `悬赏达成！+${res.gold} G${markStr} 与【${res.equip.name} +${res.equip.enhance}】`
+            : `悬赏达成！获得 +${res.gold} G${markStr} 与强化材料！`,
         );
       },
       onQuickTravel: (dest) => this.openDifficultyModal(dest),
@@ -1476,7 +1480,9 @@ export default class PlayScene extends Phaser.Scene {
     this.dungeonKind = kind;
     this.difficulty = diff;
     this.mode = 'dungeon';
-    arcadeSound.setBgmMode(kind === 'wilds' || kind === 'frost' ? 'dungeon' : 'boss');
+    arcadeSound.setBgmMode(
+      kind === 'frost' ? 'frost' : kind === 'skycity' ? 'skycity' : kind === 'wilds' ? 'dungeon' : 'boss',
+    );
     this.clearTownProps();
     this.clearEnemySprites();
     this.slashes = [];
@@ -1518,6 +1524,19 @@ export default class PlayScene extends Phaser.Scene {
         skycity: '☁️ 天界浮空城',
       };
       hudOverlay.showBanner(`${themeNames[kind]}【${dMeta.labelZh}】 · 3×3 DNF 格子地下城！清房开启四向传送门`);
+      if (kind === 'frost' && !this.storySeen.includes('ch9_frost_prelude')) {
+        this.time.delayedCall(260, () => {
+          if (this.mode === 'dungeon' && !this.isModalBlocking()) {
+            this.playStoryScene('ch9_frost_prelude');
+          }
+        });
+      } else if (kind === 'skycity' && !this.storySeen.includes('ch10_skycity_prelude')) {
+        this.time.delayedCall(260, () => {
+          if (this.mode === 'dungeon' && !this.isModalBlocking()) {
+            this.playStoryScene('ch10_skycity_prelude');
+          }
+        });
+      }
     } else if (kind === 'training') {
       this.gridMap = null;
       enterRoom(this.run, 6);
@@ -1879,7 +1898,18 @@ export default class PlayScene extends Phaser.Scene {
         ? 'bg_sanctum'
         : 'bg_wilds';
     this.bgImage.setTexture(finalBg).setDisplaySize(WORLD_W, WORLD_H);
-    arcadeSound.setBgmMode(cell.kind === 'boss' ? 'boss' : 'dungeon');
+    arcadeSound.setBgmMode(
+      cell.kind === 'boss'
+        ? 'boss'
+        : theme === 'frost'
+          ? 'frost'
+          : theme === 'skycity'
+            ? 'skycity'
+            : 'dungeon',
+    );
+    if (cell.kind === 'boss' && !cell.cleared) {
+      arcadeSound.playBossRoar();
+    }
 
     // Peaceful Fountain room automatically heals hero & grants a short ATK buff on first visit!
     if (cell.kind === 'fountain') {
@@ -2678,9 +2708,16 @@ export default class PlayScene extends Phaser.Scene {
           if (theme === 'wilds') {
             this.wildsCleared = true;
             if (this.chapter < 3) this.chapter = 3;
+          } else if (theme === 'frost') {
+            this.bossCleared = true;
+            if (this.chapter < 9) this.chapter = 9;
+          } else if (theme === 'skycity') {
+            this.bossCleared = true;
+            this.chapter = 9;
+            this.unlockTitle('sky_sovereign');
           } else {
             this.bossCleared = true;
-            this.chapter = 5;
+            if (this.chapter < 5) this.chapter = 5;
           }
           const baseReward =
             theme === 'skycity'
@@ -2700,6 +2737,19 @@ export default class PlayScene extends Phaser.Scene {
           this.inventory.materials.soulCrystal += Math.round(4 * dMeta.rewardMult);
           this.inventory.materials.chaosCore += Math.round((theme === 'wilds' ? 2 : 3) * dMeta.rewardMult);
           this.inventory.materials.runeStone += Math.round((theme === 'wilds' ? 2 : 3) * dMeta.rewardMult);
+          if (theme === 'frost' || theme === 'skycity') {
+            const themedDrop = generateDungeonLoot(
+              true,
+              this.difficulty,
+              Math.random,
+              this.heroClass,
+              theme === 'skycity' ? 7 : 5,
+              theme,
+            );
+            if (this.inventory.backpack.length < 24) this.inventory.backpack.push(themedDrop);
+            else if (this.inventory.stash.length < 64) this.inventory.stash.push(themedDrop);
+            collectCodexFromItems(this.getEpicCodex(), [themedDrop]);
+          }
           if (theme === 'skycity') {
             this.inventory.apostleMarks = (this.inventory.apostleMarks ?? 0) + (this.difficulty === 'inferno' ? 3 : 1);
           }
@@ -2716,6 +2766,8 @@ export default class PlayScene extends Phaser.Scene {
             crypt: 'ch3_crypt_clear',
             volcano: 'ch4_volcano_clear',
             trials: 'ch5_trials_clear',
+            frost: 'ch9_frost_clear',
+            skycity: 'ch10_skycity_clear',
           };
           const storyToPlay = clearSceneByTheme[theme];
           this.gridMap = null;
@@ -3102,11 +3154,25 @@ export default class PlayScene extends Phaser.Scene {
         this.feel.addTrauma(0.32);
         this.feel.triggerFlash(0.18);
         const spColor =
-          ev.kind === 'magma_eruption' ? 0xf97316 : ev.kind === 'phantom_flame' ? 0x38bdf8 : 0xd946ef;
-        this.vfxEngine.spawnGroundCrack(hx, hy, spColor, 1.2, 1.8);
-        this.vfxEngine.spawnAdditiveBeam({ x: hx, y: hy, angleDeg: -90, length: 420, thickness: 92, color: spColor, maxLife: 0.48 });
-        this.vfxEngine.spawnImpactBurst(hx, hy - 22, spColor, 1.6, 0.36);
-        this.vfxEngine.emitParticles({ x: hx, y: hy - 24, count: 24, colors: [spColor, 0xfef08a, 0xffffff], biasVy: -180, speedMax: 320 });
+          ev.kind === 'frost_pillar'
+            ? 0x38bdf8
+            : ev.kind === 'seraph_spear'
+              ? 0xfde047
+              : ev.kind === 'magma_eruption'
+                ? 0xf97316
+                : ev.kind === 'phantom_flame'
+                  ? 0x38bdf8
+                  : 0xd946ef;
+        this.vfxEngine.spawnGroundCrack(hx, hy, spColor, 1.25, 1.8);
+        this.vfxEngine.spawnAdditiveBeam({ x: hx, y: hy, angleDeg: -90, length: 460, thickness: 96, color: spColor, maxLife: 0.48 });
+        this.vfxEngine.spawnImpactBurst(hx, hy - 22, spColor, 1.65, 0.36);
+        if (ev.kind === 'frost_pillar') {
+          this.vfxEngine.emitArcaneCrystals({ x: hx, y: hy - 28, count: 16, colors: [0x38bdf8, 0xbae6fd, 0xffffff] });
+        } else if (ev.kind === 'seraph_spear') {
+          this.vfxEngine.emitRavenFeathers({ x: hx, y: hy - 34, count: 14, colors: [0xfde047, 0xc084fc, 0xffffff] });
+        } else {
+          this.vfxEngine.emitParticles({ x: hx, y: hy - 24, count: 24, colors: [spColor, 0xfef08a, 0xffffff], biasVy: -180, speedMax: 320 });
+        }
         this.slashes.push({
           x: hx,
           y: hy - 36,
@@ -3143,6 +3209,7 @@ export default class PlayScene extends Phaser.Scene {
           this.feel.zoomBoost = Math.max(this.feel.zoomBoost, 0.11);
           const neoMeta = NEO_AWAKENING_META[this.heroClass];
           hudOverlay.triggerAwakeningCutIn(this.heroClass, neoMeta.titleZh, neoMeta.subtitleZh, true);
+          arcadeSound.speakAwakeningCallout(neoMeta.titleZh.replace(/^二觉\s*·\s*/, ''));
           const cx = px + facing * 130;
           if (isGunner) {
             // Center Seventh Flow right onto the enemy cluster in front of Gunner (true ranged lock-on!)
@@ -3405,6 +3472,7 @@ export default class PlayScene extends Phaser.Scene {
                   ? 'ASTRAL AWAKENING · 星穹真觉醒'
                   : 'PALADIN AWAKENING · 圣光真觉醒';
           hudOverlay.triggerAwakeningCutIn(this.heroClass, cutInTitle, cutInSub);
+          arcadeSound.speakAwakeningCallout(cutInTitle.replace(/^觉醒\s*·\s*/, ''));
 
           const cx = px + facing * 120;
           if (isGunner) {
@@ -3565,6 +3633,11 @@ export default class PlayScene extends Phaser.Scene {
             });
           }
         } else if (ev.skillId === 'draw_sword') {
+          if (isGunner) arcadeSound.playGunshot(true);
+          else if (isBlade) arcadeSound.playBladeDraw();
+          else if (isMage) arcadeSound.playArcaneCast(true);
+          else if (isAssassin) arcadeSound.playShadowSlash();
+          else arcadeSound.playHolyChime();
           arcadeSound.playSkill(true);
           this.feel.addTrauma(0.45);
           this.feel.zoomBoost = Math.max(this.feel.zoomBoost, 0.055);
@@ -3659,6 +3732,11 @@ export default class PlayScene extends Phaser.Scene {
             });
           }
         } else if (ev.skillId === 'wave_sword') {
+          if (isGunner) arcadeSound.playGunshot(true);
+          else if (isBlade) arcadeSound.playBladeDraw();
+          else if (isMage) arcadeSound.playArcaneCast(false);
+          else if (isAssassin) arcadeSound.playShadowSlash();
+          else arcadeSound.playHolyChime();
           arcadeSound.playSkill(false);
           this.feel.addTrauma(0.3);
           this.feel.triggerFlash(0.16);
@@ -3728,7 +3806,10 @@ export default class PlayScene extends Phaser.Scene {
             });
           }
         } else if (ev.skillId === 'dash_slash') {
-          arcadeSound.playSkill(false);
+          if (isGunner) arcadeSound.playGunshot(false);
+          else if (isAssassin) arcadeSound.playShadowSlash();
+          else if (isMage) arcadeSound.playArcaneCast(false);
+          else arcadeSound.playSkill(false);
           this.feel.addTrauma(0.28);
           this.feel.triggerFlash(0.16);
           if (isGunner) {
@@ -3786,7 +3867,11 @@ export default class PlayScene extends Phaser.Scene {
             });
           }
         } else {
-          arcadeSound.playSlash(heavy);
+          if (isGunner) arcadeSound.playGunshot(heavy || ev.skillId === 'upper');
+          else if (isMage) arcadeSound.playArcaneCast(heavy || ev.skillId === 'upper');
+          else if (isAssassin) arcadeSound.playShadowSlash();
+          else if (isBlade && heavy) arcadeSound.playBladeDraw();
+          else arcadeSound.playSlash(heavy);
           if (isGunner) {
             // Authentic DNF Revolver Basic Attacks (atk1/atk2/atk3/air_slash) & Upper (Z):
             // Multi-petal blazing starburst muzzle flash + bouncing golden brass shell casings + sniper headshot reticle on atk3/upper! (ZERO SWORD ARCS!)
@@ -3956,6 +4041,7 @@ export default class PlayScene extends Phaser.Scene {
             maxLife: ev.crit || ev.armorBroken ? 0.24 : 0.16,
           });
           if (ev.armorBroken) {
+            arcadeSound.playArmorShatter();
             this.feel.triggerFlash(0.28);
             this.spawnFloatText(sx, sy - 28, '破盾!!', '#fde047', true);
           } else if (ev.counter) {
@@ -4215,9 +4301,25 @@ export default class PlayScene extends Phaser.Scene {
       const rx = Math.max(54, h.radius * 1.55);
       const ry = Math.max(22, h.radius * 0.58);
       const outerCol =
-        h.kind === 'magma_eruption' ? 0xf97316 : h.kind === 'phantom_flame' ? 0x38bdf8 : 0xd946ef;
+        h.kind === 'frost_pillar'
+          ? 0x38bdf8
+          : h.kind === 'seraph_spear'
+            ? 0xfde047
+            : h.kind === 'magma_eruption'
+              ? 0xf97316
+              : h.kind === 'phantom_flame'
+                ? 0x38bdf8
+                : 0xd946ef;
       const innerCol =
-        h.kind === 'magma_eruption' ? 0xef4444 : h.kind === 'phantom_flame' ? 0x67e8f9 : 0xf43f5e;
+        h.kind === 'frost_pillar'
+          ? 0xbae6fd
+          : h.kind === 'seraph_spear'
+            ? 0xc084fc
+            : h.kind === 'magma_eruption'
+              ? 0xef4444
+              : h.kind === 'phantom_flame'
+                ? 0x67e8f9
+                : 0xf43f5e;
       g.fillStyle(outerCol, 0.16 + prog * 0.28);
       g.fillEllipse(hx, hy, rx * 2, ry * 2);
       g.lineStyle(3.5, outerCol, 0.95);
@@ -4356,50 +4458,102 @@ export default class PlayScene extends Phaser.Scene {
       }
     } else if (attacking) {
       const sk = p.activeSkill;
+      const actPulse = Math.sin(this.animClock * 26);
       if (isMage) {
         heroTex = 'mage_cast';
-        heroScaleX = HERO_DUNGEON_SCALE * 1.05;
+        heroScaleX = HERO_DUNGEON_SCALE * (sk === 'neo_awakening' || sk === 'dark_tempest' ? 1.12 : 1.05);
+        heroScaleY = HERO_DUNGEON_SCALE * (1.03 + actPulse * 0.03);
+        heroTilt = p.facing * (sk === 'draw_sword' ? -9 : sk === 'neo_awakening' ? -6 : 4);
       } else if (isGunner) {
         heroTex = 'gunner_attack';
-        heroScaleX = HERO_DUNGEON_SCALE * 1.06;
+        if (sk === 'draw_sword') {
+          // Wild Shot rapid 360° recoil whirlwind tilt!
+          heroTilt = actPulse * 14;
+          heroScaleX = HERO_DUNGEON_SCALE * 1.1;
+          heroScaleY = HERO_DUNGEON_SCALE * 0.94;
+        } else if (sk === 'dash_slash') {
+          // Low stylish slide kick recoil!
+          heroTilt = p.facing * -16;
+          heroScaleX = HERO_DUNGEON_SCALE * 1.14;
+          heroScaleY = HERO_DUNGEON_SCALE * 0.86;
+        } else {
+          // Crisp revolver recoil kickback!
+          heroTilt = p.facing * (sk === 'atk3' || sk === 'wave_sword' ? -9 : -5);
+          heroScaleX = HERO_DUNGEON_SCALE * 1.07;
+        }
       } else if (isBlade) {
-        if (sk === 'dark_tempest') {
+        if (sk === 'dark_tempest' || sk === 'neo_awakening') {
           const flurry = ['blade_attack', 'blade_atk_2', 'blade_atk_3'] as const;
-          heroTex = flurry[Math.floor(this.animClock * 16) % flurry.length];
-          heroScaleX = HERO_DUNGEON_SCALE * 1.08;
+          heroTex = flurry[Math.floor(this.animClock * 18) % flurry.length];
+          heroScaleX = HERO_DUNGEON_SCALE * 1.12;
+          heroTilt = p.facing * (10 + actPulse * 6);
         } else if (sk === 'atk2' || sk === 'upper' || sk === 'air_slash') {
           heroTex = 'blade_atk_2';
-          heroScaleX = HERO_DUNGEON_SCALE * 1.04;
+          heroScaleX = HERO_DUNGEON_SCALE * 1.06;
+          heroTilt = p.facing * -8;
         } else if (sk === 'atk3' || sk === 'draw_sword') {
           heroTex = 'blade_atk_3';
-          heroScaleX = HERO_DUNGEON_SCALE * 1.08;
+          heroScaleX = HERO_DUNGEON_SCALE * 1.12;
+          heroScaleY = HERO_DUNGEON_SCALE * 0.94;
+          heroTilt = p.facing * 12;
         } else {
           heroTex = 'blade_attack';
-          heroScaleX = HERO_DUNGEON_SCALE * 1.04;
+          heroScaleX = HERO_DUNGEON_SCALE * 1.06;
+          heroTilt = p.facing * 7;
         }
       } else if (isAssassin) {
         heroTex = 'assassin_atk';
-        heroScaleX = HERO_DUNGEON_SCALE * 1.08;
+        heroScaleX = HERO_DUNGEON_SCALE * (sk === 'dash_slash' || sk === 'draw_sword' ? 1.16 : 1.08);
+        heroScaleY = HERO_DUNGEON_SCALE * 0.92;
+        heroTilt = p.facing * (sk === 'wave_sword' ? actPulse * 18 : 14);
       } else if (sk === 'wave_sword') {
         heroTex = 'hero_guard';
+        heroScaleX = HERO_DUNGEON_SCALE * 1.05;
+        heroTilt = p.facing * -4;
       } else if (sk === 'atk2' || sk === 'upper' || sk === 'air_slash') {
         heroTex = 'hero_atk_2';
+        heroTilt = p.facing * -7;
       } else if (sk === 'atk3' || sk === 'draw_sword') {
         heroTex = 'hero_atk_3';
-        heroScaleX = HERO_DUNGEON_SCALE * 1.06;
-      } else if (sk === 'dark_tempest') {
+        heroScaleX = HERO_DUNGEON_SCALE * 1.1;
+        heroScaleY = HERO_DUNGEON_SCALE * 0.95;
+        heroTilt = p.facing * 11;
+      } else if (sk === 'dark_tempest' || sk === 'neo_awakening') {
         const flurry = ['hero_atk_2', 'hero_atk_3', 'hero_atk_1'] as const;
-        heroTex = flurry[Math.floor(this.animClock * 16) % flurry.length];
-        heroScaleX = HERO_DUNGEON_SCALE * 1.08;
+        heroTex = flurry[Math.floor(this.animClock * 18) % flurry.length];
+        heroScaleX = HERO_DUNGEON_SCALE * 1.1;
+        heroTilt = p.facing * (8 + actPulse * 5);
       } else {
         heroTex = 'hero_atk_1';
+        heroTilt = p.facing * 6;
       }
 
-      if (sk === 'dash_slash' || sk === 'draw_sword' || sk === 'dark_tempest') {
+      if (
+        sk === 'dash_slash' ||
+        sk === 'draw_sword' ||
+        sk === 'dark_tempest' ||
+        sk === 'neo_awakening' ||
+        sk === 'upper'
+      ) {
         this.afterimageAcc += dt;
-        if (this.afterimageAcc >= 0.036) {
+        if (this.afterimageAcc >= 0.032) {
           this.afterimageAcc = 0;
-          const afTint = sk === 'dark_tempest' ? 0xe879f9 : sk === 'draw_sword' ? 0xfde047 : 0x38bdf8;
+          const afTint =
+            sk === 'neo_awakening'
+              ? isBlade
+                ? 0xf472b6
+                : isMage
+                  ? 0xc084fc
+                  : isAssassin
+                    ? 0xf43f5e
+                    : isGunner
+                      ? 0x22d3ee
+                      : 0xfde047
+              : sk === 'dark_tempest'
+                ? 0xe879f9
+                : sk === 'draw_sword'
+                  ? 0xfde047
+                  : 0x38bdf8;
           this.spawnAfterimage(
             px,
             py - pz,
@@ -4409,8 +4563,8 @@ export default class PlayScene extends Phaser.Scene {
             heroScaleY,
             afTint,
             Math.round(py) - 2,
-            0.58,
-            0.24,
+            0.62,
+            0.26,
           );
         }
       }
@@ -4501,7 +4655,7 @@ export default class PlayScene extends Phaser.Scene {
       }
 
       const baseScale =
-        e.type === 'boss_apostle'
+        e.type === 'boss_apostle' || e.type === 'boss_frost_queen' || e.type === 'boss_seraphim'
           ? 0.9
           : e.kind === 'boss'
             ? 0.84
@@ -4666,6 +4820,12 @@ export default class PlayScene extends Phaser.Scene {
     if (e.type === 'boss_apostle') {
       return e.state === 'attack' ? 'boss_apostle_cast' : 'boss_apostle_hover';
     }
+    if (e.type === 'boss_frost_queen') {
+      return e.state === 'attack' ? 'boss_frost_queen_cast' : 'boss_frost_queen_hover';
+    }
+    if (e.type === 'boss_seraphim') {
+      return e.state === 'attack' ? 'boss_seraphim_cast' : 'boss_seraphim_hover';
+    }
     if (e.kind === 'boss') {
       const prefix =
         e.type === 'boss_wraith' ? 'wraith' : e.type === 'boss_golem' ? 'golem' : 'boss';
@@ -4829,6 +4989,34 @@ export default class PlayScene extends Phaser.Scene {
         v.strokePath();
         v.fillStyle(0xf0fdf4, 1);
         v.fillCircle(x, y, 6);
+      } else if (pr.style === 'frost_lance') {
+        // Frostmoon Queen Freya: Piercing Sapphire-Cyan Crystalline Ice Lance!
+        v.fillStyle(0x0284c7, 0.34);
+        v.fillEllipse(x - dir * 32, y, 118, 26);
+        v.fillStyle(0x67e8f9, 0.85);
+        v.beginPath();
+        v.moveTo(x + dir * 38, y);
+        v.lineTo(x - dir * 24, y - 11);
+        v.lineTo(x - dir * 56, y);
+        v.lineTo(x - dir * 24, y + 11);
+        v.closePath();
+        v.fillPath();
+        v.fillStyle(0xffffff, 1);
+        v.fillEllipse(x + dir * 6, y, 42, 7);
+      } else if (pr.style === 'seraph_feather') {
+        // Fallen Seraphim: Golden-Violet Radiant Razor Wing Feather!
+        v.fillStyle(0x9333ea, 0.32);
+        v.fillEllipse(x - dir * 28, y, 96, 22);
+        v.fillStyle(0xfde047, 0.92);
+        v.beginPath();
+        v.moveTo(x + dir * 32, y);
+        v.lineTo(x - dir * 14, y - 9);
+        v.lineTo(x - dir * 44, y);
+        v.lineTo(x - dir * 14, y + 9);
+        v.closePath();
+        v.fillPath();
+        v.lineStyle(2, 0xc084fc, 0.95);
+        v.strokeEllipse(x - dir * 6, y, 44, 12);
       } else {
         v.lineStyle(4, 0xd946ef, 0.95);
         v.beginPath();
