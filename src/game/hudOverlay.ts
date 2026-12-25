@@ -89,6 +89,7 @@ export interface HudCallbacks {
   onOpenPanel: (panel: 'inventory' | 'blacksmith' | 'bounty') => void;
   onOpenTower: () => void;
   onOpenRift: () => void;
+  onOpenAdventureHub?: () => void;
   onOpenChronicle?: () => void;
   onResetTrainingDps?: () => void;
   onTravelTownZone?: (zone: TownZoneId) => void;
@@ -118,12 +119,13 @@ export class HudOverlayController {
   private btnTown = document.getElementById('btn-town')!;
   private btnCharHall = document.getElementById('btn-char-hall')!;
   private btnSettings = document.getElementById('btn-settings')!;
-  private btnRift = document.getElementById('btn-rift')!;
-  private btnTower = document.getElementById('btn-tower')!;
+  private btnAdventure = document.getElementById('btn-adventure');
+  private btnRift = document.getElementById('btn-rift');
+  private btnTower = document.getElementById('btn-tower');
   private btnBounty = document.getElementById('btn-bounty')!;
   private bountyMiniDot = document.getElementById('bounty-mini-dot')!;
-  private btnMute = document.getElementById('btn-mute')!;
-  private btnShake = document.getElementById('btn-shake')!;
+  private btnMute = document.getElementById('btn-mute');
+  private btnShake = document.getElementById('btn-shake');
   private btnScheme = document.getElementById('btn-scheme');
   private gamepadPill = document.getElementById('gamepad-pill')!;
   private dpsPanel = document.getElementById('hud-dps-panel')!;
@@ -204,12 +206,13 @@ export class HudOverlayController {
     this.btnTown.addEventListener('click', () => cb.onReturnTown());
     this.btnCharHall.addEventListener('click', () => cb.onOpenCharHall());
     this.btnSettings.addEventListener('click', () => cb.onOpenSettings());
-    this.btnRift.addEventListener('click', () => cb.onOpenRift());
-    this.btnTower.addEventListener('click', () => cb.onOpenTower());
+    this.btnAdventure?.addEventListener('click', () => cb.onOpenAdventureHub?.());
+    this.btnRift?.addEventListener('click', () => cb.onOpenRift());
+    this.btnTower?.addEventListener('click', () => cb.onOpenTower());
     document.getElementById('btn-story-chronicle')?.addEventListener('click', () => cb.onOpenChronicle?.());
     this.btnBounty.addEventListener('click', () => cb.onOpenPanel('bounty'));
-    this.btnMute.addEventListener('click', () => cb.onToggleMute());
-    this.btnShake.addEventListener('click', () => cb.onToggleShake());
+    this.btnMute?.addEventListener('click', () => cb.onToggleMute());
+    this.btnShake?.addEventListener('click', () => cb.onToggleShake());
     this.btnScheme?.addEventListener('click', () => cb.onToggleControlScheme?.());
     this.dpsResetBtn?.addEventListener('click', () => cb.onResetTrainingDps?.());
 
@@ -324,8 +327,9 @@ export class HudOverlayController {
     this.bottomBar.classList.toggle('hidden', !inWorld);
     this.btnTown.classList.toggle('hidden', vm.screen !== 'dungeon');
     this.btnCharHall.classList.toggle('hidden', vm.screen !== 'town');
-    this.btnRift.classList.toggle('hidden', vm.screen !== 'town');
-    this.btnTower.classList.toggle('hidden', vm.screen !== 'town');
+    this.btnAdventure?.classList.toggle('hidden', vm.screen !== 'town');
+    this.btnRift?.classList.toggle('hidden', vm.screen !== 'town');
+    this.btnTower?.classList.toggle('hidden', vm.screen !== 'town');
     if (this.townZoneBar) {
       this.townZoneBar.classList.toggle('hidden', vm.screen !== 'town');
       if (vm.screen === 'town' && vm.townZone) {
@@ -401,8 +405,8 @@ export class HudOverlayController {
     this.questObj.textContent = vm.chapterObj;
     this.questHint.textContent = vm.chapterHint;
     this.locationPlate.textContent = vm.locationZh;
-    this.btnMute.textContent = vm.muted ? '音效:关' : '音效:开';
-    this.btnShake.textContent = vm.shakeOn ? '震动:开' : '震动:关';
+    if (this.btnMute) this.btnMute.textContent = vm.muted ? '音效:关' : '音效:开';
+    if (this.btnShake) this.btnShake.textContent = vm.shakeOn ? '震动:开' : '震动:关';
     this.gamepadPill?.classList.toggle('hidden', !vm.gamepadConnected);
 
     // Live DPS & Skill Breakdown Panel (Training Room or active combat)
