@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  getChapterMeta,
+  grantStorySceneReward,
+  resolveStoryScene,
+  STORY_CHAPTERS,
+  STORY_SCENE_ORDER,
+} from '../src/core/storyEngine.ts';
+import {
   collectClearCardRewards,
   createClearCardSession,
   pickClearCard,
@@ -49,6 +56,7 @@ import {
 import {
   computeBoonEffects,
   previewUnlockedDuos,
+  RIFT_STAGES,
   rollBoonChoices,
 } from '../src/core/roguelike.ts';
 import {
@@ -74,6 +82,7 @@ import {
   generateDungeonGrid,
   getCurrentGridCell,
   getGridMinimapSnapshot,
+  getGridThemeBgKey,
   getSpawnForEntryDirection,
   isBossReachable,
   markCurrentGridCellCleared,
@@ -1155,4 +1164,82 @@ test('All 4 themed 3x3 DNF Grid Dungeons and 4-pick-1 Golden Clear Card Flip wor
   assert.equal(inv.backpack.length, beforeBag + collected.equipsAdded.length);
   const secondCollect = collectClearCardRewards(session, inv);
   assert.equal(secondCollect.totalGold, 0, 'Duplicate collect must be a no-op');
+});
+
+test('8-Chapter Epic Story Engine resolves class-specific lore, branching epilogue, and idempotent chapter rewards', () => {
+  assert.equal(STORY_CHAPTERS.length, 8);
+  assert.equal(STORY_SCENE_ORDER.length, 11);
+
+  // Class-specific weapon & lore interpolation (Gunner vs Mage)
+  const gunnerCh1 = getChapterMeta(1, 'gunner');
+  assert.ok(gunnerCh1.objective.includes('银翼双左轮'), 'Gunner Act I objective must mention revolvers, not sword');
+  const mageCh1 = getChapterMeta(1, 'mage');
+  assert.ok(mageCh1.objective.includes('星穹法杖'), 'Mage Act I objective must mention staff');
+
+  const gunnerIntro = resolveStoryScene('ch0_intro', 'gunner', '银翼特工', {});
+  assert.ok(gunnerIntro.lines.some((l) => l.text.includes('战术目镜') && l.leftPortrait?.includes('gunner_portrait')));
+
+  // Branching choices tailor Epilogue dialogue cleanly
+  const epTrust = resolveStoryScene('ch6_raid_clear', 'gunner', '银翼特工', {
+    crypt_verdict: 'absolve',
+    moon_trust: 'trust',
+  });
+  const epQuestion = resolveStoryScene('ch6_raid_clear', 'gunner', '银翼特工', {
+    crypt_verdict: 'execute',
+    moon_trust: 'question',
+  });
+  const alchTrust = epTrust.lines.find((l) => l.speakerId === 'alchemist')!.text;
+  const alchQuestion = epQuestion.lines.find((l) => l.speakerId === 'alchemist')!.text;
+  assert.notEqual(alchTrust, alchQuestion, 'Branch choices must visibly alter Epilogue dialogue');
+  assert.ok(alchTrust.includes('星光安魂礼'));
+  assert.ok(alchQuestion.includes('彻底清算'));
+
+  // Idempotent chapter rewards (grants mythic gear + apostle marks once, no duplicate on replay)
+  const seen: string[] = [];
+  const inv = createStarterInventory('gunner');
+  const r1 = grantStorySceneReward('ch6_raid_clear', seen, inv, 'gunner', () => 0.2);
+  assert.equal(r1.granted, true);
+  assert.equal(r1.gold, 2200);
+  assert.equal(r1.apostleMarks, 5);
+  assert.equal(r1.equip?.rarity, 'mythic');
+  assert.equal(r1.equip?.heroClass, 'gunner');
+  const r2 = grantStorySceneReward('ch6_raid_clear', seen, inv, 'gunner', () => 0.2);
+  assert.equal(r2.granted, false, 'Replaying a seen story scene must not grant duplicate rewards');
+});
+
+test('Map Expansion: Frostmoon Glacier & Celestial Sky City 3x3 grids, per-room special backgrounds, and 5-stage Rift backdrop diversity', () => {
+  // Frostmoon Glacier 3x3 grid
+  const frostGrid = generateDungeonGrid(() => 0.35, 'frost');
+  assert.equal(frostGrid.theme, 'frost');
+  assert.equal(isBossReachable(frostGrid), true, 'Frostmoon Glacier boss must be reachable via BFS');
+  const frostBossCell = frostGrid.cells[frostGrid.bossRow][frostGrid.bossCol]!;
+  const frostBossRoom = buildGridRoomDef(frostBossCell, 'frost');
+  assert.equal(frostBossRoom.theme, 'frost');
+  assert.ok(frostBossRoom.waves[0].some((w) => w.type === 'boss_golem'));
+
+  // Celestial Sky City 3x3 grid
+  const skyGrid = generateDungeonGrid(() => 0.65, 'skycity');
+  assert.equal(skyGrid.theme, 'skycity');
+  assert.equal(isBossReachable(skyGrid), true, 'Celestial Sky City boss must be reachable via BFS');
+  const skyBossCell = skyGrid.cells[skyGrid.bossRow][skyGrid.bossCol]!;
+  const skyBossRoom = buildGridRoomDef(skyBossCell, 'skycity');
+  assert.equal(skyBossRoom.theme, 'skycity');
+  assert.ok(skyBossRoom.waves[0].some((w) => w.type === 'boss_apostle'));
+
+  // Per-room special background switching across all 6 grid themes
+  assert.equal(getGridThemeBgKey('frost', 'start'), 'bg_frost');
+  assert.equal(getGridThemeBgKey('frost', 'boss'), 'bg_frost');
+  assert.equal(getGridThemeBgKey('skycity', 'start'), 'bg_skycity');
+  assert.equal(getGridThemeBgKey('skycity', 'combat'), 'bg_skycity');
+  assert.equal(getGridThemeBgKey('wilds', 'treasure'), 'bg_treasury');
+  assert.equal(getGridThemeBgKey('frost', 'fountain'), 'bg_treasury');
+  assert.equal(getGridThemeBgKey('skycity', 'abyss'), 'bg_abyss_cathedral');
+  assert.equal(getGridThemeBgKey('crypt', 'abyss'), 'bg_abyss_cathedral');
+
+  // Roguelike Rift rotates 5 unique backgrounds across its 5 stages
+  const riftBgSet = new Set(RIFT_STAGES.map((s) => s.bgKey));
+  assert.equal(riftBgSet.size, 5, 'All 5 Roguelike Rift stages must have distinct backgrounds');
+  assert.ok(riftBgSet.has('bg_frost'));
+  assert.ok(riftBgSet.has('bg_skycity'));
+  assert.ok(riftBgSet.has('bg_abyss_cathedral'));
 });

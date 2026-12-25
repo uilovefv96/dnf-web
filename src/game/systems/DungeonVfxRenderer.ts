@@ -2,6 +2,9 @@ import Phaser from 'phaser';
 import type { WorldRunState } from '../../core/simulation';
 import type { DnfVfxEngine } from '../vfxEngine';
 
+const WORLD_W = 1920;
+const WORLD_H = 1080;
+
 export interface SlashEffect {
   x: number;
   y: number;
@@ -28,9 +31,6 @@ export interface Spark {
   life: number;
   maxLife: number;
 }
-
-const WORLD_W = 1920;
-const WORLD_H = 1080;
 
 export interface HitFlare {
   x: number;
@@ -59,7 +59,7 @@ export interface DungeonVfxContext {
 }
 
 /**
- * Renders all combat VFX (5-class slash arcs, projectiles, gunfire, sparks, flares, floating text).
+ * Renders all combat VFX (5-class slash arcs, AAA 2nd Awakening effects, projectiles, gunfire, sparks, flares, floating text).
  * Extracted from PlayScene to keep the main scene lean and modular.
  */
 export function renderDungeonVfxFrame(ctx: DungeonVfxContext, dt: number): void {
@@ -302,6 +302,89 @@ export function renderDungeonVfxFrame(ctx: DungeonVfxContext, dt: number): void 
           v.moveTo(x0, y0 - slope);
           v.lineTo(x1, y0 + slope);
           v.strokePath();
+        }
+      } else if (s.vfx === 'blade_neo_sakura') {
+        // Sword Empress 2nd Awakening Overlay: Deep Sakura-Violet Night Sky + Radiant Aurora X-Ribbon + Twin Pink Ground Rings!
+        const skyA = Math.sin(Math.min(1, t) * Math.PI) * 0.5;
+        v.fillStyle(0x1f071c, skyA);
+        v.fillRect(0, 0, WORLD_W, WORLD_H);
+        v.lineStyle(5, 0xf472b6, a * 0.88);
+        v.strokeEllipse(s.x, s.y + 66, 480 + t * 140, 165 + t * 36);
+        v.lineStyle(3, 0xe2e8f0, a * 0.92);
+        v.strokeEllipse(s.x, s.y + 66, 340 + t * 90, 114 + t * 24);
+        if (t > 0.45) {
+          const ft = Math.min(1, (t - 0.45) / 0.35);
+          const fa = (1 - ft * 0.55) * a;
+          v.lineStyle(22 * (1 - ft * 0.4), 0xf472b6, fa * 0.45);
+          v.beginPath();
+          v.moveTo(s.x - 460, s.y - 210);
+          v.lineTo(s.x + 460, s.y + 180);
+          v.moveTo(s.x + 460, s.y - 210);
+          v.lineTo(s.x - 460, s.y + 180);
+          v.strokePath();
+          v.lineStyle(5, 0xffffff, fa * 0.96);
+          v.beginPath();
+          v.moveTo(s.x - 440, s.y - 200);
+          v.lineTo(s.x + 440, s.y + 170);
+          v.moveTo(s.x + 440, s.y - 200);
+          v.lineTo(s.x - 440, s.y + 170);
+          v.strokePath();
+        }
+      } else if (s.vfx === 'mage_neo_galaxy') {
+        // Astral Mage 2nd Awakening Overlay: Deep Cosmic Nebula Sky + Orbiting Starlight Rings + Gravitational Pull Lines!
+        const skyA = Math.sin(Math.min(1, t) * Math.PI) * 0.54;
+        v.fillStyle(0x09051f, skyA);
+        v.fillRect(0, 0, WORLD_W, WORLD_H);
+        const coreY = s.y - 42;
+        v.fillStyle(0x7c3aed, a * 0.25);
+        v.fillCircle(s.x, coreY, 175 + t * 48);
+        v.lineStyle(4.5, 0x38bdf8, a * 0.85);
+        v.strokeEllipse(s.x, coreY, 440 + t * 95, 160 + t * 34);
+        v.lineStyle(3.5, 0xfde047, a * 0.88);
+        v.strokeEllipse(s.x, coreY, 320 + t * 70, 250 + t * 42);
+        for (let i = 0; i < 12; i++) {
+          const ang = ctx.animClock * 3.5 + (i * Math.PI * 2) / 12;
+          const r1 = 68;
+          const r2 = 240 + Math.sin(t * 9 + i) * 32;
+          v.lineStyle(2.5, i % 2 === 0 ? 0xc084fc : 0x38bdf8, a * 0.72);
+          v.beginPath();
+          v.moveTo(s.x + Math.cos(ang) * r1, coreY + Math.sin(ang) * r1 * 0.6);
+          v.lineTo(s.x + Math.cos(ang) * r2, coreY + Math.sin(ang) * r2 * 0.6);
+          v.strokePath();
+        }
+      } else if (s.vfx === 'assassin_neo_eclipse') {
+        // Shadow Assassin 2nd Awakening Overlay: Crimson Total Bloodmoon Eclipse + 12 Shadow-Execution Threads!
+        const skyA = Math.sin(Math.min(1, t) * Math.PI) * 0.54;
+        v.fillStyle(0x1a030a, skyA);
+        v.fillRect(0, 0, WORLD_W, WORLD_H);
+        const moonY = s.y - 102;
+        const moonR = 128 + t * 26;
+        v.fillStyle(0xe11d48, a * 0.56);
+        v.fillCircle(s.x, moonY, moonR);
+        // Dark eclipse core inside the bloodmoon
+        v.fillStyle(0x090206, a * 0.85);
+        v.fillCircle(s.x + 10, moonY - 4, moonR * 0.78);
+        v.lineStyle(5, 0xfda4af, a * 0.92);
+        v.strokeCircle(s.x, moonY, moonR);
+        v.lineStyle(4, 0x4ade80, a * 0.85);
+        v.strokeEllipse(s.x, s.y + 64, 460 + t * 110, 154 + t * 30);
+      } else if (s.vfx === 'knight_neo_judgement') {
+        // Silver Paladin 2nd Awakening Overlay: Radiant Golden Heaven-Rays + 3 Expanding Sacred Shockwave Rings!
+        const skyA = Math.sin(Math.min(1, t) * Math.PI) * 0.44;
+        v.fillStyle(0x1c1404, skyA);
+        v.fillRect(0, 0, WORLD_W, WORLD_H);
+        // Descending heaven light pillar shaft
+        v.fillStyle(0xfef08a, a * 0.2);
+        v.fillRect(s.x - 140, 0, 280, WORLD_H);
+        v.fillStyle(0xffffff, a * 0.14);
+        v.fillRect(s.x - 58, 0, 116, WORLD_H);
+        // 3 Staggered Expanding Golden Shockwave Rings on ground!
+        for (let rIdx = 0; rIdx < 3; rIdx++) {
+          const rt = Math.min(1, Math.max(0, (t - 0.12 - rIdx * 0.14) / 0.55));
+          if (rt <= 0) continue;
+          const ra = (1 - rt) * a;
+          v.lineStyle(8 - rIdx * 1.5, rIdx === 1 ? 0x38bdf8 : 0xfde047, ra * 0.92);
+          v.strokeEllipse(s.x, s.y + 66, 180 + rt * 580, 62 + rt * 195);
         }
       } else if (s.vfx === 'assassin_thousand_blades') {
         // Assassin L 觉醒·千影绝杀: Blood-Moon Crimson Sky + 16 Full-Screen Crisscrossing Crimson & Venom Execution Lines!
@@ -985,4 +1068,4 @@ export function renderDungeonVfxFrame(ctx: DungeonVfxContext, dt: number): void 
       nextTexts.push(ft);
     }
     ctx.floatTexts = nextTexts;
-  }
+}

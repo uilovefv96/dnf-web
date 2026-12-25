@@ -88,6 +88,7 @@ export interface HudCallbacks {
   onOpenPanel: (panel: 'inventory' | 'blacksmith' | 'bounty') => void;
   onOpenTower: () => void;
   onOpenRift: () => void;
+  onOpenChronicle?: () => void;
   onResetTrainingDps?: () => void;
   onTravelTownZone?: (zone: TownZoneId) => void;
   onSelectClass: (cls: HeroClassId) => void;
@@ -203,6 +204,7 @@ export class HudOverlayController {
     this.btnSettings.addEventListener('click', () => cb.onOpenSettings());
     this.btnRift.addEventListener('click', () => cb.onOpenRift());
     this.btnTower.addEventListener('click', () => cb.onOpenTower());
+    document.getElementById('btn-story-chronicle')?.addEventListener('click', () => cb.onOpenChronicle?.());
     this.btnBounty.addEventListener('click', () => cb.onOpenPanel('bounty'));
     this.btnMute.addEventListener('click', () => cb.onToggleMute());
     this.btnShake.addEventListener('click', () => cb.onToggleShake());

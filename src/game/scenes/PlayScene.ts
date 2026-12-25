@@ -92,7 +92,14 @@ import {
   createClearCardSession,
   type ClearCardSession,
 } from '../../core/clearCards';
+import {
+  getChapterMeta,
+  grantStorySceneReward,
+  resolveStoryScene,
+  type StorySceneId,
+} from '../../core/storyEngine';
 import { clearCardsOverlay } from '../clearCardsOverlay';
+import { storyTheatreOverlay } from '../storyTheatreOverlay';
 import {
   getTownActorsForZone,
   TOWN_ZONES,
@@ -111,7 +118,6 @@ import type {
   SkillRuneLoadout,
   WingId,
 } from '../../core/types';
-import storyJson from '../../data/story.json';
 import { arcadeSound } from '../audio';
 import { charSelectOverlay } from '../charSelectOverlay';
 import { hudOverlay, type MinimapDot } from '../hudOverlay';
@@ -134,15 +140,6 @@ export const WORLD_H = 1080;
 
 const HERO_TOWN_SCALE = 0.62;
 const HERO_DUNGEON_SCALE = 0.66;
-
-interface ChapterDef {
-  id: number;
-  title: string;
-  objective: string;
-  hint: string;
-}
-
-const CHAPTERS = storyJson.chapters as ChapterDef[];
 
 type TownActor = TownActorDef;
 
@@ -267,7 +264,7 @@ export default class PlayScene extends Phaser.Scene {
   public run!: WorldRunState;
   public feel!: GameFeelController;
   private vfxEngine!: DnfVfxEngine;
-  public dungeonKind: 'wilds' | 'crypt' | 'volcano' | 'trials' | 'raid' | 'training' | 'arena' = 'wilds';
+  public dungeonKind: 'wilds' | 'crypt' | 'volcano' | 'trials' | 'frost' | 'skycity' | 'raid' | 'training' | 'arena' = 'wilds';
   private pvpRating = 1000;
   private pvpWins = 0;
   private pvpStreak = 0;
@@ -292,6 +289,9 @@ export default class PlayScene extends Phaser.Scene {
   private gridMap: DungeonGridMap | null = null;
   private gridPortalLockSec = 0;
   private pendingVictoryAfterCards: (() => void) | null = null;
+  private storySeen: string[] = [];
+  private storyChoices: Record<string, string> = {};
+  private pendingAfterStory: (() => void) | null = null;
   private townX = 950;
   private townY = 768;
   private townVx = 0;
@@ -431,6 +431,8 @@ export default class PlayScene extends Phaser.Scene {
     this.wildsCleared = false;
     this.bossCleared = false;
     this.chestOpened = false;
+    this.storySeen = [];
+    this.storyChoices = {};
     this.inventory = createStarterInventory();
     this.bounties = createInitialBountyState();
     this.hasSave = false;
@@ -467,6 +469,8 @@ export default class PlayScene extends Phaser.Scene {
       slot.unlockedTitles && slot.unlockedTitles.length > 0 ? [...slot.unlockedTitles] : ['guardian'];
     this.abyssPillarsBroken = slot.abyssPillarsBroken ?? 0;
     this.apostleCleared = Boolean(slot.apostleCleared);
+    this.storySeen = Array.isArray(slot.storySeen) ? [...slot.storySeen] : [];
+    this.storyChoices = slot.storyChoices ? { ...slot.storyChoices } : {};
     // Share the 64-slot account stash across all characters!
     slot.inventory.stash = this.saveManager.account.sharedStash;
     this.inventory = slot.inventory;
@@ -542,6 +546,8 @@ export default class PlayScene extends Phaser.Scene {
         slot.unlockedTitles = [...this.unlockedTitles];
         slot.abyssPillarsBroken = this.abyssPillarsBroken;
         slot.apostleCleared = this.apostleCleared;
+        slot.storySeen = [...this.storySeen];
+        slot.storyChoices = { ...this.storyChoices };
         this.saveManager.account.sharedStash = this.inventory.stash;
         slot.inventory = { ...this.inventory, stash: [] };
         slot.bounties = this.bounties;
@@ -649,6 +655,8 @@ export default class PlayScene extends Phaser.Scene {
       charSelectOverlay.settingsOpen ||
       roguelikeOverlay.pickerOpen ||
       clearCardsOverlay.isOpen ||
+      storyTheatreOverlay.isOpen ||
+      storyTheatreOverlay.chronicleOpen ||
       this.loadingDungeon
     );
   }
@@ -759,6 +767,19 @@ export default class PlayScene extends Phaser.Scene {
         return;
       }
       arcadeSound.unlock();
+
+      if (storyTheatreOverlay.isOpen) {
+        if (c === 'Space' || c === 'Enter') storyTheatreOverlay.advance();
+        else if (c === 'Digit1') storyTheatreOverlay.pickChoiceByIndex(0);
+        else if (c === 'Digit2') storyTheatreOverlay.pickChoiceByIndex(1);
+        else if (c === 'Escape') storyTheatreOverlay.finishScene();
+        return;
+      }
+
+      if (storyTheatreOverlay.chronicleOpen) {
+        if (c === 'Escape') storyTheatreOverlay.closeChronicle();
+        return;
+      }
 
       if (clearCardsOverlay.isOpen) {
         if (c === 'Digit1') clearCardsOverlay.pickByShortcut('free', 0);
@@ -927,6 +948,10 @@ export default class PlayScene extends Phaser.Scene {
         rpgPanels.close();
         this.openRiftModal();
       },
+      onOpenChronicle: () => {
+        rpgPanels.close();
+        storyTheatreOverlay.openChronicle();
+      },
       onResetTrainingDps: () => {
         this.dpsTracker.reset(this.dungeonKind === 'training');
         arcadeSound.playPickup(false);
@@ -966,7 +991,7 @@ export default class PlayScene extends Phaser.Scene {
         hudOverlay.showBanner(`✦ 角色【${res.character.name}】创建成功！踏入安息镇开启冒险！`);
         this.time.delayedCall(340, () => {
           if (this.mode === 'town' && this.chapter === 0 && !this.isModalBlocking()) {
-            this.openAlchemistDialogue();
+            this.playStoryScene('ch0_intro');
           }
         });
       },
@@ -997,6 +1022,83 @@ export default class PlayScene extends Phaser.Scene {
     });
 
     this.applyGameSettings(this.saveManager.account.settings);
+
+    storyTheatreOverlay.bind({
+      getStoryState: () => ({
+        chapter: this.chapter,
+        seen: this.storySeen,
+        choices: this.storyChoices,
+      }),
+      onReplayScene: (sceneId) => {
+        this.playStoryScene(sceneId, { replay: true });
+      },
+      onChoiceSelected: (_sceneId, choiceKey, opt) => {
+        this.storyChoices[choiceKey] = opt.value;
+        const extras: string[] = [];
+        if (opt.bonusGold) {
+          this.townGold += opt.bonusGold;
+          this.run.player.gold = this.townGold;
+          extras.push(`+${opt.bonusGold} G`);
+        }
+        if (opt.bonusSunstone) {
+          this.inventory.materials.sunstone += opt.bonusSunstone;
+          extras.push(`晨曦石×${opt.bonusSunstone}`);
+        }
+        if (opt.bonusSoulCrystal) {
+          this.inventory.materials.soulCrystal += opt.bonusSoulCrystal;
+          extras.push(`魂晶×${opt.bonusSoulCrystal}`);
+        }
+        if (opt.bonusChaosCore) {
+          this.inventory.materials.chaosCore += opt.bonusChaosCore;
+          extras.push(`混元核×${opt.bonusChaosCore}`);
+        }
+        arcadeSound.playPickup(true);
+        if (extras.length > 0) {
+          hudOverlay.showBanner(`✦ 剧情抉择奖励：${extras.join(' · ')}`);
+        }
+        this.persistProgress();
+        this.pushHud();
+      },
+      onSceneFinished: (sceneId, isReplay) => {
+        if (!isReplay) {
+          const rewardRes = grantStorySceneReward(sceneId, this.storySeen, this.inventory, this.heroClass);
+          if (rewardRes.granted) {
+            if (rewardRes.gold > 0) {
+              this.townGold += rewardRes.gold;
+              this.run.player.gold = this.townGold;
+            }
+            if (rewardRes.statPoints > 0) {
+              this.statPoints += rewardRes.statPoints;
+            }
+            if (rewardRes.equip) {
+              collectCodexFromItems(this.getEpicCodex(), [rewardRes.equip]);
+            }
+            const chapterAdvance: Partial<Record<StorySceneId, number>> = {
+              ch0_intro: 1,
+              ch1_blacksmith: 2,
+              ch2_wilds_clear: 3,
+              ch3_crypt_clear: 4,
+              ch4_volcano_clear: 5,
+              ch5_trials_clear: 6,
+              ch6_raid_clear: 7,
+            };
+            const targetCh = chapterAdvance[sceneId];
+            if (targetCh !== undefined && this.chapter < targetCh) {
+              this.chapter = targetCh;
+            }
+            if (rewardRes.summaryParts.length > 0) {
+              arcadeSound.playEpicShine();
+              hudOverlay.showBanner(`📖 主线章节大礼已发放：${rewardRes.summaryParts.join(' · ')}`);
+            }
+          }
+          this.persistProgress();
+          this.pushHud();
+        }
+        const cbAfter = this.pendingAfterStory;
+        this.pendingAfterStory = null;
+        if (cbAfter) cbAfter();
+      },
+    });
 
     clearCardsOverlay.bind({
       getGold: () => this.townGold,
@@ -1358,7 +1460,7 @@ export default class PlayScene extends Phaser.Scene {
   }
 
   public enterDungeon(
-    kind: 'wilds' | 'crypt' | 'volcano' | 'trials' | 'raid' | 'training',
+    kind: 'wilds' | 'crypt' | 'volcano' | 'trials' | 'frost' | 'skycity' | 'raid' | 'training',
     diff: DungeonDifficulty = this.difficulty,
   ): void {
     if (this.loadingDungeon) return;
@@ -1377,7 +1479,7 @@ export default class PlayScene extends Phaser.Scene {
   }
 
   private startDungeonAfterLoad(
-    kind: 'wilds' | 'crypt' | 'volcano' | 'trials' | 'raid' | 'training',
+    kind: 'wilds' | 'crypt' | 'volcano' | 'trials' | 'frost' | 'skycity' | 'raid' | 'training',
     diff: DungeonDifficulty,
   ): void {
     this.dpsTracker.reset(kind === 'training');
@@ -1386,7 +1488,7 @@ export default class PlayScene extends Phaser.Scene {
     this.dungeonKind = kind;
     this.difficulty = diff;
     this.mode = 'dungeon';
-    arcadeSound.setBgmMode(kind === 'wilds' ? 'dungeon' : 'boss');
+    arcadeSound.setBgmMode(kind === 'wilds' || kind === 'frost' ? 'dungeon' : 'boss');
     this.clearTownProps();
     this.clearEnemySprites();
     this.slashes = [];
@@ -1408,7 +1510,14 @@ export default class PlayScene extends Phaser.Scene {
     this.run.player.gold = this.townGold;
     this.syncPlayerStatsToRun(true);
 
-    if (kind === 'wilds' || kind === 'crypt' || kind === 'volcano' || kind === 'trials') {
+    if (
+      kind === 'wilds' ||
+      kind === 'crypt' ||
+      kind === 'volcano' ||
+      kind === 'trials' ||
+      kind === 'frost' ||
+      kind === 'skycity'
+    ) {
       this.gridMap = generateDungeonGrid(Math.random, kind);
       const startCell = getCurrentGridCell(this.gridMap);
       this.launchGridCell(startCell, { x: 130, y: 266, facing: 1 });
@@ -1417,6 +1526,8 @@ export default class PlayScene extends Phaser.Scene {
         crypt: '紫藤古墓',
         volcano: '炽焰矿坑',
         trials: '暗月试炼殿',
+        frost: '❄️ 霜月冰川',
+        skycity: '☁️ 天界浮空城',
       };
       hudOverlay.showBanner(`${themeNames[kind]}【${dMeta.labelZh}】 · 3×3 DNF 格子地下城！清房开启四向传送门`);
     } else if (kind === 'training') {
@@ -1431,6 +1542,13 @@ export default class PlayScene extends Phaser.Scene {
       this.bgImage.setTexture('bg_raid').setDisplaySize(WORLD_W, WORLD_H);
       arcadeSound.setBgmMode('boss');
       hudOverlay.showBanner(`♛ 使徒团本【${dMeta.labelZh}】 · 先击碎深渊恶魔柱，迎战虚空炽天使！`);
+      if (!this.storySeen.includes('ch6_raid_prelude')) {
+        this.time.delayedCall(260, () => {
+          if (this.mode === 'dungeon' && !this.isModalBlocking()) {
+            this.playStoryScene('ch6_raid_prelude');
+          }
+        });
+      }
     }
 
     const px = simXToScreen(this.run.player.x);
@@ -1441,12 +1559,14 @@ export default class PlayScene extends Phaser.Scene {
     this.pushHud();
   }
 
-  private openDifficultyModal(kind: 'wilds' | 'crypt' | 'volcano' | 'trials' | 'raid'): void {
+  private openDifficultyModal(kind: 'wilds' | 'crypt' | 'volcano' | 'trials' | 'frost' | 'skycity' | 'raid'): void {
     const titles: Record<typeof kind, string> = {
       wilds: '晨风原野（含深渊恶魔柱）· 选择难度',
-      crypt: '紫藤古墓（新秘境 · 亡灵圣骑）· 选择难度',
-      volcano: '炽焰矿坑（新秘境 · 熔岩巨像）· 选择难度',
-      trials: '暗月试炼殿（暗月领主）· 选择难度',
+      crypt: '紫藤古墓（亡灵圣骑 · 3×3 格子秘境）· 选择难度',
+      volcano: '炽焰矿坑（熔岩巨像 · 3×3 格子秘境）· 选择难度',
+      trials: '暗月试炼殿（暗月领主 · 3×3 格子秘境）· 选择难度',
+      frost: '❄️ 霜月冰川（极寒遗迹 · 3×3 全新秘境）· 选择难度',
+      skycity: '☁️ 天界浮空城（云端圣殿 · 3×3 全新秘境）· 选择难度',
       raid: '♛ 使徒团本 · 虚空使徒圣殿（8管血·安全区破防机制）',
     };
     const portrait =
@@ -1773,8 +1893,17 @@ export default class PlayScene extends Phaser.Scene {
   public enterTower(floor: number): void {
     if (this.loadingDungeon) return;
     const cfg = getTowerFloorConfig(floor);
-    const targetKind: 'volcano' | 'crypt' | 'trials' =
-      cfg.roomIndex === 4 ? 'volcano' : cfg.roomIndex === 3 ? 'crypt' : 'trials';
+    const rot = floor % 5;
+    const targetKind: 'volcano' | 'crypt' | 'trials' | 'frost' | 'skycity' =
+      cfg.roomIndex === 4
+        ? rot === 2
+          ? 'frost'
+          : 'volcano'
+        : cfg.roomIndex === 3
+          ? 'crypt'
+          : rot === 0
+            ? 'skycity'
+            : 'trials';
     hudOverlay.closeDialogue();
     rpgPanels.close();
     this.loadingDungeon = true;
@@ -1791,7 +1920,7 @@ export default class PlayScene extends Phaser.Scene {
 
   private startTowerAfterLoad(
     cfg: ReturnType<typeof getTowerFloorConfig>,
-    targetKind: 'volcano' | 'crypt' | 'trials',
+    targetKind: 'volcano' | 'crypt' | 'trials' | 'frost' | 'skycity',
   ): void {
     this.dpsTracker.reset(false);
     this.clearFloorLoots();
@@ -1822,9 +1951,19 @@ export default class PlayScene extends Phaser.Scene {
     this.syncPlayerStatsToRun(true);
 
     enterRoom(this.run, cfg.roomIndex);
-    this.bgImage
-      .setTexture(cfg.roomIndex === 4 ? 'bg_volcano' : cfg.roomIndex === 3 ? 'bg_crypt' : 'bg_sanctum')
-      .setDisplaySize(WORLD_W, WORLD_H);
+    const towerBg =
+      targetKind === 'frost'
+        ? 'bg_frost'
+        : targetKind === 'skycity'
+          ? 'bg_skycity'
+          : targetKind === 'volcano'
+            ? 'bg_volcano'
+            : targetKind === 'crypt'
+              ? cfg.floor % 2 === 0
+                ? 'bg_abyss_cathedral'
+                : 'bg_crypt'
+              : 'bg_sanctum';
+    this.bgImage.setTexture(towerBg).setDisplaySize(WORLD_W, WORLD_H);
     hudOverlay.showBanner(
       `❖ 无尽深渊塔 第 ${cfg.floor} 层 · 词缀【${cfg.affix.labelZh}】${cfg.mythicChance > 0 ? ' · 可爆神话光柱！' : ''}`,
     );
@@ -1910,16 +2049,20 @@ export default class PlayScene extends Phaser.Scene {
       hudOverlay.showBanner(`${cell.nameZh} · 击败深渊守卫与恶魔柱，神话装备爆率飙升！`);
     } else if (cell.kind === 'boss') {
       hudOverlay.showBanner(`${cell.nameZh} · 终极领主降临，击败后开启 DNF 通关黄金翻牌！`);
-      if (theme === 'trials' && !this.bossIntroShown) {
-        this.bossIntroShown = true;
-        this.time.delayedCall(220, () => {
-          hudOverlay.openDialogue({
-            speaker: '暗月领主 · 马拉科尔',
-            portraitSrc: CLASS_META[this.heroClass].portraitSrc,
-            text: '「踏入暗月王座的冒险者……拿出你最强的二觉与神装，让我看看安息镇最后的希望！」',
-            choices: [{ label: '全力迎战！（开战）', primary: true, onSelect: () => hudOverlay.closeDialogue() }],
-          });
+      const bossSceneMap: Partial<Record<GridThemeId, StorySceneId>> = {
+        crypt: 'ch3_crypt_boss',
+        volcano: 'ch4_volcano_boss',
+        trials: 'ch5_trials_boss',
+      };
+      const bossScene = bossSceneMap[theme];
+      if (bossScene && !this.storySeen.includes(bossScene)) {
+        this.time.delayedCall(240, () => {
+          if (this.mode === 'dungeon' && !this.isModalBlocking()) {
+            this.playStoryScene(bossScene);
+          }
         });
+      } else if (theme === 'trials' && !this.bossIntroShown) {
+        this.bossIntroShown = true;
       }
     }
 
@@ -1942,11 +2085,17 @@ export default class PlayScene extends Phaser.Scene {
     } else if (id === 'alchemist') {
       this.openAlchemistDialogue();
     } else if (id === 'blacksmith') {
-      if (this.chapter < 2) {
-        this.chapter = 2;
-        this.pushHud();
+      if (!this.storySeen.includes('ch1_blacksmith') && this.chapter <= 1) {
+        this.playStoryScene('ch1_blacksmith', {
+          onAfter: () => rpgPanels.open('blacksmith'),
+        });
+      } else {
+        if (this.chapter < 2) {
+          this.chapter = 2;
+          this.pushHud();
+        }
+        rpgPanels.open('blacksmith');
       }
-      rpgPanels.open('blacksmith');
     } else if (id === 'merchant') {
       this.openMerchantDialogue();
     } else if (id === 'chest') {
@@ -1959,7 +2108,9 @@ export default class PlayScene extends Phaser.Scene {
         this.pushHud();
       }
       rpgPanels.open('stash');
-    } else if (id === 'mirror_style' || id === 'codex_wall' || id === 'dojo_mentor') {
+    } else if (id === 'codex_wall') {
+      storyTheatreOverlay.openChronicle();
+    } else if (id === 'mirror_style' || id === 'dojo_mentor') {
       rpgPanels.open('inventory');
     } else if (id === 'portal_training') {
       this.enterDungeon('training', 'normal');
@@ -1973,10 +2124,12 @@ export default class PlayScene extends Phaser.Scene {
       hudOverlay.openDialogue({
         speaker: '远征港口 · 秘境传送门',
         portraitSrc: './assets/portraits/alchemist_portrait.png',
-        text: '请选择要讨伐的秘境领主：',
+        text: '请选择要讨伐的 3×3 格子秘境（宝箱房/圣泉房/深渊房全独立场景）：',
         choices: [
-          { label: '✦ 紫藤古墓（亡灵圣骑 · 瓦尔哈拉）', primary: true, onSelect: () => this.openDifficultyModal('crypt') },
-          { label: '✦ 炽焰矿坑（熔岩巨像 · 伊格尼斯）', primary: true, onSelect: () => this.openDifficultyModal('volcano') },
+          { label: '❄️ 新秘境 · 霜月冰川（极寒巨像 · 3×3 冰川遗迹）', primary: true, onSelect: () => this.openDifficultyModal('frost') },
+          { label: '☁️ 新秘境 · 天界浮空城（天界炽天使 · 3×3 云端圣殿）', primary: true, onSelect: () => this.openDifficultyModal('skycity') },
+          { label: '✦ 紫藤古墓（亡灵圣骑 · 瓦尔哈拉）', onSelect: () => this.openDifficultyModal('crypt') },
+          { label: '✦ 炽焰矿坑（熔岩巨像 · 伊格尼斯）', onSelect: () => this.openDifficultyModal('volcano') },
           { label: '取消', onSelect: () => hudOverlay.closeDialogue() },
         ],
       });
@@ -1984,9 +2137,10 @@ export default class PlayScene extends Phaser.Scene {
       hudOverlay.openDialogue({
         speaker: '远征港口 · 使徒飞空艇',
         portraitSrc: CLASS_META[this.heroClass].portraitSrc,
-        text: '飞空艇已就绪！直飞虚空使徒圣殿或暗月试炼殿：',
+        text: '飞空艇已就绪！直飞虚空使徒圣殿、天界浮空城或暗月试炼殿：',
         choices: [
           { label: '♛ 使徒团本 · 虚空使徒圣殿（8管血·安全区机制）', primary: true, onSelect: () => this.openDifficultyModal('raid') },
+          { label: '☁️ 天界浮空城（3×3 云端圣殿 · 掉使徒印记！）', primary: true, onSelect: () => this.openDifficultyModal('skycity') },
           { label: '暗月试炼殿（暗月领主 · 马拉科尔）', onSelect: () => this.openDifficultyModal('trials') },
           { label: '取消', onSelect: () => hudOverlay.closeDialogue() },
         ],
@@ -1999,16 +2153,18 @@ export default class PlayScene extends Phaser.Scene {
         portraitSrc: CLASS_META[this.heroClass].portraitSrc,
         text: '湛蓝晶石洒下柔和的星辉，你的生命与魔力已完全恢复！请选择要前往的冒险秘境（全部支持 普通/深渊/炼狱）：',
         choices: [
-          { label: '🎲 异界肉鸽秘境 · 星渊轮回（5关祝福三选一 + 双流派共鸣！）', primary: true, onSelect: () => this.openRiftModal() },
+          { label: '❄️ 全新 3×3 秘境 · 霜月冰川（极寒遗迹 · 黄金密宝库/血月深渊）', primary: true, onSelect: () => this.openDifficultyModal('frost') },
+          { label: '☁️ 全新 3×3 秘境 · 天界浮空城（云端圣殿 · 天界炽天使）', primary: true, onSelect: () => this.openDifficultyModal('skycity') },
           { label: '⚔ AI 决斗场 · PKC 1v1 竞技场（公平天平·8阶排位冲武神！）', primary: true, onSelect: () => this.openArenaModal() },
-          { label: '♛ 使徒团本 · 三阶段虚空攻坚战（破防能量球+安全区·掉使徒印记！）', primary: true, onSelect: () => this.openDifficultyModal('raid') },
-          { label: `🛒 团本商店（当前持有使徒印记：${this.inventory.apostleMarks ?? 0} · 换自选神话武器！）`, primary: true, onSelect: () => this.openRaidShopModal() },
-          { label: '❖ 无尽深渊爬塔（2层起含深渊柱·刷终极神话装！）', onSelect: () => this.openTowerModal() },
+          { label: '🎲 异界肉鸽秘境 · 星渊轮回（5张独立主题地图 + 流派祝福！）', primary: true, onSelect: () => this.openRiftModal() },
+          { label: '♛ 使徒团本 · 三阶段虚空攻坚战（破防能量球+安全区·掉使徒印记！）', onSelect: () => this.openDifficultyModal('raid') },
+          { label: `🛒 团本商店（当前持有使徒印记：${this.inventory.apostleMarks ?? 0} · 换自选神话武器！）`, onSelect: () => this.openRaidShopModal() },
+          { label: '❖ 无尽深渊爬塔（5大地图轮换 · 刷终极神话装！）', onSelect: () => this.openTowerModal() },
           { label: '🎯 修炼场 · 20 秒打桩测秒伤（免费试放二觉 + 实时 DPS）', onSelect: () => this.enterDungeon('training', 'normal') },
-          { label: '晨风原野（野外清剿 → 深渊恶魔柱）', onSelect: () => this.openDifficultyModal('wilds') },
-          { label: '✦ 新秘境 · 紫藤古墓（亡灵圣骑）', onSelect: () => this.openDifficultyModal('crypt') },
-          { label: '✦ 新秘境 · 炽焰矿坑（熔岩巨像）', onSelect: () => this.openDifficultyModal('volcano') },
-          { label: '暗月试炼殿（暗月领主）', onSelect: () => this.openDifficultyModal('trials') },
+          { label: '晨风原野（3×3 格子 · 野外清剿）', onSelect: () => this.openDifficultyModal('wilds') },
+          { label: '紫藤古墓（3×3 格子 · 亡灵圣骑）', onSelect: () => this.openDifficultyModal('crypt') },
+          { label: '炽焰矿坑（3×3 格子 · 熔岩巨像）', onSelect: () => this.openDifficultyModal('volcano') },
+          { label: '暗月试炼殿（3×3 格子 · 暗月领主）', onSelect: () => this.openDifficultyModal('trials') },
           { label: '留在安息镇', onSelect: () => hudOverlay.closeDialogue() },
         ],
       });
@@ -2071,7 +2227,22 @@ export default class PlayScene extends Phaser.Scene {
     }
   }
 
+  public playStoryScene(
+    sceneId: StorySceneId,
+    opts?: { replay?: boolean; onAfter?: () => void },
+  ): void {
+    const activeSlot = this.saveManager.getActiveCharacter();
+    const heroName = activeSlot?.name || CLASS_META[this.heroClass].nameZh;
+    const resolved = resolveStoryScene(sceneId, this.heroClass, heroName, this.storyChoices);
+    this.pendingAfterStory = opts?.onAfter ?? null;
+    storyTheatreOverlay.playScene(resolved, Boolean(opts?.replay));
+  }
+
   private openAlchemistDialogue(): void {
+    if (!this.storySeen.includes('ch0_intro') && this.chapter === 0) {
+      this.playStoryScene('ch0_intro');
+      return;
+    }
     if (this.chapter === 0) {
       this.chapter = 1;
       this.pushHud();
@@ -2685,25 +2856,57 @@ export default class PlayScene extends Phaser.Scene {
             this.bossCleared = true;
             this.chapter = 5;
           }
-          const baseReward = theme === 'volcano' ? 760 : theme === 'crypt' ? 620 : theme === 'trials' ? 580 : 380;
+          const baseReward =
+            theme === 'skycity'
+              ? 980
+              : theme === 'frost'
+                ? 840
+                : theme === 'volcano'
+                  ? 760
+                  : theme === 'crypt'
+                    ? 620
+                    : theme === 'trials'
+                      ? 580
+                      : 380;
           const rewardGold = Math.round(baseReward * dMeta.rewardMult);
           this.townGold += rewardGold;
           this.inventory.materials.sunstone += Math.round(6 * dMeta.rewardMult);
           this.inventory.materials.soulCrystal += Math.round(4 * dMeta.rewardMult);
           this.inventory.materials.chaosCore += Math.round((theme === 'wilds' ? 2 : 3) * dMeta.rewardMult);
           this.inventory.materials.runeStone += Math.round((theme === 'wilds' ? 2 : 3) * dMeta.rewardMult);
+          if (theme === 'skycity') {
+            this.inventory.apostleMarks = (this.inventory.apostleMarks ?? 0) + (this.difficulty === 'inferno' ? 3 : 1);
+          }
           const themeNames: Record<GridThemeId, string> = {
             wilds: '晨风原野',
             crypt: '紫藤古墓',
             volcano: '炽焰矿坑',
             trials: '暗月试炼殿',
+            frost: '❄️ 霜月冰川',
+            skycity: '☁️ 天界浮空城',
           };
+          const clearSceneByTheme: Partial<Record<GridThemeId, StorySceneId>> = {
+            wilds: 'ch2_wilds_clear',
+            crypt: 'ch3_crypt_clear',
+            volcano: 'ch4_volcano_clear',
+            trials: 'ch5_trials_clear',
+          };
+          const storyToPlay = clearSceneByTheme[theme];
           this.gridMap = null;
           this.persistProgress();
           this.openClearCardsModal(`${themeNames[theme]}【${dMeta.labelZh}】`, {
             onAfter: () => {
-              this.mode = 'victory';
-              this.pushHud();
+              if (storyToPlay && !this.storySeen.includes(storyToPlay)) {
+                this.playStoryScene(storyToPlay, {
+                  onAfter: () => {
+                    this.mode = 'victory';
+                    this.pushHud();
+                  },
+                });
+              } else {
+                this.mode = 'victory';
+                this.pushHud();
+              }
             },
           });
           return;
@@ -2729,6 +2932,8 @@ export default class PlayScene extends Phaser.Scene {
       (this.dungeonKind === 'trials' ||
         this.dungeonKind === 'crypt' ||
         this.dungeonKind === 'volcano' ||
+        this.dungeonKind === 'frost' ||
+        this.dungeonKind === 'skycity' ||
         this.dungeonKind === 'raid') &&
       this.run.phase === 'victory'
     ) {
@@ -2803,7 +3008,22 @@ export default class PlayScene extends Phaser.Scene {
       this.persistProgress();
       this.openClearCardsModal(
         this.dungeonKind === 'raid' ? `使徒团本【${dMeta.labelZh}】` : `讨伐副本【${dMeta.labelZh}】`,
-        { isRaid: this.dungeonKind === 'raid' },
+        {
+          isRaid: this.dungeonKind === 'raid',
+          onAfter: () => {
+            if (this.dungeonKind === 'raid' && !this.storySeen.includes('ch6_raid_clear')) {
+              this.playStoryScene('ch6_raid_clear', {
+                onAfter: () => {
+                  this.mode = 'victory';
+                  this.pushHud();
+                },
+              });
+            } else {
+              this.mode = 'victory';
+              this.pushHud();
+            }
+          },
+        },
       );
       return;
     }
@@ -3035,24 +3255,174 @@ export default class PlayScene extends Phaser.Scene {
               });
             }
             this.slashes.push({ x: gcx, y: py - 58, facing, vfx: 'gunner_seventh_flow', life: 0, maxLife: 1.55 });
-          } else {
-            this.vfxEngine.spawnGroundMagicCircle({ x: cx, y: py + 4, color: 0xfde047, scale: 3.4, maxLife: 2.0, rotSpeed: 64 });
-            this.vfxEngine.spawnGroundMagicCircle({ x: cx, y: py + 4, color: 0xf43f5e, scale: 2.5, maxLife: 1.9, rotSpeed: -88 });
-            this.vfxEngine.spawnGroundCrack(cx, py + 6, 0xfde047, 2.2, 2.5);
-            for (let k = 0; k < 10; k++) {
-              this.time.delayedCall(70 + k * 95, () => {
+          } else if (isBlade) {
+            // Sword Empress 2nd Awakening — 帝国誓约·千樱极光斩 (Enemy-centered imperial greatsword rain + 64 sakura petals + colossal aurora X-slash!)
+            const living = this.run.enemies.filter((e) => e.state !== 'dead');
+            const bcx =
+              living.length > 0
+                ? Phaser.Math.Clamp(
+                    living.reduce((acc, e) => acc + simXToScreen(e.x), 0) / living.length,
+                    px - 360,
+                    px + 360,
+                  )
+                : cx;
+            this.vfxEngine.spawnGroundMagicCircle({ x: bcx, y: py + 4, color: 0xf472b6, scale: 3.4, maxLife: 2.0, rotSpeed: 76 });
+            this.vfxEngine.spawnGroundMagicCircle({ x: bcx, y: py + 4, color: 0xe2e8f0, scale: 2.45, maxLife: 1.85, rotSpeed: -98 });
+            this.vfxEngine.emitSakuraPetals({ x: bcx, y: py - 88, count: 44, spreadX: 460, spreadY: 180 });
+            for (let k = 0; k < 8; k++) {
+              const sx2 = bcx + (k - 3.5) * 68;
+              const sy2 = py + (k % 2 === 0 ? -18 : 16);
+              this.time.delayedCall(60 + k * 95, () => {
                 if (this.mode !== 'dungeon') return;
-                const bx = cx + (k - 4.5) * 68;
-                const by = py + (k % 2 === 0 ? -24 : 26);
-                const col = k % 2 === 0 ? 0xfde047 : 0xf43f5e;
                 this.feel.addTrauma(0.24);
-                this.vfxEngine.spawnAdditiveBeam({ x: bx, y: by, angleDeg: -90, length: 620, thickness: 88, color: col, maxLife: 0.48 });
-                this.vfxEngine.spawnSlashCrescent({ x: bx, y: by - 48, facing: (k % 2 === 0 ? facing : -facing) as 1 | -1, color: col, scale: 1.7, angleDeg: k % 2 === 0 ? -30 : 30, maxLife: 0.34 });
-                this.vfxEngine.spawnImpactBurst(bx, by - 24, 0xfef08a, 1.9, 0.36);
-                this.vfxEngine.emitParticles({ x: bx, y: by - 24, count: 16, colors: [0xfde047, 0xf43f5e, 0x38bdf8, 0xffffff], biasVy: -200, speedMax: 360, texture: 'vfx_star_burst' });
+                this.vfxEngine.spawnImperialSwordDrop(sx2, sy2, k % 2 === 0 ? 0xf472b6 : 0xf43f5e, 0.92 + (k % 3) * 0.14, 0.85);
+                this.vfxEngine.spawnSlashCrescent({
+                  x: sx2,
+                  y: sy2 - 64,
+                  facing: (k % 2 === 0 ? facing : -facing) as 1 | -1,
+                  color: k % 2 === 0 ? 0xf472b6 : 0xe2e8f0,
+                  scale: 1.65,
+                  angleDeg: k % 2 === 0 ? -34 : 34,
+                  maxLife: 0.34,
+                });
+                this.vfxEngine.emitSakuraPetals({ x: sx2, y: sy2 - 58, count: 10, spreadX: 110, spreadY: 70 });
               });
             }
-            this.slashes.push({ x: px, y: py - 62, facing, vfx: 'tempest_domain', life: 0, maxLife: 1.55 });
+            // Final Colossal Aurora X-Cross Screen Cleave!
+            this.time.delayedCall(860, () => {
+              if (this.mode !== 'dungeon') return;
+              this.feel.triggerFlash(0.45);
+              this.feel.addTrauma(0.48);
+              this.vfxEngine.spawnAdditiveBeam({ x: bcx, y: py - 68, angleDeg: -26, length: 1080, thickness: 86, color: 0xf472b6, maxLife: 0.56, originX: 0.5 });
+              this.vfxEngine.spawnAdditiveBeam({ x: bcx, y: py - 68, angleDeg: 26, length: 1080, thickness: 86, color: 0xe2e8f0, maxLife: 0.56, originX: 0.5 });
+              this.vfxEngine.spawnImpactBurst(bcx, py - 68, 0xfbcfe8, 3.0, 0.54);
+              this.vfxEngine.spawnGroundCrack(bcx, py + 6, 0xf43f5e, 2.4, 2.4);
+              this.vfxEngine.emitSakuraPetals({ x: bcx, y: py - 72, count: 36, spreadX: 420, spreadY: 160 });
+            });
+            this.slashes.push({ x: bcx, y: py - 62, facing, vfx: 'blade_neo_sakura', life: 0, maxLife: 1.6 });
+          } else if (isMage) {
+            // Astral Mage 2nd Awakening — 元素圣灵·终焉星河 (Cosmic black-hole singularity + 4-element nested rune circles + 9 meteor beams + supernova detonation!)
+            const living = this.run.enemies.filter((e) => e.state !== 'dead');
+            const mcx =
+              living.length > 0
+                ? Phaser.Math.Clamp(
+                    living.reduce((acc, e) => acc + simXToScreen(e.x), 0) / living.length,
+                    px - 420,
+                    px + 420,
+                  )
+                : px + facing * 220;
+            this.vfxEngine.spawnArcaneSingularity(mcx, py - 110, 1.75, 0xc084fc, 1.55);
+            this.vfxEngine.spawnGroundMagicCircle({ x: mcx, y: py + 4, color: 0x38bdf8, scale: 3.55, maxLife: 2.05, rotSpeed: 52 });
+            this.vfxEngine.spawnGroundMagicCircle({ x: mcx, y: py + 4, color: 0xf97316, scale: 2.75, maxLife: 1.95, rotSpeed: -74 });
+            this.vfxEngine.spawnGroundMagicCircle({ x: mcx, y: py + 4, color: 0xc084fc, scale: 2.0, maxLife: 1.85, rotSpeed: 98 });
+            this.vfxEngine.spawnGroundMagicCircle({ x: mcx, y: py + 4, color: 0xfde047, scale: 1.35, maxLife: 1.75, rotSpeed: -120 });
+            this.vfxEngine.emitArcaneCrystals({ x: mcx, y: py - 95, count: 32, spreadX: 400, spreadY: 150 });
+            const elemColors = [0x38bdf8, 0xf97316, 0xc084fc, 0xfde047];
+            for (let m = 0; m < 9; m++) {
+              const mx = mcx + (m - 4) * 72;
+              const my = py + (m % 2 === 0 ? -24 : 24);
+              const col = elemColors[m % elemColors.length];
+              this.time.delayedCall(70 + m * 88, () => {
+                if (this.mode !== 'dungeon') return;
+                this.feel.addTrauma(0.24);
+                this.vfxEngine.spawnAdditiveBeam({ x: mx, y: my, angleDeg: -90, length: 640, thickness: 82, color: col, maxLife: 0.48 });
+                this.vfxEngine.spawnGroundCrack(mx, my + 4, col, 1.35, 1.9);
+                this.vfxEngine.spawnImpactBurst(mx, my - 22, col, 1.85, 0.36);
+                this.vfxEngine.emitArcaneCrystals({ x: mx, y: my - 24, count: 9, colors: [col, 0xffffff], spreadX: 90, spreadY: 60 });
+              });
+            }
+            // Cosmic Supernova Detonation!
+            this.time.delayedCall(920, () => {
+              if (this.mode !== 'dungeon') return;
+              this.feel.triggerFlash(0.48);
+              this.feel.addTrauma(0.5);
+              this.vfxEngine.spawnImpactBurst(mcx, py - 92, 0xfef08a, 3.4, 0.56);
+              this.vfxEngine.spawnAdditiveBeam({ x: mcx, y: py - 92, angleDeg: 0, length: 1120, thickness: 92, color: 0xc084fc, maxLife: 0.48, originX: 0.5 });
+              this.vfxEngine.emitArcaneCrystals({ x: mcx, y: py - 92, count: 40, spreadX: 420, spreadY: 180 });
+            });
+            this.slashes.push({ x: mcx, y: py - 68, facing, vfx: 'mage_neo_galaxy', life: 0, maxLife: 1.65 });
+          } else if (isAssassin) {
+            // Shadow Assassin 2nd Awakening — 暗月瞬狱·影杀终焉 (Crimson bloodmoon + death-mark seals on every enemy + 12 crisscrossing shadow-clone execution threads + eclipse shatter!)
+            const living = this.run.enemies.filter((e) => e.state !== 'dead');
+            const acx =
+              living.length > 0
+                ? Phaser.Math.Clamp(
+                    living.reduce((acc, e) => acc + simXToScreen(e.x), 0) / living.length,
+                    px - 380,
+                    px + 380,
+                  )
+                : cx;
+            this.vfxEngine.spawnGroundMagicCircle({ x: acx, y: py + 4, color: 0xf43f5e, scale: 3.35, maxLife: 1.9, rotSpeed: 105 });
+            this.vfxEngine.spawnGroundMagicCircle({ x: acx, y: py + 4, color: 0x4ade80, scale: 2.35, maxLife: 1.8, rotSpeed: -130 });
+            // Snap crimson-emerald death-mark seals onto every living enemy!
+            for (const en of living) {
+              this.vfxEngine.spawnShadowDeathMark(simXToScreen(en.x), simYToScreen(en.y) - 56, 0.85, 0xf43f5e, 1.05);
+            }
+            if (living.length === 0) {
+              this.vfxEngine.spawnShadowDeathMark(acx, py - 58, 1.05, 0xf43f5e, 1.05);
+            }
+            for (let k = 0; k < 12; k++) {
+              this.time.delayedCall(55 + k * 68, () => {
+                if (this.mode !== 'dungeon') return;
+                const tx = acx + (Math.random() - 0.5) * 380;
+                const ty = py - 58 + (Math.random() - 0.5) * 130;
+                const ang = -62 + ((k * 31) % 124);
+                const col = k % 3 === 0 ? 0x4ade80 : 0xf43f5e;
+                this.feel.addTrauma(0.2);
+                this.vfxEngine.spawnAdditiveBeam({ x: tx, y: ty, angleDeg: ang, length: 820, thickness: 40, color: col, maxLife: 0.3, originX: 0.5 });
+                this.vfxEngine.spawnImpactBurst(tx, ty, col, 1.5, 0.28);
+                if (k % 3 === 0) {
+                  this.vfxEngine.spawnShadowDeathMark(tx, ty, 0.68, col, 0.44);
+                }
+                this.vfxEngine.emitParticles({ x: tx, y: ty, count: 12, colors: [0xf43f5e, 0x4ade80, 0xffffff], speedMax: 340, texture: 'vfx_star_burst' });
+              });
+            }
+            // Final Bloodmoon Eclipse Shatter!
+            this.time.delayedCall(910, () => {
+              if (this.mode !== 'dungeon') return;
+              this.feel.triggerFlash(0.45);
+              this.feel.addTrauma(0.48);
+              this.vfxEngine.spawnShadowDeathMark(acx, py - 62, 1.65, 0xf43f5e, 0.65);
+              this.vfxEngine.spawnImpactBurst(acx, py - 62, 0xf43f5e, 3.1, 0.5);
+              this.vfxEngine.spawnGroundCrack(acx, py + 6, 0xf43f5e, 2.35, 2.4);
+            });
+            this.slashes.push({ x: acx, y: py - 60, facing, vfx: 'assassin_neo_eclipse', life: 0, maxLife: 1.6 });
+          } else {
+            // Silver Paladin (Knight) 2nd Awakening — 神罚天锤·圣裁降临 (Radiant 6-wing seraph aura + colossal descending golden judgement hammer + 3 shockwave rings + 8 heaven pillars!)
+            const living = this.run.enemies.filter((e) => e.state !== 'dead');
+            const kcx =
+              living.length > 0
+                ? Phaser.Math.Clamp(
+                    living.reduce((acc, e) => acc + simXToScreen(e.x), 0) / living.length,
+                    px - 340,
+                    px + 340,
+                  )
+                : cx;
+            this.vfxEngine.spawnHolyWings(px, py - 88, 1.55, 0xfde047, 1.65);
+            this.vfxEngine.spawnGroundMagicCircle({ x: kcx, y: py + 4, color: 0xfde047, scale: 3.5, maxLife: 2.05, rotSpeed: 58 });
+            this.vfxEngine.spawnGroundMagicCircle({ x: kcx, y: py + 4, color: 0x38bdf8, scale: 2.45, maxLife: 1.9, rotSpeed: -82 });
+            // Drop the colossal golden Judgement Hammer right onto the enemy zone!
+            this.vfxEngine.spawnJudgementHammer(kcx, py + 4, 1.45, 0xfbbf24);
+            this.time.delayedCall(270, () => {
+              if (this.mode !== 'dungeon') return;
+              this.feel.triggerFlash(0.46);
+              this.feel.addTrauma(0.55);
+              this.vfxEngine.emitParticles({ x: kcx, y: py - 24, count: 44, spreadX: 280, colors: [0xfde047, 0xfbbf24, 0x38bdf8, 0xffffff], biasVy: -240, speedMax: 390, texture: 'vfx_star_burst' });
+            });
+            for (let k = 0; k < 8; k++) {
+              const ang = (Math.PI * 2 * k) / 8;
+              const bx = kcx + Math.cos(ang) * 210;
+              const by = py + Math.sin(ang) * 62;
+              this.time.delayedCall(320 + k * 75, () => {
+                if (this.mode !== 'dungeon') return;
+                const col = k % 2 === 0 ? 0xfde047 : 0x38bdf8;
+                this.feel.addTrauma(0.22);
+                this.vfxEngine.spawnAdditiveBeam({ x: bx, y: by, angleDeg: -90, length: 640, thickness: 86, color: col, maxLife: 0.48 });
+                this.vfxEngine.spawnGroundCrack(bx, by + 4, col, 1.15, 1.6);
+                this.vfxEngine.spawnImpactBurst(bx, by - 22, 0xfef08a, 1.85, 0.36);
+              });
+            }
+            this.slashes.push({ x: kcx, y: py - 62, facing, vfx: 'knight_neo_judgement', life: 0, maxLife: 1.65 });
           }
         } else if (ev.skillId === 'dark_tempest') {
           arcadeSound.playSkill(true);
@@ -3138,6 +3508,7 @@ export default class PlayScene extends Phaser.Scene {
           } else if (isMage) {
             this.vfxEngine.spawnGroundMagicCircle({ x: cx, y: py + 4, color: 0xe879f9, scale: 3.0, maxLife: 1.75, rotSpeed: 42 });
             this.vfxEngine.spawnGroundMagicCircle({ x: cx, y: py + 4, color: 0xfde047, scale: 2.2, maxLife: 1.65, rotSpeed: -65 });
+            this.vfxEngine.emitArcaneCrystals({ x: cx, y: py - 64, count: 24, spreadX: 340, spreadY: 110 });
             for (let m = 0; m < 6; m++) {
               const mx = cx + (m - 2.5) * 98;
               const my = py + (m % 2 === 0 ? -24 : 26);
@@ -3147,14 +3518,16 @@ export default class PlayScene extends Phaser.Scene {
                 this.vfxEngine.spawnGroundCrack(mx, my, 0xf97316, 1.35, 2.0);
                 this.vfxEngine.spawnAdditiveBeam({ x: mx, y: my, angleDeg: -90, length: 480, thickness: 98, color: m % 2 === 0 ? 0xf97316 : 0xe879f9, maxLife: 0.46 });
                 this.vfxEngine.spawnImpactBurst(mx, my - 18, 0xfde047, 1.85, 0.36);
-                this.vfxEngine.emitParticles({ x: mx, y: my - 12, count: 16, colors: [0xf97316, 0xfde047, 0xe879f9, 0xffffff], biasVy: -210, speedMax: 340 });
+                this.vfxEngine.emitArcaneCrystals({ x: mx, y: my - 18, count: 7, colors: [0xf97316, 0xfde047, 0xe879f9] });
+                this.vfxEngine.emitParticles({ x: mx, y: my - 12, count: 14, colors: [0xf97316, 0xfde047, 0xe879f9, 0xffffff], biasVy: -210, speedMax: 340 });
               });
             }
           } else if (isBlade) {
-            // Sword Empress Awakening: Silver-Platinum & Sakura-Crimson Twin Floor Seals + 8 Choreographed Sakura Blade Strikes!
+            // Sword Empress Awakening: Silver-Platinum & Sakura-Crimson Twin Floor Seals + 8 Choreographed Sakura Blade Strikes + Sakura Petal Storm!
             this.vfxEngine.spawnGroundMagicCircle({ x: cx, y: py + 4, color: 0xf472b6, scale: 3.0, maxLife: 1.55, rotSpeed: 62 });
             this.vfxEngine.spawnGroundMagicCircle({ x: cx, y: py + 4, color: 0xe2e8f0, scale: 2.15, maxLife: 1.45, rotSpeed: -84 });
             this.vfxEngine.spawnGroundCrack(cx, py + 6, 0xf43f5e, 1.85, 2.0);
+            this.vfxEngine.emitSakuraPetals({ x: cx, y: py - 68, count: 32, spreadX: 380, spreadY: 130 });
             for (let k = 0; k < 8; k++) {
               this.time.delayedCall(65 + k * 90, () => {
                 if (this.mode !== 'dungeon') return;
@@ -3181,10 +3554,11 @@ export default class PlayScene extends Phaser.Scene {
                   maxLife: 0.36,
                 });
                 this.vfxEngine.spawnImpactBurst(sx2, sy2, col, 1.45, 0.28);
+                this.vfxEngine.emitSakuraPetals({ x: sx2, y: sy2, count: 8, spreadX: 90, spreadY: 60 });
                 this.vfxEngine.emitParticles({
                   x: sx2,
                   y: sy2,
-                  count: 14,
+                  count: 10,
                   colors: [0xf472b6, 0xf43f5e, 0xe2e8f0, 0xffffff],
                   biasVy: -150,
                   speedMax: 310,
@@ -3195,6 +3569,11 @@ export default class PlayScene extends Phaser.Scene {
           } else if (isAssassin) {
             this.vfxEngine.spawnGroundMagicCircle({ x: cx, y: py + 4, color: 0xf43f5e, scale: 2.9, maxLife: 1.55, rotSpeed: 75 });
             this.vfxEngine.spawnGroundCrack(cx, py + 6, 0xf43f5e, 1.8, 2.0);
+            for (const en of this.run.enemies) {
+              if (en.state !== 'dead') {
+                this.vfxEngine.spawnShadowDeathMark(simXToScreen(en.x), simYToScreen(en.y) - 54, 0.72, 0xf43f5e, 0.75);
+              }
+            }
             for (let k = 0; k < 10; k++) {
               this.time.delayedCall(60 + k * 78, () => {
                 if (this.mode !== 'dungeon') return;
@@ -3209,7 +3588,8 @@ export default class PlayScene extends Phaser.Scene {
               });
             }
           } else {
-            // Knight Awakening: Giant Holy-Dark Magic Circle + 6 Sky Sword Judgement Beams!
+            // Knight Awakening: Seraph Wings + Giant Holy-Dark Magic Circle + 6 Sky Sword Judgement Beams!
+            this.vfxEngine.spawnHolyWings(px, py - 84, 1.15, 0xfde047, 1.15);
             this.vfxEngine.spawnGroundMagicCircle({ x: px, y: py + 4, color: 0xe879f9, scale: 2.8, maxLife: 1.35, rotSpeed: 55 });
             this.vfxEngine.spawnGroundMagicCircle({ x: px, y: py + 4, color: 0xfde047, scale: 2.0, maxLife: 1.25, rotSpeed: -75 });
             this.vfxEngine.spawnGroundCrack(px, py + 4, 0xfbbf24, 1.75, 2.0);
@@ -3299,20 +3679,23 @@ export default class PlayScene extends Phaser.Scene {
             this.vfxEngine.spawnSlashCrescent({ x: cx, y: py - 56, facing, color: 0xe2e8f0, scale: 1.75, angleDeg: 26, maxLife: 0.36 });
             this.vfxEngine.spawnImpactBurst(cx, py - 54, 0xfbcfe8, 2.0, 0.38);
             this.vfxEngine.spawnGroundCrack(cx, py + 4, 0xf43f5e, 1.55, 1.65);
-            this.vfxEngine.emitParticles({ x: cx, y: py - 54, count: 40, spreadX: 240, colors: [0xf472b6, 0xf43f5e, 0xe2e8f0, 0xffffff], speedMax: 330, texture: 'vfx_star_burst' });
+            this.vfxEngine.emitParticles({ x: cx, y: py - 54, count: 32, spreadX: 240, colors: [0xf472b6, 0xf43f5e, 0xe2e8f0, 0xffffff], speedMax: 330, texture: 'vfx_star_burst' });
+            this.vfxEngine.emitSakuraPetals({ x: cx, y: py - 54, count: 18, spreadX: 220, spreadY: 90 });
           } else if (isAssassin) {
-            // 3 Staggered Shadow Clone Intersecting Additive Crescent Pairs + Blood Cracks!
+            // 3 Staggered Shadow Clone Intersecting Additive Crescent Pairs + Death Marks + Blood Cracks!
             for (let c = 0; c < 3; c++) {
               const cx = px + facing * (85 + c * 82);
               const cy = py - 54 + (c === 1 ? -14 : 10);
               this.vfxEngine.spawnSlashCrescent({ x: cx, y: cy, facing, color: 0xf43f5e, scale: 1.15, angleDeg: -26, maxLife: 0.34 });
               this.vfxEngine.spawnSlashCrescent({ x: cx, y: cy, facing: (facing * -1) as 1 | -1, color: 0x4ade80, scale: 1.05, angleDeg: 26, maxLife: 0.34 });
+              this.vfxEngine.spawnShadowDeathMark(cx, cy, 0.56, c === 1 ? 0x4ade80 : 0xf43f5e, 0.42);
               this.vfxEngine.spawnImpactBurst(cx, cy, c === 1 ? 0x4ade80 : 0xf43f5e, 1.3, 0.3);
               this.vfxEngine.spawnGroundCrack(cx, py + 4, 0xf43f5e, 0.9, 1.4);
             }
             this.vfxEngine.emitParticles({ x: px + facing * 165, y: py - 52, count: 36, spreadX: 240, colors: [0xf43f5e, 0x4ade80, 0xffffff], speedMax: 320, texture: 'vfx_star_burst' });
           } else {
-            // Knight K 裂空圣光斩: Massive 1.85x Golden Crescent + Horizontal Light Beam + Ground Fissure!
+            // Knight K 裂空圣光斩: Radiant Seraph Flash + Massive 1.85x Golden Crescent + Horizontal Light Beam + Ground Fissure!
+            this.vfxEngine.spawnHolyWings(px, py - 82, 0.88, 0xfde047, 0.55);
             this.vfxEngine.spawnSlashCrescent({ x: px + facing * 96, y: py - 54, facing, color: 0xfbbf24, scale: 1.85, maxLife: 0.36 });
             this.vfxEngine.spawnAdditiveBeam({ x: px - facing * 20, y: py - 56, angleDeg: facing > 0 ? 0 : 180, length: 420, thickness: 64, color: 0xfde047, maxLife: 0.32 });
             this.vfxEngine.spawnImpactBurst(px + facing * 130, py - 56, 0xfef08a, 1.8, 0.34);
@@ -3428,13 +3811,15 @@ export default class PlayScene extends Phaser.Scene {
             this.vfxEngine.spawnGroundMagicCircle({ x: px, y: py + 4, color: 0x67e8f9, scale: 2.35, maxLife: 0.85, rotSpeed: 48 });
             this.vfxEngine.spawnGroundCrack(px, py + 4, 0x38bdf8, 1.55, 1.5);
             this.vfxEngine.spawnImpactBurst(px, py - 38, 0x67e8f9, 1.7, 0.36);
-            this.vfxEngine.emitParticles({ x: px, y: py - 34, count: 38, spreadX: 200, colors: [0x38bdf8, 0xe0f2fe, 0xffffff], biasVy: -160, speedMax: 310, texture: 'vfx_star_burst' });
+            this.vfxEngine.emitParticles({ x: px, y: py - 34, count: 32, spreadX: 200, colors: [0x38bdf8, 0xe0f2fe, 0xffffff], biasVy: -160, speedMax: 310, texture: 'vfx_star_burst' });
+            this.vfxEngine.emitArcaneCrystals({ x: px, y: py - 38, count: 16, colors: [0x38bdf8, 0x67e8f9, 0xffffff], spreadX: 180, spreadY: 70 });
           } else if (isBlade) {
-            // Blade H 瞬影疾风斩: Silver-White Gale Thrust + Sakura After-Crescent!
+            // Blade H 瞬影疾风斩: Silver-White Gale Thrust + Sakura After-Crescent + Blossoms!
             this.vfxEngine.spawnSlashCrescent({ x: px + facing * 58, y: py - 48, facing, color: 0xe2e8f0, scale: 1.5, angleDeg: -10, maxLife: 0.28 });
             this.vfxEngine.spawnSlashCrescent({ x: px + facing * 34, y: py - 48, facing, color: 0xf472b6, scale: 1.25, angleDeg: 14, maxLife: 0.26 });
             this.vfxEngine.spawnImpactBurst(px + facing * 52, py - 48, 0xfbcfe8, 1.45, 0.28);
-            this.vfxEngine.emitParticles({ x: px + facing * 46, y: py - 48, count: 28, colors: [0xe2e8f0, 0xf472b6, 0xf43f5e, 0xffffff], speedMax: 320, texture: 'vfx_star_burst' });
+            this.vfxEngine.emitSakuraPetals({ x: px + facing * 46, y: py - 48, count: 12, spreadX: 120, spreadY: 60 });
+            this.vfxEngine.emitParticles({ x: px + facing * 46, y: py - 48, count: 22, colors: [0xe2e8f0, 0xf472b6, 0xf43f5e, 0xffffff], speedMax: 320, texture: 'vfx_star_burst' });
           } else if (isAssassin) {
             this.vfxEngine.spawnSlashCrescent({ x: px + facing * 30, y: py - 48, facing, color: 0xf43f5e, scale: 1.35, angleDeg: -22, maxLife: 0.3 });
             this.vfxEngine.spawnSlashCrescent({ x: px + facing * 30, y: py - 48, facing: (facing * -1) as 1 | -1, color: 0x4ade80, scale: 1.2, angleDeg: 22, maxLife: 0.3 });
@@ -3508,6 +3893,7 @@ export default class PlayScene extends Phaser.Scene {
             });
             if (heavy) {
               this.vfxEngine.spawnSlashCrescent({ x: px + facing * 54, y: py - 52, facing, color: 0xf43f5e, scale: 1.22, angleDeg: 22, maxLife: 0.24 });
+              this.vfxEngine.emitSakuraPetals({ x: px + facing * 54, y: py - 52, count: 7, spreadX: 90, spreadY: 50 });
             }
             this.vfxEngine.emitParticles({ x: px + facing * 54, y: py - 52, count: heavy ? 16 : 8, colors: [0xf472b6, 0xe2e8f0, 0xffffff], speedMax: 240 });
           } else if (isAssassin) {
@@ -4411,15 +4797,17 @@ export default class PlayScene extends Phaser.Scene {
     if (this.lowVfx) return;
     const isFiery = this.mode === 'dungeon' && (this.dungeonKind === 'trials' || this.dungeonKind === 'volcano');
     const isCrypt = this.mode === 'dungeon' && this.dungeonKind === 'crypt';
+    const isFrost = this.mode === 'dungeon' && this.dungeonKind === 'frost';
+    const isSky = this.mode === 'dungeon' && this.dungeonKind === 'skycity';
     for (const pt of this.petals) {
-      pt.x += (pt.vx + Math.sin(this.animClock * 2 + pt.phase) * 12) * dt;
-      pt.y += (isFiery || isCrypt ? -pt.vy * 0.7 : pt.vy) * dt;
+      pt.x += (pt.vx + Math.sin(this.animClock * 2 + pt.phase) * (isFrost ? 24 : 12)) * dt;
+      pt.y += (isFiery || isCrypt ? -pt.vy * 0.7 : isFrost ? pt.vy * 1.15 : pt.vy) * dt;
       if (pt.x < -10) pt.x = WORLD_W + 10;
       if (pt.y > WORLD_H + 10) pt.y = -10;
       if (pt.y < -10) pt.y = WORLD_H + 10;
-      const col = isFiery ? 0xf97316 : isCrypt ? 0x67e8f9 : pt.color;
-      g.fillStyle(col, isFiery || isCrypt ? 0.62 : 0.65);
-      g.fillEllipse(pt.x, pt.y, pt.size * 1.5, pt.size);
+      const col = isFiery ? 0xf97316 : isFrost ? 0xbae6fd : isSky ? 0xfef08a : isCrypt ? 0x67e8f9 : pt.color;
+      g.fillStyle(col, isFiery || isCrypt || isFrost || isSky ? 0.68 : 0.65);
+      g.fillEllipse(pt.x, pt.y, pt.size * (isFrost ? 1.1 : 1.5), pt.size);
     }
   }
 
@@ -4446,7 +4834,7 @@ export default class PlayScene extends Phaser.Scene {
   }
 
   private pushHud(): void {
-    const ch = CHAPTERS[Math.min(this.chapter, CHAPTERS.length - 1)];
+    const ch = getChapterMeta(this.chapter, this.heroClass);
     const p = this.run.player;
     const stats = computeHeroStats(
       this.inventory,
@@ -4502,15 +4890,19 @@ export default class PlayScene extends Phaser.Scene {
               ? '修炼场·20秒打桩'
               : this.dungeonKind === 'raid'
                 ? '虚空使徒圣殿'
-              : this.dungeonKind === 'trials'
-              ? `暗月试炼殿·${dMeta.labelZh}`
-              : this.dungeonKind === 'crypt'
-                ? `紫藤古墓·${dMeta.labelZh}`
-                : this.dungeonKind === 'volcano'
-                  ? `炽焰矿坑·${dMeta.labelZh}`
-                  : this.gridMap
-                    ? `${getCurrentGridCell(this.gridMap).nameZh}·${dMeta.labelZh}`
-                    : `晨风原野·${dMeta.labelZh}`,
+                : this.gridMap
+                  ? `${getCurrentGridCell(this.gridMap).nameZh}·${dMeta.labelZh}`
+                  : this.dungeonKind === 'frost'
+                    ? `霜月冰川·${dMeta.labelZh}`
+                    : this.dungeonKind === 'skycity'
+                      ? `天界浮空城·${dMeta.labelZh}`
+                      : this.dungeonKind === 'trials'
+                        ? `暗月试炼殿·${dMeta.labelZh}`
+                        : this.dungeonKind === 'crypt'
+                          ? `紫藤古墓·${dMeta.labelZh}`
+                          : this.dungeonKind === 'volcano'
+                            ? `炽焰矿坑·${dMeta.labelZh}`
+                            : `晨风原野·${dMeta.labelZh}`,
       chapterTitle: ch.title,
       chapterObj: ch.objective,
       chapterHint: ch.hint,
