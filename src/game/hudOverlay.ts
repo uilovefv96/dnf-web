@@ -82,12 +82,14 @@ export interface HudCallbacks {
   onOpenSettings: () => void;
   onToggleShake: () => void;
   onToggleMute: () => void;
+  onToggleControlScheme?: () => void;
   onBasicAttack: () => void;
   onTriggerSkill: (slot: 1 | 2 | 3 | 4 | 5) => void;
   onUsePotion: (kind: 'hp' | 'mp') => void;
   onOpenPanel: (panel: 'inventory' | 'blacksmith' | 'bounty') => void;
   onOpenTower: () => void;
   onOpenRift: () => void;
+  onOpenAdventureHub?: () => void;
   onOpenChronicle?: () => void;
   onResetTrainingDps?: () => void;
   onTravelTownZone?: (zone: TownZoneId) => void;
@@ -117,12 +119,14 @@ export class HudOverlayController {
   private btnTown = document.getElementById('btn-town')!;
   private btnCharHall = document.getElementById('btn-char-hall')!;
   private btnSettings = document.getElementById('btn-settings')!;
-  private btnRift = document.getElementById('btn-rift')!;
-  private btnTower = document.getElementById('btn-tower')!;
+  private btnAdventure = document.getElementById('btn-adventure');
+  private btnRift = document.getElementById('btn-rift');
+  private btnTower = document.getElementById('btn-tower');
   private btnBounty = document.getElementById('btn-bounty')!;
   private bountyMiniDot = document.getElementById('bounty-mini-dot')!;
-  private btnMute = document.getElementById('btn-mute')!;
-  private btnShake = document.getElementById('btn-shake')!;
+  private btnMute = document.getElementById('btn-mute');
+  private btnShake = document.getElementById('btn-shake');
+  private btnScheme = document.getElementById('btn-scheme');
   private gamepadPill = document.getElementById('gamepad-pill')!;
   private dpsPanel = document.getElementById('hud-dps-panel')!;
   private dpsHeadTitle = document.getElementById('dps-head-title')!;
@@ -202,12 +206,14 @@ export class HudOverlayController {
     this.btnTown.addEventListener('click', () => cb.onReturnTown());
     this.btnCharHall.addEventListener('click', () => cb.onOpenCharHall());
     this.btnSettings.addEventListener('click', () => cb.onOpenSettings());
-    this.btnRift.addEventListener('click', () => cb.onOpenRift());
-    this.btnTower.addEventListener('click', () => cb.onOpenTower());
+    this.btnAdventure?.addEventListener('click', () => cb.onOpenAdventureHub?.());
+    this.btnRift?.addEventListener('click', () => cb.onOpenRift());
+    this.btnTower?.addEventListener('click', () => cb.onOpenTower());
     document.getElementById('btn-story-chronicle')?.addEventListener('click', () => cb.onOpenChronicle?.());
     this.btnBounty.addEventListener('click', () => cb.onOpenPanel('bounty'));
-    this.btnMute.addEventListener('click', () => cb.onToggleMute());
-    this.btnShake.addEventListener('click', () => cb.onToggleShake());
+    this.btnMute?.addEventListener('click', () => cb.onToggleMute());
+    this.btnShake?.addEventListener('click', () => cb.onToggleShake());
+    this.btnScheme?.addEventListener('click', () => cb.onToggleControlScheme?.());
     this.dpsResetBtn?.addEventListener('click', () => cb.onResetTrainingDps?.());
 
     document.getElementById('btn-basic-atk')?.addEventListener('click', () => cb.onBasicAttack());
@@ -285,8 +291,14 @@ export class HudOverlayController {
   applyControlScheme(scheme: 'wasd' | 'dnf'): void {
     const isDnf = scheme === 'dnf';
     const atkKey = document.querySelector('#btn-basic-atk .slot-key');
-    if (atkKey) atkKey.textContent = isDnf ? 'X' : 'U';
-    const skillLabels = isDnf ? ['A', 'S', 'D', 'F', 'G'] : ['H', 'J', 'K', 'L', 'O'];
+    if (atkKey) atkKey.textContent = isDnf ? 'X' : 'J';
+    const atkBtn = document.getElementById('btn-basic-atk');
+    if (atkBtn) {
+      atkBtn.title = isDnf
+        ? 'X / 鼠标左键 平A三连（按住连砍） · Z 上挑'
+        : 'J / 鼠标左键 平A三连（按住连砍） · K 上挑';
+    }
+    const skillLabels = isDnf ? ['A', 'S', 'D', 'F', 'G'] : ['U', 'I', 'O', 'L', 'P'];
     document.querySelectorAll<HTMLButtonElement>('[data-skill]').forEach((btn, idx) => {
       const keyEl = btn.querySelector('.slot-key');
       if (keyEl && skillLabels[idx]) keyEl.textContent = skillLabels[idx];
@@ -295,6 +307,12 @@ export class HudOverlayController {
     const mpKey = document.querySelector('[data-potion="mp"] .slot-key');
     if (hpKey) hpKey.textContent = isDnf ? '1' : 'Q';
     if (mpKey) mpKey.textContent = isDnf ? '2' : 'E';
+    if (this.btnScheme) {
+      this.btnScheme.textContent = isDnf ? '键位:DNF' : '键位:WASD';
+      this.btnScheme.title = isDnf
+        ? '当前：经典 DNF（↑↓←→移动 · Z上挑 · X平A · C跳 · A/S/D/F/G技能），点击切换 WASD'
+        : '当前：街机 WASD（WASD移动 · J平A · K上挑 · U/I/O/L/P技能），点击切换 DNF';
+    }
   }
 
   closeDialogue(): void {
@@ -309,8 +327,9 @@ export class HudOverlayController {
     this.bottomBar.classList.toggle('hidden', !inWorld);
     this.btnTown.classList.toggle('hidden', vm.screen !== 'dungeon');
     this.btnCharHall.classList.toggle('hidden', vm.screen !== 'town');
-    this.btnRift.classList.toggle('hidden', vm.screen !== 'town');
-    this.btnTower.classList.toggle('hidden', vm.screen !== 'town');
+    this.btnAdventure?.classList.toggle('hidden', vm.screen !== 'town');
+    this.btnRift?.classList.toggle('hidden', vm.screen !== 'town');
+    this.btnTower?.classList.toggle('hidden', vm.screen !== 'town');
     if (this.townZoneBar) {
       this.townZoneBar.classList.toggle('hidden', vm.screen !== 'town');
       if (vm.screen === 'town' && vm.townZone) {
@@ -386,8 +405,8 @@ export class HudOverlayController {
     this.questObj.textContent = vm.chapterObj;
     this.questHint.textContent = vm.chapterHint;
     this.locationPlate.textContent = vm.locationZh;
-    this.btnMute.textContent = vm.muted ? '音效:关' : '音效:开';
-    this.btnShake.textContent = vm.shakeOn ? '震动:开' : '震动:关';
+    if (this.btnMute) this.btnMute.textContent = vm.muted ? '音效:关' : '音效:开';
+    if (this.btnShake) this.btnShake.textContent = vm.shakeOn ? '震动:开' : '震动:关';
     this.gamepadPill?.classList.toggle('hidden', !vm.gamepadConnected);
 
     // Live DPS & Skill Breakdown Panel (Training Room or active combat)

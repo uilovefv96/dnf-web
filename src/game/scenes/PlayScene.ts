@@ -119,6 +119,7 @@ import type {
   WingId,
 } from '../../core/types';
 import { arcadeSound } from '../audio';
+import { adventureHubOverlay, type AdventureTabId } from '../adventureHubOverlay';
 import { charSelectOverlay } from '../charSelectOverlay';
 import { hudOverlay, type MinimapDot } from '../hudOverlay';
 import { roguelikeOverlay } from '../roguelikeOverlay';
@@ -656,6 +657,8 @@ export default class PlayScene extends Phaser.Scene {
       rpgPanels.activeModal !== 'none' ||
       charSelectOverlay.isOpen ||
       charSelectOverlay.settingsOpen ||
+      charSelectOverlay.keybindOnboardOpen ||
+      adventureHubOverlay.isOpen ||
       roguelikeOverlay.pickerOpen ||
       clearCardsOverlay.isOpen ||
       storyTheatreOverlay.isOpen ||
@@ -792,9 +795,14 @@ export default class PlayScene extends Phaser.Scene {
 
       const c = ev.code;
       const isWasd = this.controlScheme !== 'dnf';
-      // Allow holding X (or U in WASD mode) in dungeon for smooth auto-combo basic attacks!
+      // Allow holding basic attack key in dungeon for smooth auto-combo!
+      // DNF mode: X | WASD mode: J
       if (ev.repeat) {
-        if (this.mode === 'dungeon' && !this.isModalBlocking() && (c === 'KeyX' || (isWasd && c === 'KeyU'))) {
+        if (
+          this.mode === 'dungeon' &&
+          !this.isModalBlocking() &&
+          ((!isWasd && c === 'KeyX') || (isWasd && c === 'KeyJ'))
+        ) {
           this.pending.attack = true;
         }
         return;
@@ -844,6 +852,10 @@ export default class PlayScene extends Phaser.Scene {
       }
 
       if (c === 'Escape') {
+        if (adventureHubOverlay.isOpen) {
+          adventureHubOverlay.close();
+          return;
+        }
         if (rpgPanels.activeModal !== 'none') {
           rpgPanels.close();
           return;
@@ -854,10 +866,10 @@ export default class PlayScene extends Phaser.Scene {
         }
       }
 
-      // RPG Panels shortcuts (DNF-style: I 背包/装备, M 角色, B 铁匠铺, V 悬赏; C reserved for Jump!)
+      // RPG Panels shortcuts (M 角色/背包, B 铁匠铺, V 悬赏; I opens bag in town or DNF mode; in WASD dungeon I is Skill 2!)
       if (this.mode === 'town' || this.mode === 'dungeon') {
         if (!hudOverlay.dialogueOpen) {
-          if (c === 'KeyI' || c === 'KeyM') {
+          if (c === 'KeyM' || (c === 'KeyI' && (!isWasd || this.mode === 'town'))) {
             rpgPanels.toggle('inventory');
             return;
           }
@@ -878,7 +890,7 @@ export default class PlayScene extends Phaser.Scene {
         this.pending.start = true;
       }
       if (this.mode === 'town') {
-        if (c === 'Space' || c === 'Enter' || c === 'KeyX' || (isWasd && c === 'KeyF')) {
+        if (c === 'Space' || c === 'Enter' || c === 'KeyX' || (isWasd && (c === 'KeyF' || c === 'KeyJ'))) {
           this.pending.interact = true;
         }
         return;
@@ -887,24 +899,30 @@ export default class PlayScene extends Phaser.Scene {
         if (c === 'Tab') {
           ev.preventDefault();
           this.pending.petSkill = true;
-        } else if (c === 'Space' || (!isWasd && c === 'KeyC')) this.pending.jump = true;
-        else if (c === 'ShiftLeft' || c === 'ShiftRight') this.pending.dodge = true;
-        else if (c === 'KeyX' || (isWasd && c === 'KeyU')) this.pending.attack = true;
-        else if (c === 'KeyZ') this.pending.upper = true;
-        else if (isWasd) {
-          if (c === 'KeyH' || c === 'Digit1') this.pending.s1 = true;
-          else if (c === 'KeyJ' || c === 'Digit2') this.pending.s2 = true;
-          else if (c === 'KeyK' || c === 'Digit3') this.pending.s3 = true;
+        } else if (c === 'Space' || (!isWasd && c === 'KeyC')) {
+          this.pending.jump = true;
+        } else if (c === 'ShiftLeft' || c === 'ShiftRight') {
+          this.pending.dodge = true;
+        } else if (isWasd) {
+          // Ergonomic WASD Arcade Layout: Left = WASD/Shift/Space/Q/E, Right = J(Atk)/K(Upper)/U,I,O,L,P(Skills)
+          if (c === 'KeyJ') this.pending.attack = true;
+          else if (c === 'KeyK') this.pending.upper = true;
+          else if (c === 'KeyU' || c === 'Digit1') this.pending.s1 = true;
+          else if (c === 'KeyI' || c === 'Digit2') this.pending.s2 = true;
+          else if (c === 'KeyO' || c === 'Digit3') this.pending.s3 = true;
           else if (c === 'KeyL' || c === 'Digit4') this.pending.s4 = true;
-          else if (c === 'KeyO' || c === 'Digit5') this.pending.neo = true;
+          else if (c === 'KeyP' || c === 'Digit5') this.pending.neo = true;
           else if (c === 'KeyQ') this.usePotion('hp');
           else if (c === 'KeyE') this.usePotion('mp');
         } else {
-          if (c === 'KeyA') this.pending.s1 = true;
+          // Classic DNF Layout: Right = Arrows, Left = X(Atk)/Z(Upper)/C(Jump)/A,S,D,F,G(Skills)/1,2(Potions)
+          if (c === 'KeyX') this.pending.attack = true;
+          else if (c === 'KeyZ') this.pending.upper = true;
+          else if (c === 'KeyA') this.pending.s1 = true;
           else if (c === 'KeyS') this.pending.s2 = true;
           else if (c === 'KeyD') this.pending.s3 = true;
           else if (c === 'KeyF') this.pending.s4 = true;
-          else if (c === 'KeyG' || c === 'KeyO' || c === 'Digit5') this.pending.neo = true;
+          else if (c === 'KeyG' || c === 'Digit5') this.pending.neo = true;
           else if (c === 'Digit1' || c === 'KeyQ') this.usePotion('hp');
           else if (c === 'Digit2' || c === 'KeyW') this.usePotion('mp');
         }
@@ -953,6 +971,16 @@ export default class PlayScene extends Phaser.Scene {
         const updated = this.saveManager.updateSettings({ sfxEnabled: nextSfx });
         this.applyGameSettings(updated);
       },
+      onToggleControlScheme: () => {
+        const next = this.controlScheme === 'dnf' ? 'wasd' : 'dnf';
+        const updated = this.saveManager.updateSettings({ controlScheme: next, controlSchemeChosen: true });
+        this.applyGameSettings(updated);
+        hudOverlay.showBanner(
+          next === 'dnf'
+            ? '⌨ 已切换【经典 DNF 键位】：↑↓←→移动 · Z上挑 · X平A · C跳 · A/S/D/F/G技能'
+            : '⌨ 已切换【街机 WASD 键位】：WASD移动 · J平A · K上挑 · U/I/O/L/P技能',
+        );
+      },
       onBasicAttack: () => {
         if (this.mode !== 'dungeon' || this.isModalBlocking()) return;
         this.pending.attack = true;
@@ -981,6 +1009,12 @@ export default class PlayScene extends Phaser.Scene {
         rpgPanels.close();
         this.openRiftModal();
       },
+      onOpenAdventureHub: () => {
+        if (this.mode !== 'town') return;
+        rpgPanels.close();
+        hudOverlay.closeDialogue();
+        this.openAdventureHub();
+      },
       onOpenChronicle: () => {
         rpgPanels.close();
         storyTheatreOverlay.openChronicle();
@@ -998,6 +1032,16 @@ export default class PlayScene extends Phaser.Scene {
       onSelectClass: (cls) => this.setHeroClass(cls),
     });
 
+    adventureHubOverlay.bind({
+      onSelectDungeon: (kind) => this.openDifficultyModal(kind),
+      onSelectRaid: () => this.openDifficultyModal('raid'),
+      onOpenRaidShop: () => this.openRaidShopModal(),
+      onOpenTower: () => this.openTowerModal(),
+      onOpenRift: () => this.openRiftModal(),
+      onOpenArena: () => this.openArenaModal(),
+      onEnterTraining: () => this.enterDungeon('training', 'normal'),
+    });
+
     charSelectOverlay.bind({
       getAccount: () => this.saveManager.account,
       onEnterCharacter: (charId) => {
@@ -1010,6 +1054,9 @@ export default class PlayScene extends Phaser.Scene {
         hudOverlay.showBanner(
           `欢迎回到安息镇，【${slot.name}】（${CLASS_META[slot.heroClass].nameZh} Lv.${slot.heroLevel}）！`,
         );
+        if (!this.saveManager.account.settings.controlSchemeChosen) {
+          charSelectOverlay.openKeybindOnboarding();
+        }
       },
       onCreateCharacter: (name, heroClass) => {
         arcadeSound.unlock();
@@ -1022,11 +1069,15 @@ export default class PlayScene extends Phaser.Scene {
         charSelectOverlay.close();
         this.enterTown(true);
         hudOverlay.showBanner(`✦ 角色【${res.character.name}】创建成功！踏入安息镇开启冒险！`);
-        this.time.delayedCall(340, () => {
-          if (this.mode === 'town' && this.chapter === 0 && !this.isModalBlocking()) {
-            this.playStoryScene('ch0_intro');
-          }
-        });
+        if (!this.saveManager.account.settings.controlSchemeChosen) {
+          charSelectOverlay.openKeybindOnboarding();
+        } else {
+          this.time.delayedCall(340, () => {
+            if (this.mode === 'town' && this.chapter === 0 && !this.isModalBlocking()) {
+              this.playStoryScene('ch0_intro');
+            }
+          });
+        }
       },
       onDeleteCharacter: (charId) => {
         this.saveManager.deleteCharacter(charId);
@@ -1461,6 +1512,7 @@ export default class PlayScene extends Phaser.Scene {
   public enterTown(healFull: boolean): void {
     hudOverlay.closeDialogue();
     rpgPanels.close();
+    adventureHubOverlay.close();
     roguelikeOverlay.closePicker();
     roguelikeOverlay.renderHudStrip(false, 0, []);
     this.riftRun = null;
@@ -1656,6 +1708,33 @@ export default class PlayScene extends Phaser.Scene {
         { label: '取消', onSelect: () => hudOverlay.closeDialogue() },
       ],
     });
+  }
+
+  public openAdventureHub(initialTab?: AdventureTabId): void {
+    const stats = computeHeroStats(
+      this.inventory,
+      this.weaponPlus,
+      this.alloc,
+      this.heroClass,
+      this.activeTitle,
+      this.getHeroBuildExtras(),
+    );
+    adventureHubOverlay.open(
+      {
+        combatPower: stats.combatPower,
+        gold: this.townGold,
+        apostleMarks: this.inventory.apostleMarks ?? 0,
+        highestTowerFloor: this.highestTowerFloor,
+        highestRiftClear: this.highestRiftClear,
+        unlocks: this.getDungeonUnlocks(),
+        chapterTitle: getChapterMeta(this.chapter, this.heroClass).title,
+        pvpRating: this.pvpRating,
+        pvpWins: this.pvpWins,
+        pvpStreak: this.pvpStreak,
+        bestTraining20s: this.saveManager?.account.hallOfFame?.bestTraining20s ?? 0,
+      },
+      initialTab,
+    );
   }
 
   public openArenaModal(): void {
@@ -2234,51 +2313,8 @@ export default class PlayScene extends Phaser.Scene {
     } else if (id === 'teleport') {
       this.syncPlayerStatsToRun(true);
       arcadeSound.playSkill(false);
-      const u = this.getDungeonUnlocks();
-      const choices: { label: string; primary?: boolean; onSelect: () => void }[] = [];
-      if (u.skycity) {
-        choices.push({ label: '☁️ 第十章秘境 · 天界浮空城（六翼堕天使 · 3×3 云端圣殿）', primary: true, onSelect: () => this.openDifficultyModal('skycity') });
-      }
-      if (u.frost) {
-        choices.push({ label: '❄️ 第九章秘境 · 霜月冰川（冰霜女皇 · 3×3 极寒遗迹）', primary: true, onSelect: () => this.openDifficultyModal('frost') });
-      }
-      if (u.raid) {
-        choices.push({ label: '♛ 使徒团本 · 三阶段虚空攻坚战（破防能量球+安全区·掉使徒印记！）', primary: !u.frost, onSelect: () => this.openDifficultyModal('raid') });
-        choices.push({ label: `🛒 团本商店（当前持有使徒印记：${this.inventory.apostleMarks ?? 0} · 换自选神话武器！）`, onSelect: () => this.openRaidShopModal() });
-      }
-      if (u.rift) {
-        choices.push({ label: '🎲 异界肉鸽秘境 · 星渊轮回（5张独立主题地图 + 流派祝福！）', onSelect: () => this.openRiftModal() });
-      }
-      if (u.tower) {
-        choices.push({ label: '❖ 无尽深渊爬塔（5大地图轮换 · 刷终极神话装！）', onSelect: () => this.openTowerModal() });
-      }
-      if (u.arena) {
-        choices.push({ label: '⚔ AI 决斗场 · PKC 1v1 竞技场（公平天平·8阶排位冲武神！）', onSelect: () => this.openArenaModal() });
-      }
-      choices.push({ label: '🎯 修炼场 · 20 秒打桩测秒伤（免费试放二觉 + 实时 DPS）', onSelect: () => this.enterDungeon('training', 'normal') });
-      if (u.wilds) {
-        choices.push({ label: '晨风原野（3×3 格子 · 野外清剿）', primary: !u.crypt, onSelect: () => this.openDifficultyModal('wilds') });
-      }
-      if (u.crypt) {
-        choices.push({ label: '紫藤古墓（3×3 格子 · 亡灵圣骑）', primary: !u.volcano, onSelect: () => this.openDifficultyModal('crypt') });
-      }
-      if (u.volcano) {
-        choices.push({ label: '炽焰矿坑（3×3 格子 · 熔岩巨像）', primary: !u.trials, onSelect: () => this.openDifficultyModal('volcano') });
-      }
-      if (u.trials) {
-        choices.push({ label: '暗月试炼殿（3×3 格子 · 暗月领主）', primary: !u.raid, onSelect: () => this.openDifficultyModal('trials') });
-      }
-      choices.push({ label: '留在安息镇', onSelect: () => hudOverlay.closeDialogue() });
-
-      const ch = getChapterMeta(this.chapter, this.heroClass);
-      hudOverlay.openDialogue({
-        speaker: '安息镇 · 世界传送石',
-        portraitSrc: CLASS_META[this.heroClass].portraitSrc,
-        text: u.wilds
-          ? `湛蓝晶石洒下柔和的星辉，你的生命与魔力已完全恢复！\n当前主线：【${ch.title}】 · 更多高阶秘境将随主线剧情推进逐步解锁。`
-          : `湛蓝晶石洒下柔和的星辉，你的生命与魔力已完全恢复！\n✦ 尚未开启野外秘境：请先在广场与【炼金师·澄月】及【铁匠·铁砧】对话推进序章剧情（也可先去修炼场热身）。`,
-        choices,
-      });
+      hudOverlay.showBanner('✦ 星辉传送石已为你恢复满状态！请选择已解锁的冒险秘境');
+      this.openAdventureHub();
     } else if (id === 'portal_wilds') {
       this.openDifficultyModal('wilds');
     } else if (id === 'portal_trials') {

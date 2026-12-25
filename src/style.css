@@ -72,7 +72,9 @@ body {
 #story-chronicle-overlay,
 #rift-boon-overlay,
 #char-select-overlay,
-#settings-modal-backdrop {
+#settings-modal-backdrop,
+#adventure-hub-backdrop,
+#keymap-modal-backdrop {
   pointer-events: auto;
 }
 
